@@ -46,6 +46,8 @@ class Seat:
 
 
 class Table:
+    seat_types = SEAT_TYPES  # subclasses may add kinds (the partner page adds a human seat)
+
     def __init__(self):
         self.seats = [Seat(Color.RED, "Agent (LLM)"), Seat(Color.BLUE, "WeightedRandom bot"),
                       Seat(Color.WHITE, "WeightedRandom bot"), Seat(Color.ORANGE, "ValueFunction bot")]
@@ -66,7 +68,7 @@ class Table:
     def new_game(self) -> None:
         self.running = False
         self.generation += 1
-        players = [SEAT_TYPES[s.kind](s.color, self.model, self.effort) for s in self.seats]
+        players = [self.seat_types[s.kind](s.color, self.model, self.effort) for s in self.seats]
         self.game = Game(seat_in_order(self.seed, players), seed=self.seed, vps_to_win=self.vps_to_win)
         if list(self.game.state.colors) != [s.color for s in self.seats]:
             raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")

@@ -76,6 +76,24 @@ Controls:
 
 All open tabs share and control the same table.
 
+## Play with a partner
+
+```bash
+python -m catan_agent.play            # then open http://127.0.0.1:8503  (--port, --open, --offline)
+```
+
+You take one seat against Catanatron bots, and an LLM partner plays alongside you in a chat panel:
+
+- **Your moves:** click a highlighted spot, road or tile on the board, then **Play it**. Roll, End turn, bank trades, dev cards and discards are buttons under the board.
+- **Chat:** ask anything ("Where should I expand next?", "Who's the biggest threat?"), or tell it what you want to do. The quick-prompt chips send common questions.
+- **Check-ins:** at each of your decisions (each setup placement, before a roll, your turn, a discard) the partner says something on its own. You can turn this off with the **Check in on my turns** switch in the partner panel.
+- **Board drawings:** the partner circles spots, roads and tiles on the board and in the chat (`show_on_board`).
+- **Proposals:** when you ask it to act, it proposes a list of moves (`propose_moves`), drawn as numbered ghost pieces. Nothing is played until you press **Confirm**. **Reject** discards it, and the partner hears about it next time. Code checks every proposal before you see it: it must be your decision, the first move must be legal, and `analyze_actions` problems block it. A proposal expires if you move on without it. Confirmed moves are played one at a time and stop at the first one that is no longer legal.
+- **Shared plan:** the partner keeps a plan (`update_plan`): an objective, why, and what would make it rethink. Earlier versions are listed under it.
+- **Hidden information:** the partner sees only what you can see (`player_view` plus your own cards).
+
+`--offline` (or **Setup → Partner → Offline stand-in**) uses a free partner with no model calls, for trying out the UI. With the LLM partner, a check-in typically costs 2–3 model calls.
+
 ## Compare players
 
 Running with `--player baseline agent` plays every game with both players in turn, then prints a comparison. You can also compare saved results later:
@@ -131,3 +149,4 @@ The tests run offline. They cover:
 - **Full games:** both players complete games with the stand-in model.
 - **Limits:** the per-decision budgets and the fallback work.
 - **Seats:** the player lands in the seat it was assigned.
+- **Partner:** the game waits for the human and accepts only legal moves; nothing runs until Confirm; Reject and expiry; proposals are checked before you see them; a reply that promises a confirm card must actually make one; the partner never sees hidden information; check-ins happen once per decision.

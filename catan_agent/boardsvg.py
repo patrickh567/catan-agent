@@ -3,16 +3,22 @@
 Catanatron places tiles on cube coordinates and names each tile's corners (spots) by direction,
 so pointy-top hexes line up exactly. The SVG only ever contains game data (numbers, resource and
 color names), never model-written text, so the viewer can insert it without sanitizing.
+
+Optional overlays for the partner page: `marks` (spots, roads and tiles the partner points at, and the
+numbered ghost pieces of a proposal) and `choices` (the human's legal moves, drawn as clickable
+targets that call the page's emitEvent). Both carry only ids validated by our own code.
 """
 
 from __future__ import annotations
 
+import html
 import math
 
 from catanatron.models.enums import CITY, ActionType, NodeRef
 from catanatron.models.map import PORT_DIRECTION_TO_NODEREFS
 from catanatron.models.tiles import Port, Water
 
+from .actions import parse_id
 from .boardinfo import edge, pips
 
 SIZE = 52  # hex corner radius in SVG units
@@ -61,8 +67,94 @@ SETTLEMENT_SHAPE = [(-8, 6), (-8, -2), (0, -10), (8, -2), (8, 6)]
 CITY_SHAPE = [(-13, 8), (-13, -2), (-6, -9), (1, -2), (13, -2), (13, 8)]
 
 
-def render_board(game, highlight=None, show_ids: bool = True) -> str:
-    """The board as an SVG string. `highlight` is the last Action, drawn with a glow."""
+MARK_COLOR = {"suggest": "#22d3ee", "proposal": "#fbbf24", "warn": "#f87171", "selected": "#ffffff"}
+PICK_EVENT = "catan_pick"
+
+
+def _badge(x, y, label, color) -> str:
+    return (f'<g class="mark-badge"><circle cx="{_f(x)}" cy="{_f(y)}" r="7.5" fill="{color}" stroke="#111" '
+            f'stroke-width="1.2"/><text x="{_f(x)}" y="{_f(y + 3.2)}" text-anchor="middle" font-size="9.5" '
+            f'font-weight="800" {FONT} fill="#111">{html.escape(str(label))}</text></g>')
+
+
+def _marks_svg(catan_map, positions, marks, me) -> list[str]:
+    """Partner overlays. Each mark: {"kind": "spot"|"road"|"tile"|"settlement"|"city", "id": ..., "style":
+    "suggest"|"proposal"|"warn"|"selected", "label": short text or ""}. settlement/city draw a ghost piece."""
+    tiles_by_id = {t.id: (coord, t) for coord, t in catan_map.land_tiles.items()}
+    ghost = PLAYER_FILL.get(me.value, "#fff") if me is not None else "#fff"
+    out, badges = [], []
+    for mark in marks or []:
+        kind, ident, label = mark.get("kind"), mark.get("id"), mark.get("label", "")
+        color = MARK_COLOR.get(mark.get("style"), MARK_COLOR["suggest"])
+        if kind == "tile" and ident in tiles_by_id:
+            cx, cy = center(tiles_by_id[ident][0])
+            out.append(f'<polygon class="mark" points="{_hexagon(cx, cy, 0.86)}" fill="{color}" fill-opacity="0.16" '
+                       f'stroke="{color}" stroke-width="4" stroke-dasharray="9 5"/>')
+            if label:
+                badges.append(_badge(cx + 22, cy - 22, label, color))
+        elif kind == "road" and isinstance(ident, (tuple, list)) and len(ident) == 2 \
+                and all(n in positions for n in ident):
+            (x1, y1), (x2, y2) = positions[ident[0]], positions[ident[1]]
+            line = f'x1="{_f(x1)}" y1="{_f(y1)}" x2="{_f(x2)}" y2="{_f(y2)}" stroke-linecap="round"'
+            out.append(f'<g class="mark"><line {line} stroke="{color}" stroke-width="15" opacity="0.35"/>'
+                       + (f'<line {line} stroke="{ghost}" stroke-width="6" opacity="0.8" stroke-dasharray="7 5"/>'
+                          if mark.get("style") == "proposal" else "")
+                       + "</g>")
+            if label:
+                badges.append(_badge((x1 + x2) / 2, (y1 + y2) / 2, label, color))
+        elif kind in ("spot", "settlement", "city") and ident in positions:
+            x, y = positions[ident]
+            out.append(f'<circle class="mark" cx="{_f(x)}" cy="{_f(y)}" r="15" fill="{color}" fill-opacity="0.22" '
+                       f'stroke="{color}" stroke-width="3"><animate attributeName="r" values="13;18;13" dur="1.8s" '
+                       f'repeatCount="indefinite"/></circle>')
+            if kind in ("settlement", "city"):
+                shape = CITY_SHAPE if kind == "city" else SETTLEMENT_SHAPE
+                out.append(f'<polygon class="mark ghost" points="{_polygon(shape, x, y)}" fill="{ghost}" '
+                           f'fill-opacity="0.55" stroke="{color}" stroke-width="2" stroke-dasharray="3 2"/>')
+            if label:
+                badges.append(_badge(x + 13, y - 13, label, color))
+    return out + badges
+
+
+def _choices_svg(catan_map, positions, choices, selected) -> list[str]:
+    """The human's legal board moves as click targets. Clicking emits PICK_EVENT with the action id
+    (robber moves emit robber@tileN; the page then asks whom to steal from)."""
+    tiles_by_id = {t.id: coord for coord, t in catan_map.land_tiles.items()}
+    out, seen_tiles = [], set()
+    for aid in choices or []:
+        kind, arg = parse_id(aid)
+        pick = f"robber@tile{arg[0]}" if kind == "robber" else aid
+        on = selected is not None and (selected == aid or selected == pick)
+        click = f'onclick="emitEvent(\'{PICK_EVENT}\', \'{html.escape(pick)}\')"'
+        title = f"<title>{html.escape(pick)}</title>"
+        if kind in ("settlement", "city") and arg in positions:
+            x, y = positions[arg]
+            color = "#ffffff" if on else ("#4ade80" if kind == "settlement" else "#facc15")
+            r = 12 if kind == "settlement" else 17
+            out.append(f'<g class="pick" {click}>{title}<circle cx="{_f(x)}" cy="{_f(y)}" r="{r + 6}" fill="transparent"/>'
+                       f'<circle class="pick-vis" cx="{_f(x)}" cy="{_f(y)}" r="{r}" fill="{color}" '
+                       f'fill-opacity="{0.55 if on else 0.28}" stroke="{color}" stroke-width="{3 if on else 2}"/></g>')
+        elif kind == "road" and all(n in positions for n in arg):
+            (x1, y1), (x2, y2) = positions[arg[0]], positions[arg[1]]
+            line = f'x1="{_f(x1)}" y1="{_f(y1)}" x2="{_f(x2)}" y2="{_f(y2)}" stroke-linecap="round"'
+            color = "#ffffff" if on else "#4ade80"
+            out.append(f'<g class="pick" {click}>{title}<line {line} stroke="transparent" stroke-width="16" '
+                       f'pointer-events="stroke"/><line class="pick-vis" {line} stroke="{color}" '
+                       f'stroke-width="{7 if on else 4}" stroke-dasharray="6 4" opacity="{0.95 if on else 0.6}"/></g>')
+        elif kind == "robber" and arg[0] in tiles_by_id and arg[0] not in seen_tiles:
+            seen_tiles.add(arg[0])
+            cx, cy = center(tiles_by_id[arg[0]])
+            color = "#ffffff" if on else "#f87171"
+            out.append(f'<g class="pick" {click}>{title}<polygon class="pick-vis" points="{_hexagon(cx, cy, 0.8)}" '
+                       f'fill="{color}" fill-opacity="{0.3 if on else 0.12}" stroke="{color}" stroke-width="3" '
+                       f'stroke-dasharray="8 5"/></g>')
+    return out
+
+
+def render_board(game, highlight=None, show_ids: bool = True, marks=None, choices=None, selected=None,
+                 me=None) -> str:
+    """The board as an SVG string. `highlight` is the last Action, drawn with a glow. `marks` and
+    `choices` are the partner page's overlays (see the module docstring); `me` colors ghost pieces."""
     board = game.state.board
     catan_map = board.map
     positions = node_positions(catan_map)
@@ -168,5 +260,7 @@ def render_board(game, highlight=None, show_ids: bool = True) -> str:
         shape = CITY_SHAPE if building == CITY else SETTLEMENT_SHAPE
         out.append(f'<polygon class="building" points="{_polygon(shape, x, y)}" fill="{PLAYER_FILL[color.value]}" '
                    f'stroke="#111" stroke-width="1.6" stroke-linejoin="round" filter="url(#shadow)"/>')
+    out += _marks_svg(catan_map, positions, marks, me)
+    out += _choices_svg(catan_map, positions, choices, selected)
     out.append("</svg>")
     return "".join(out)
