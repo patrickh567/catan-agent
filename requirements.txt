@@ -1,0 +1,23 @@
+# Python 3.12 (the version Catanatron is developed on). To set up a fresh environment:
+#
+#   conda create -n catan-agent python=3.12
+#   conda activate catan-agent
+#   pip install -r requirements.txt
+#
+# These are the versions the project was last tested with.
+
+# Game engine. The PyPI release is from 2022, so Catanatron is pinned to a
+# commit on GitHub (main as of 2026-09-08).
+catanatron @ git+https://github.com/bcollazo/catanatron.git@ecf931181b9a65bb4116a2153fb78c16f1438e00
+
+# The agent and demo
+openai==3.50.0
+gradio==6.32.0
+nicegui==4.0.0          # live game viewer (python -m catan_agent.viewer)
+python-dotenv==1.2.4    # loads OPENAI_API_KEY from a local .env
+
+# Experiment analysis
+pandas==3.1.1
+
+# Tests (run them with: pytest)
+pytest==9.2.0

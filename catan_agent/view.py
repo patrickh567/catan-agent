@@ -1,0 +1,218 @@
+"""What an LLM player sees: the fixed board, public game state, its own cards and the legal actions.
+
+Everything here is built from an allowlist of public fields (PLAN.md §5.4). The raw game object
+also holds opponents' hands, the deck order and the random-number state; none of that is read.
+tests/test_view.py checks this by changing only hidden information and comparing the views.
+"""
+
+from __future__ import annotations
+
+from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, SETTLEMENT, ActionPrompt, ActionType
+from catanatron.state_functions import (
+    get_actual_victory_points,
+    get_largest_army,
+    get_longest_road_color,
+    get_player_buildings,
+    get_visible_victory_points,
+    player_can_play_dev,
+    player_has_rolled,
+    player_key,
+    player_num_dev_cards,
+    player_num_resource_cards,
+)
+
+from .actions import action_id, describe
+from .analysis import NAMES, hand, production, trade_rates
+from .boardinfo import edge, node_summary, pips, tile_label
+
+
+def decision_point(game, color) -> tuple:
+    """Which decision the current request belongs to. Plans and budgets are per decision point:
+    one setup placement, the moment before a roll, the main turn, or a discard (PLAN.md §5.1)."""
+    state = game.state
+    if state.is_initial_build_phase:
+        roads_built = 15 - state.player_state[f"{player_key(state, color)}_ROADS_AVAILABLE"]
+        return ("setup", roads_built)
+    if state.is_discarding:
+        return ("discard", state.num_turns)
+    if state.colors[state.current_turn_index] != color:
+        return ("off_turn", state.num_turns)
+    if not player_has_rolled(state, color):
+        return ("pre_roll", state.num_turns)
+    return ("turn", state.num_turns)
+
+
+def static_board_text(game) -> str:
+    """The board layout, which never changes during a game (kept first in the prompt for caching)."""
+    board = game.state.board
+    catan_map = board.map
+    tiles = sorted(catan_map.land_tiles.values(), key=lambda t: t.id)
+    labels = [f"tile{t.id} {tile_label(t)}" + (f" ({pips(t.number)} pips)" if t.number else "") for t in tiles]
+    lines = ["BOARD (fixed for the whole game). Pips: how many of the 36 dice outcomes roll a number.", "Tiles:"]
+    lines += ["  " + "; ".join(labels[i:i + 5]) for i in range(0, len(labels), 5)]
+    lines.append("Spots (spot: tiles around it, total pips, port; neighbours = spots one road away):")
+    for n in sorted(catan_map.land_nodes):
+        neighbours = " ".join(str(x) for x in sorted(board.buildable_subgraph.neighbors(n)))
+        lines.append(f"  {n}: {node_summary(catan_map, n, tile_ids=True)}; neighbours {neighbours}")
+    return "\n".join(lines)
+
+
+def _ids(nodes) -> str:
+    return ", ".join(str(n) for n in sorted(nodes)) or "none"
+
+
+def player_view(game, color, memory: dict) -> str:
+    state = game.state
+    board = state.board
+    robber = board.map.land_tiles[board.robber_coordinate]
+    bank = ", ".join(f"{r} {n}" for r, n in zip(NAMES, state.resource_freqdeck))
+    seats = ", ".join(c.value + (" (you)" if c == color else "") for c in state.colors)
+    road_holder = get_longest_road_color(state)
+    army_holder, army_size = get_largest_army(state)
+    lines = [
+        f"GAME STATE: turn {state.num_turns + 1}; you are {color.value}. Seat order: {seats}.",
+        f"Robber on tile{robber.id} ({tile_label(robber)}). Bank: {bank}. "
+        f"Development cards left in the deck: {len(state.development_listdeck)}.",
+        "Longest road (2 VP, needs 5+): "
+        + (f"{road_holder.value} ({board.road_length})" if road_holder else "nobody")
+        + ". Largest army (2 VP, needs 3+ knights): "
+        + (f"{army_holder.value} ({army_size})" if army_holder else "nobody") + ".",
+        "",
+        "Players:",
+    ]
+    for c in state.colors:
+        key = player_key(state, c)
+        if c == color:
+            vp = f"{get_actual_victory_points(state, c)} VP ({get_visible_victory_points(state, c)} visible to others)"
+        else:
+            vp = f"{get_visible_victory_points(state, c)} VP visible"
+        roads = sorted({edge(*e) for e, owner in board.roads.items() if owner == c})
+        lines.append(
+            f"- {c.value}{' (you)' if c == color else ''}: {vp}; {player_num_resource_cards(state, c)} resource cards; "
+            f"{player_num_dev_cards(state, c)} development cards; "
+            f"{state.player_state[f'{key}_PLAYED_KNIGHT']} knights played; "
+            f"longest road {state.player_state[f'{key}_LONGEST_ROAD_LENGTH']}")
+        lines.append(
+            f"  settlements: {_ids(get_player_buildings(state, c, SETTLEMENT))}; "
+            f"cities: {_ids(get_player_buildings(state, c, CITY))}; "
+            f"roads: {' '.join(f'{a}-{b}' for a, b in roads) or 'none'}")
+
+    me = player_key(state, color)
+    h = hand(game, color)
+    cards = []
+    for card in DEVELOPMENT_CARDS:
+        n = state.player_state[f"{me}_{card}_IN_HAND"]
+        if n and card == "VICTORY_POINT":
+            cards.append(f"victory_point {n} (counted automatically)")
+        elif n:
+            playable = "playable now" if player_can_play_dev(state, color, card) else "not playable this turn"
+            cards.append(f"{card.lower()} {n} ({playable})")
+    lines += [
+        "",
+        "Your hand: " + ", ".join(f"{r} {n}" for r, n in h.items()) + f" ({sum(h.values())} cards)",
+        "Your development cards: " + (", ".join(cards) or "none"),
+        "Your expected production per roll: " + ", ".join(f"{r} {p:.2f}" for r, p in production(game, color).items()),
+        "Your bank trade rates: " + ", ".join(f"{r} {n}:1" for r, n in trade_rates(game, color).items()),
+        "",
+        "Recent events (oldest first):",
+    ]
+    lines += [f"- {e}" for e in public_events(game, color)] or ["- none yet"]
+    saved = "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in memory.items() if v)
+    lines += ["", f"Your saved plan: {saved or 'none yet'}"]
+    return "\n".join(lines)
+
+
+def event_text(record, land_tiles, viewer=None, reveal: bool = False) -> str | None:
+    """One line for an action-log record (None for end-of-turn). `viewer` is the color called "you".
+    Hidden results, i.e. development cards drawn and stolen cards, are shown only to the players
+    involved, or to everyone when reveal=True (the spectator viewer)."""
+    action, result = record.action, record.result
+    t, v = action.action_type, action.value
+    who = "you" if action.color == viewer else action.color.value
+    if t == ActionType.END_TURN:
+        return None
+    if t == ActionType.ROLL:
+        return f"{who} rolled {sum(result)}" if result else f"{who} rolled"
+    if t == ActionType.BUILD_SETTLEMENT:
+        return f"{who} built a settlement on {v}"
+    if t == ActionType.BUILD_CITY:
+        return f"{who} built a city on {v}"
+    if t == ActionType.BUILD_ROAD:
+        return f"{who} built road {'-'.join(map(str, edge(*v)))}"
+    if t == ActionType.BUY_DEVELOPMENT_CARD:
+        shown = result and (reveal or action.color == viewer)
+        return f"{who} bought a development card" + (f" ({result.lower()})" if shown else "")
+    if t == ActionType.MOVE_ROBBER:
+        coordinate, victim = v[0], v[1]
+        text = f"{who} moved the robber to tile{land_tiles[coordinate].id}"
+        if victim:
+            text += f" and stole from {'you' if victim == viewer else victim.value}"
+            if result and (reveal or viewer in (action.color, victim)):
+                text += f" ({result.lower()})"
+        return text
+    if t == ActionType.DISCARD_RESOURCE:
+        return f"{who} discarded 1 {v.lower()}"
+    if t == ActionType.MARITIME_TRADE:
+        give = [r for r in v[:4] if r is not None]
+        return f"{who} traded {len(give)} {give[0].lower()} for 1 {v[4].lower()} with the bank"
+    if t == ActionType.PLAY_KNIGHT_CARD:
+        return f"{who} played a knight"
+    if t == ActionType.PLAY_MONOPOLY:
+        return f"{who} played monopoly on {v.lower()}"
+    if t == ActionType.PLAY_YEAR_OF_PLENTY:
+        return f"{who} played year of plenty (" + " and ".join(r.lower() for r in v) + ")"
+    if t == ActionType.PLAY_ROAD_BUILDING:
+        return f"{who} played road building"
+    return f"{who}: {t.value.lower().replace('_', ' ')}"
+
+
+def public_events(game, color, limit: int = 16) -> list[str]:
+    """The action log as `color` may see it."""
+    land_tiles = game.state.board.map.land_tiles
+    events = [text for record in game.state.action_records if (text := event_text(record, land_tiles, viewer=color))]
+    return events[-limit:]
+
+
+def _last_roll(state, color):
+    for record in reversed(state.action_records):
+        if record.action.action_type == ActionType.ROLL and record.action.color == color:
+            return sum(record.result)
+    return None
+
+
+def decision_text(game, color, playable_actions, note: str = "") -> str:
+    state = game.state
+    kind = decision_point(game, color)[0]
+    if kind == "setup":
+        if state.current_prompt == ActionPrompt.BUILD_INITIAL_SETTLEMENT:
+            which = "first" if not get_player_buildings(state, color, SETTLEMENT) else "second"
+            task = (f"Setup: place your {which} settlement and the road touching it, "
+                    "e.g. [\"settlement@N\", \"road@N-M\"] where M is a neighbour of N.")
+        else:
+            task = "Setup: place the road touching the settlement you just built."
+    elif kind == "discard":
+        count = state.discard_counts[state.color_to_index[color]]
+        task = (f"A 7 was rolled and you hold more than {state.discard_limit} cards: discard {count} "
+                "cards, one discard:<resource> id per card.")
+    elif kind == "pre_roll":
+        task = ("Before rolling you may play one development card, or just roll, "
+                "e.g. [\"play_knight\", \"robber@tile5:steal_blue\", \"roll\"] or [\"roll\"].")
+    elif kind == "turn":
+        rolled = _last_roll(state, color)
+        if state.current_prompt == ActionPrompt.MOVE_ROBBER:
+            first = f"You rolled {rolled}: move the robber" if rolled == 7 else "Move the robber for your knight"
+            task = f"{first}, then plan the rest of your turn, ending with end_turn."
+        elif state.is_road_building:
+            task = (f"Road building: place your free roads ({state.free_roads_available} left), then plan "
+                    "the rest of your turn, ending with end_turn.")
+        else:
+            task = (f"Your turn (you rolled {rolled}): list everything you want to do this turn, in order, "
+                    "ending with end_turn.")
+    else:
+        task = "Respond to the trade offer."
+    lines = [f"DECISION: {task}"]
+    if note:
+        lines.append(f"Note: {note}")
+    lines.append("Legal actions right now (id: what it does):")
+    lines += [f"- {action_id(game, a)}: {describe(game, color, a)}" for a in playable_actions]
+    return "\n".join(lines)

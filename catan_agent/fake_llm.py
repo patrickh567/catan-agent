@@ -1,0 +1,77 @@
+"""An offline stand-in for the Responses API, for tests and dry runs: no network, no cost.
+
+It reads the legal actions from the prompt and follows a fixed, simple policy. When it is given the
+agent's tools it first calls two analyses, so the agent's whole tool loop runs.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+
+class _Call:
+    type = "function_call"
+
+    def __init__(self, name: str, args: dict, index: int):
+        self.name, self.arguments, self.call_id = name, json.dumps(args), f"fake_call_{index}"
+
+    def model_dump(self, **_):
+        return {"type": self.type, "name": self.name, "arguments": self.arguments, "call_id": self.call_id}
+
+
+class FakeResponse:
+    status = "completed"
+    output_text = ""
+    usage = None
+
+    def __init__(self, calls: list[tuple[str, dict]]):
+        self.output = [_Call(name, args, i) for i, (name, args) in enumerate(calls)]
+
+
+def legal_ids(prompt: str) -> list[str]:
+    section = prompt.split("Legal actions right now", 1)[-1]
+    return re.findall(r"^- (\S+): ", section, flags=re.M)
+
+
+def submission(actions: list[str]) -> tuple[str, dict]:
+    return "submit_actions", {"actions": actions, "explanation": "fake model", "objective": "",
+                              "observations": "", "reconsider_if": ""}
+
+
+class FakeModel:
+    """Call it like llm.respond(meter, **kwargs)."""
+
+    def __init__(self, analyses=("analyze_resources", "analyze_expansion")):
+        self.analyses = analyses
+
+    def __call__(self, meter, **kwargs):
+        items = kwargs.get("input", [])
+        prompt = next(i["content"] for i in items if isinstance(i, dict) and i.get("role") == "user")
+        tools = {t["name"] for t in kwargs.get("tools", [])}
+        answered = any(isinstance(i, dict) and i.get("type") == "function_call_output" for i in items)
+        if kwargs.get("tool_choice") == "auto" and not answered and tools.issuperset(self.analyses):
+            calls = [(name, {}) for name in self.analyses]
+        else:
+            calls = [submission(self.choose(prompt))]
+        meter.calls += 1
+        meter.input_tokens += sum(len(str(i.get("content", ""))) for i in items if isinstance(i, dict)) // 4
+        meter.output_tokens += 40
+        return FakeResponse(calls)
+
+    @staticmethod
+    def choose(prompt: str) -> list[str]:
+        legal = legal_ids(prompt)
+        if "DECISION: Setup" in prompt:
+            spots = re.findall(r"^- (settlement@\d+): .*?\((\d+) pips\)", prompt, flags=re.M)
+            return [max(spots, key=lambda s: int(s[1]))[0]] if spots else legal[:1]
+        robber = [a for a in legal if a.startswith("robber@")]
+        if robber:
+            return [next((a for a in robber if ":steal_" in a), robber[0])]
+        if "roll" in legal:
+            return ["roll"]
+        for prefix in ("city@", "settlement@", "road@", "buy_dev_card"):
+            options = [a for a in legal if a.startswith(prefix)]
+            if options:
+                return [options[0], "end_turn"]
+        return ["end_turn"] if "end_turn" in legal else legal[:1]

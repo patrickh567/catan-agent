@@ -1,0 +1,109 @@
+"""The players run whole games with an offline stand-in model; budgets and the fallback hold."""
+
+import re
+from collections import defaultdict
+
+import pytest
+from catanatron import Color, Game, RandomPlayer
+from catanatron.players.value import ValueFunctionPlayer
+from catanatron.players.weighted_random import WeightedRandomPlayer
+
+from catan_agent.analysis import analyze_actions
+from catan_agent.boardinfo import edge
+from catan_agent.fake_llm import FakeModel, FakeResponse, legal_ids, submission
+from catan_agent.players import AgentPlayer, BaselinePlayer
+from catan_agent.run import seat_players
+
+from conftest import COLORS, bot_game
+
+
+def play(player, seed=3, max_turns=300):
+    opponents = [WeightedRandomPlayer(Color.BLUE), WeightedRandomPlayer(Color.WHITE),
+                 ValueFunctionPlayer(Color.ORANGE)]
+    game = Game(seat_players(seed, player, opponents, seed % 4), seed=seed)
+    while game.winning_color() is None and game.state.num_turns < max_turns:
+        game.play_tick()
+    return game
+
+
+def calls_per_decision_point(player) -> dict:
+    calls = defaultdict(int)
+    for entry in player.trace:
+        calls[tuple(entry["point"])] += sum(step["type"] == "model_call" for step in entry["steps"])
+    return calls
+
+
+@pytest.mark.parametrize("cls", [BaselinePlayer, AgentPlayer])
+def test_plays_a_whole_game_with_the_fake_model(cls):
+    player = cls(Color.RED, model="fake", responder=FakeModel())
+    game = play(player)
+    stats = player.stats
+    assert game.winning_color() is not None or game.state.num_turns >= 300
+    assert stats["decision_points"] > 10
+    assert max(calls_per_decision_point(player).values()) <= player.budget.model_calls
+    if cls is AgentPlayer:
+        assert stats["analysis_calls"] > 0
+
+
+def test_later_steps_of_a_list_play_without_another_model_call():
+    prompts = []
+
+    def scripted(meter, **kwargs):
+        """Each setup placement: the first legal spot, plus a road to one of its neighbours."""
+        meter.calls += 1
+        system, prompt = kwargs["input"][0]["content"], kwargs["input"][1]["content"]
+        prompts.append(prompt)
+        spot = legal_ids(prompt)[0].split("@")[1]
+        neighbour = re.search(rf"^  {spot}: .*; neighbours (\d+)", system, re.M)[1]
+        return FakeResponse([submission([f"settlement@{spot}", f"road@{spot}-{neighbour}"])])
+
+    player = BaselinePlayer(Color.RED, model="fake", responder=scripted)
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    while game.state.is_initial_build_phase:
+        game.play_tick()
+    assert len(prompts) == 2  # one model call per placement
+    assert player.stats["planned_steps"] == 4  # each call's settlement and road were both played
+    assert len({edge(*e) for e, c in game.state.board.roads.items() if c == Color.RED}) == 2
+
+
+def test_a_model_that_never_submits_uses_the_budget_then_falls_back():
+    def silent(meter, **kwargs):
+        meter.calls += 1
+        meter.output_tokens += 100
+        return FakeResponse([])
+
+    player = AgentPlayer(Color.RED, model="fake", responder=silent)
+    play(player, max_turns=30)
+    assert player.stats["fallbacks"] >= player.stats["decision_points"] > 0
+    assert set(calls_per_decision_point(player).values()) == {player.budget.model_calls}
+
+
+def test_an_illegal_first_action_is_rejected():
+    def wrong(meter, **kwargs):
+        meter.calls += 1
+        return FakeResponse([submission(["settlement@999"])])
+
+    player = BaselinePlayer(Color.RED, model="fake", responder=wrong)
+    play(player, max_turns=20)
+    assert player.stats["rejected_submissions"] > 0
+    assert player.stats["fallbacks"] >= player.stats["rejected_submissions"]
+    assert player.memory["objective"] == ""  # a rejected submission doesn't change the saved plan
+
+
+def test_seat_placement_puts_the_player_where_asked():
+    for seed in range(12):
+        for seat in range(4):
+            player = RandomPlayer(Color.RED)
+            opponents = [RandomPlayer(c) for c in COLORS[1:]]
+            game = Game(seat_players(seed, player, opponents, seat), seed=seed)
+            assert game.state.colors[seat] == Color.RED
+
+
+def test_analyze_actions_flags_problems():
+    game = bot_game(0)
+    me = game.state.current_color()
+    report = analyze_actions(game, me, ["city@0", "road@0-99"], legal_ids=set())
+    issues = [issue for step in report["steps"] for issue in step.get("issues", [])]
+    assert "not legal right now" in issues
+    assert any("no road segment" in issue or "not a valid" in issue for issue in issues)
+    assert report["all_steps_ok"] is False

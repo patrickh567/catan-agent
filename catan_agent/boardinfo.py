@@ -1,0 +1,45 @@
+"""Public facts about the fixed board: tiles, number tokens, settlement spots and ports."""
+
+from __future__ import annotations
+
+from catanatron.models.map import number_probability
+
+
+def pips(number) -> int:
+    """Dots on a number token: how many of the 36 dice outcomes roll it (6 and 8 have 5)."""
+    return 0 if number is None else round(36 * number_probability(number))
+
+
+def tile_label(tile) -> str:
+    return "desert" if tile.resource is None else f"{tile.resource.lower()} {tile.number}"
+
+
+def node_tiles(catan_map, node: int) -> list:
+    """Producing tiles around a spot (the desert is left out), by tile id."""
+    tiles = catan_map.adjacent_tiles.get(node, [])
+    return sorted((t for t in tiles if t.resource is not None), key=lambda t: t.id)
+
+
+def node_pips(catan_map, node: int) -> int:
+    return sum(pips(t.number) for t in node_tiles(catan_map, node))
+
+
+def node_port(catan_map, node: int) -> str | None:
+    for resource, nodes in catan_map.port_nodes.items():
+        if node in nodes:
+            return "3:1" if resource is None else f"2:1 {resource.lower()}"
+    return None
+
+
+def node_summary(catan_map, node: int, tile_ids: bool = False) -> str:
+    """e.g. 'wheat 6, ore 8, brick 3 (12 pips), port 3:1'."""
+    tiles = node_tiles(catan_map, node)
+    parts = ", ".join((f"tile{t.id} " if tile_ids else "") + tile_label(t) for t in tiles)
+    text = f"{parts or 'no production'} ({node_pips(catan_map, node)} pips)"
+    port = node_port(catan_map, node)
+    return text + (f", port {port}" if port else "")
+
+
+def edge(a: int, b: int) -> tuple[int, int]:
+    """Road segments are named with the smaller spot first."""
+    return (a, b) if a < b else (b, a)
