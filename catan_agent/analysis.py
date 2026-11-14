@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections import Counter, deque
 
 from catanatron.models.decks import starting_devcard_bank
-from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, RESOURCES, SETTLEMENT
+from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, RESOURCES, SETTLEMENT, ActionType
 from catanatron.models.player import Color
 from catanatron.state_functions import (
     get_actual_victory_points,
@@ -166,6 +166,93 @@ def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3) -> dict:
     spots.sort(key=lambda s: (-(s["pips"] - 2 * s["roads_needed"]), s["roads_needed"], s["spot"]))
     return {"ranking": "pips minus 2 per road needed",
             "open_spots_within_3_roads": spots[:limit] or "none: extend roads toward open areas, or build cities"}
+
+
+VARIETY_PIPS = 4  # Catanatron's value function counts each newly produced resource like 4 pips of production
+
+
+def board_supply(catan_map) -> dict[str, int]:
+    """Pips of each resource on the whole board: a low total means a scarce resource."""
+    supply = dict.fromkeys(NAMES, 0)
+    for tile in catan_map.land_tiles.values():
+        if tile.resource is not None:
+            supply[tile.resource.lower()] += pips(tile.number)
+    return supply
+
+
+def _spot_value(catan_map, n: int, have: set[str]) -> tuple[int, list[str]]:
+    new = sorted({t.resource.lower() for t in node_tiles(catan_map, n)} - have)
+    return node_pips(catan_map, n) + VARIETY_PIPS * len(new), new
+
+
+def _beyond(board, near: int, far: int, have: set[str]) -> list[dict]:
+    """Open spots one road past `far`, for a road from `near` to `far` (far itself is next to near)."""
+    found = []
+    for x in board.buildable_subgraph.neighbors(far):
+        if x != near and x in board.board_buildable_ids:
+            value, new = _spot_value(board.map, x, have)
+            found.append({"spot": x, "value": value,
+                          "text": f"spot {x}: {node_summary(board.map, x)}" + (f"; new for you: {'/'.join(new)}" if new else "")})
+    return sorted(found, key=lambda s: (-s["value"], s["spot"]))
+
+
+def analyze_setup(game, color, limit: int = 8) -> dict:
+    """Setup placements. On a settlement step: the best open spots, scored as pips plus 4 per resource you
+    don't produce yet, each with where its roads lead. On the road step: where each legal road leads."""
+    state, board = game.state, game.state.board
+    catan_map = board.map
+    owned = get_player_buildings(state, color, SETTLEMENT) + get_player_buildings(state, color, CITY)
+    have = {t.resource.lower() for n in owned for t in node_tiles(catan_map, n)}
+    numbers = {t.number for n in owned for t in node_tiles(catan_map, n)}
+    facts = {"your_resources_so_far": sorted(have) or "none", "your_numbers": sorted(numbers) or "none",
+             "board_supply_in_pips": board_supply(catan_map) | {"note": "lower = scarcer"}}
+
+    actions = game.playable_actions
+    road_step = (state.is_initial_build_phase and state.current_color() == color and actions
+                 and all(a.action_type == ActionType.BUILD_ROAD for a in actions))
+    if road_step:
+        roads = []
+        for a in actions:
+            near, far = a.value if a.value[0] in owned else a.value[::-1]
+            beyond = _beyond(board, near, far, have)
+            roads.append((sum(s["value"] for s in beyond), {
+                "action": f"road@{edge(near, far)[0]}-{edge(near, far)[1]}",
+                "ends_at": f"spot {far}, which can never be settled (next to your settlement at spot {near})",
+                "best_target": beyond[0]["spot"] if beyond else None,
+                "leads_toward": [s["text"] for s in beyond] or "no open spot beyond",
+            }))
+        roads.sort(key=lambda r: -r[0])
+        return {"phase": f"setup: the road from your new settlement at spot {near}",
+                "how_to_read": "A road's value is the open spots one step past its end (ranked by their combined "
+                               "score); the end spot itself is blocked by your settlement. Best first.",
+                **facts, "roads_best_first": [r for _, r in roads]}
+
+    spots = []
+    for n in board.board_buildable_ids:
+        value, new = _spot_value(catan_map, n, have)
+        have_after = have | {t.resource.lower() for t in node_tiles(catan_map, n)}
+        roads = []
+        for far in sorted(board.buildable_subgraph.neighbors(n)):
+            beyond = _beyond(board, n, far, have_after)
+            text = ("toward " + "; ".join(s["text"] for s in beyond[:2])) if beyond else "no open spot beyond"
+            roads.append((sum(s["value"] for s in beyond), f"road@{edge(n, far)[0]}-{edge(n, far)[1]}", text))
+        roads.sort(key=lambda r: -r[0])
+        spot = {"spot": n, "action": f"settlement@{n}", "score": value, "tiles": node_summary(catan_map, n),
+                "new_resources_for_you": new}
+        repeats = sorted({t.number for t in node_tiles(catan_map, n)} & numbers)
+        if repeats:
+            spot["repeats_your_numbers"] = repeats
+        spot["blocks_spots"] = sorted(board.buildable_subgraph.neighbors(n))
+        spot["roads_best_first"] = {road: text for _, road, text in roads}
+        spots.append((value, roads[0][0] if roads else -1, n, spot))
+    spots.sort(key=lambda s: (-s[0], -s[1], s[2]))
+    phase = ("setup: your first settlement" if not owned else
+             "setup: your second settlement (it also pays one card per tile around it right away)")
+    return {"phase": phase,
+            "ranking": f"score = pips + {VARIETY_PIPS} per resource you don't produce yet (Catanatron's value-function "
+                       "weighting); ties go to the better road. Settling a spot blocks its neighbours (blocks_spots) "
+                       "for everyone; each road is judged by the open spots one step past its end (their combined score).",
+            **facts, "best_open_spots": [s for *_, s in spots[:limit]]}
 
 
 def dev_card_odds(game, color) -> dict[str, float]:

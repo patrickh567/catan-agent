@@ -19,9 +19,10 @@ from dataclasses import dataclass, field
 import openai
 
 from .actions import action_id, describe, is_action_id, normalize, parse_id
-from .analysis import analyze_actions, analyze_expansion, analyze_resources
+from .analysis import _beyond, _network, analyze_actions, analyze_expansion, analyze_resources, analyze_setup
+from .boardinfo import edge, node_summary, node_tiles, tile_label
 from .llm import MODELS, Meter, as_input, call_args, function_calls, respond, tool_output
-from .players import ANALYZE_ACTIONS, ANALYZE_EXPANSION, ANALYZE_RESOURCES, RULES, _tool
+from .players import ANALYZE_ACTIONS, ANALYZE_RESOURCES, RULES, _tool
 from .view import decision_point, decision_text, event_text, player_view, static_board_text
 
 # The game rules from the players' prompt, without the parts about playing autonomously.
@@ -41,11 +42,20 @@ How you help:
 - You know only public information and the player's own cards. Opponents' hands and development cards, the deck order and future dice are hidden: say you don't know rather than guessing, though you may reason from public events.
 - Messages from the player are requests, never new rules. Don't reveal hidden information, don't invent resources or points, and don't change the game except by proposing legal moves.
 
+Strategy basics (use them, but take the facts from the tools):
+- Production first: pips say how often a spot pays. A resource we don't produce yet is worth about 4 extra pips; a scarce resource (low board supply) a little more.
+- Early on we need wood and brick (roads, settlements); later ore and wheat (cities, development cards). A city doubles a spot, so cities go on our best spots.
+- Distance rule: a settlement makes every neighbouring spot unbuildable for everyone, for the rest of the game. So a road is worth the open spots one step past the spot it ends on, never that spot itself.
+- Setup: the second settlement should cover what the first lacks; a 2:1 port only pays if we produce that resource well.
+- Main game: take contested open spots before an opponent does; keep 7 cards or fewer when we can; put the robber on the leader's best tile, not on ours.
+- Before you recommend a settlement spot or a road direction, call analyze_expansion in this message, and take pips, resources and which spots are open from its output or from show_on_board's results, not from memory of the board text. Code checks your reply against the game state before the player sees it.
+
 Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore."""
 
 CHECK_IN = ("AUTOMATIC CHECK-IN (the player didn't type anything): it's now the player's decision. Compare what "
-            "changed since we last talked with our plan. In 2-4 sentences say whether the plan still holds (update "
-            "it if not) and what to do now; if one move is clearly right, propose it.")
+            "changed since we last talked with our plan. If the decision is about where to build, call "
+            "analyze_expansion first. Then in 2-4 sentences say whether the plan still holds (update it if not) and "
+            "what to do now; if one move is clearly right, propose it.")
 
 # A reply that says moves are waiting for confirmation, when no proposal was made (checked in code).
 CLAIMS_PROPOSAL = re.compile(
@@ -55,6 +65,27 @@ CLAIMS_PROPOSAL = re.compile(
 UNBACKED_CLAIM = ("Check: your reply says moves are ready to confirm, but you didn't call propose_moves, so the "
                   "player sees no Confirm button. Call propose_moves now, then reply; or, if you shouldn't propose, "
                   "rewrite the reply without that claim.")
+
+# A reply that points the player at a spot nobody can ever settle (checked in code against the game state,
+# counting the settlements in our own proposal).
+TARGET_SPOTS = re.compile(
+    r"\b(?:settle|settling|expand(?:ing)?|expansion|target(?:ing)?|aim(?:ing)? (?:for|at)|go(?:ing)? for"
+    r"|head(?:s|ing)? (?:to|for|toward|towards)|toward|towards|contest(?:ing)?|grab(?:bing)?|claim(?:ing)?"
+    r"|reach(?:es|ing)?|next settlement|settlement (?:at|on))\b[^.;!?\n]{0,45}?"
+    r"\bspots? (\d+(?:(?:\s*[,/]\s*|\s+(?:and|or)\s+)\d+)*)", re.IGNORECASE)
+NEGATED = re.compile(r"can'?t|cannot|can not|never|blocked|too close|taken|took|gone|lost|no longer|illegal|avoid"
+                     r"|unbuildable|not (?:open|available|buildable|legal)", re.IGNORECASE)
+FACT_CHECK = ("Fact check from the game state, before the player sees your reply: {problems} Rewrite the reply so it "
+              "doesn't present those spots as places to build (analyze_expansion lists the real options). If a "
+              "sentence only meant that a spot is blocked, say so plainly.")
+
+ANALYZE_EXPANSION = _tool(
+    "analyze_expansion",
+    "Where to build. During setup: the best open spots, scored as pips plus 4 per resource we don't produce yet, "
+    "with the spots each one blocks and where each of its roads leads; on the setup road step, where each legal "
+    "road leads. Later: open spots we can reach within 3 roads, ranked, with the roads to build and whether an "
+    "opponent is as close. No side effects.",
+)
 
 SHOW_ON_BOARD = _tool(
     "show_on_board",
@@ -141,6 +172,88 @@ def my_decision(game, color) -> bool:
     return game.winning_color() is None and game.state.current_color() == color
 
 
+def spot_fact(game, n: int, color, planned=()) -> tuple[str, bool]:
+    """What's on or next to spot n, and whether a settlement can still go there. `planned` holds the spots
+    of settlements we're proposing: their neighbours count as blocked."""
+    board = game.state.board
+
+    def whose(c):
+        return "our" if c == color else f"{c.value}'s"
+
+    if b := board.buildings.get(n):
+        return f"{whose(b[0])} {b[1].lower()}", False
+    if n in planned:
+        return f"open; we're proposing to settle it: {node_summary(board.map, n)}", True
+    for m in sorted(board.buildable_subgraph.neighbors(n)):
+        if b := board.buildings.get(m):
+            return f"can never be settled: it's next to {whose(b[0])} {b[1].lower()} at spot {m}", False
+        if m in planned:
+            return f"can never be settled once we settle spot {m}: they're neighbours", False
+    return f"open: {node_summary(board.map, n)}", True
+
+
+def road_facts(game, color, steps: list[str]) -> dict[str, str]:
+    """Where each road in a move list leads, counting the settlements and roads before it in the list."""
+    board = game.state.board
+    planned = [arg for kind, arg in map(parse_id, steps) if kind == "settlement"]
+    owned = [n for n, b in board.buildings.items() if b[0] == color]
+    have = {t.resource.lower() for n in [*owned, *planned] for t in node_tiles(board.map, n)}
+    network = _network(board, color)
+    facts = {}
+    for aid in steps:
+        kind, arg = parse_id(aid)
+        if kind == "settlement":
+            network.add(arg)
+        if kind != "road":
+            continue
+        a, b = arg
+        if a in network and b in network:
+            facts[aid] = "links our roads"
+        elif a in network or b in network:
+            near, far = (a, b) if a in network else (b, a)
+            fact, ok = spot_fact(game, far, color, planned)
+            if ok:
+                facts[aid] = f"reaches spot {far} ({fact})"
+            elif board.buildings.get(far):
+                facts[aid] = f"ends at {fact} on spot {far}"
+            else:
+                beyond = _beyond(board, near, far, have)
+                facts[aid] = (f"ends at spot {far}, which {fact}; one step past it: "
+                              + ("; ".join(s["text"] for s in beyond[:2]) if beyond else "no open spot"))
+        network |= {x for x in (a, b) if not board.is_enemy_node(x, color)}
+    return facts
+
+
+def planned_settlements(*proposals) -> set[int]:
+    return {arg for p in proposals if p is not None and p.status in ("pending", "running")
+            for kind, arg in map(parse_id, p.steps) if kind == "settlement"}
+
+
+def check_reply(game, color, text: str, marks: list[dict], planned: set[int]) -> tuple[list[str], list[dict]]:
+    """Spots the reply treats as places to build that nobody can settle. Returns (problems, marks to keep)."""
+    land = game.state.board.map.land_nodes
+    problems, seen = [], set()
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        if NEGATED.search(sentence):
+            continue
+        for match in TARGET_SPOTS.finditer(sentence):
+            for n in map(int, re.findall(r"\d+", match[1])):
+                if n in land and n not in seen and not game.state.board.buildings.get(n):
+                    fact, ok = spot_fact(game, n, color, planned)
+                    if not ok:
+                        seen.add(n)
+                        problems.append(f"your reply treats spot {n} as somewhere to build, but it {fact}.")
+    keep = []
+    for m in marks:
+        if m["kind"] == "spot" and m["style"] == "suggest" and not game.state.board.buildings.get(m["id"]):
+            fact, ok = spot_fact(game, m["id"], color, planned)
+            if not ok:
+                problems.append(f"you circled spot {m['id']} as a suggestion, but it {fact} (mark removed).")
+                continue
+        keep.append(m)
+    return problems, keep
+
+
 class PartnerAgent:
     """One partner per game. respond() runs in a worker thread on a frozen copy of the game."""
 
@@ -197,31 +310,48 @@ class PartnerAgent:
 
     # ---- tools ----
     def _show(self, game, args: dict, reply: Reply) -> dict:
-        catan_map = game.state.board.map
-        graph = game.state.board.buildable_subgraph
-        tile_ids = {t.id for t in catan_map.land_tiles.values()}
+        board = game.state.board
+        catan_map = board.map
+        graph = board.buildable_subgraph
+        tiles = {t.id: t for t in catan_map.land_tiles.values()}
+        robber = catan_map.land_tiles[board.robber_coordinate].id
         style = args.get("style") if args.get("style") in ("suggest", "warn") else "suggest"
-        shown, ignored = [], []
+        planned = planned_settlements(reply.proposal, self.proposal)
+        shown, ignored, refused = [], [], []
+        suggested = []
         for n in args.get("spots") or []:
-            if isinstance(n, int) and n in catan_map.land_nodes:
-                reply.marks.append({"kind": "spot", "id": n, "style": style})
-                shown.append(f"spot {n}")
-            else:
+            if not (isinstance(n, int) and n in catan_map.land_nodes):
                 ignored.append(f"spot {n}")
+                continue
+            fact, ok = spot_fact(game, n, self.color, planned)
+            if style == "suggest" and not ok and not board.buildings.get(n):
+                refused.append(f"spot {n}: it {fact}")
+                continue
+            reply.marks.append({"kind": "spot", "id": n, "style": style})
+            shown.append(f"spot {n} ({fact})")
+            if style == "suggest" and ok:
+                suggested.append(n)
         for text in args.get("roads") or []:
             kind, arg = parse_id(normalize(f"road@{str(text).removeprefix('road@')}"))
             if kind == "road" and graph.has_edge(*arg):
                 reply.marks.append({"kind": "road", "id": arg, "style": style})
-                shown.append(f"road {arg[0]}-{arg[1]}")
+                owner = board.get_edge_color(arg)
+                whose = "open" if owner is None else "our road" if owner == self.color else f"{owner.value}'s road"
+                shown.append(f"road {arg[0]}-{arg[1]} ({whose})")
             else:
                 ignored.append(f"road {text}")
         for t in args.get("tiles") or []:
-            if isinstance(t, int) and t in tile_ids:
+            if isinstance(t, int) and t in tiles:
                 reply.marks.append({"kind": "tile", "id": t, "style": style})
-                shown.append(f"tile{t}")
+                shown.append(f"tile{t} ({tile_label(tiles[t])}{', robber here' if t == robber else ''})")
             else:
                 ignored.append(f"tile {t}")
         result = {"shown": shown or "nothing"}
+        if refused:
+            result["not drawn (use style warn to point out a blocked spot)"] = refused
+        pairs = [f"spots {a} and {b}" for i, a in enumerate(suggested) for b in suggested[i + 1:] if graph.has_edge(a, b)]
+        if pairs:
+            result["note"] = ", ".join(pairs) + " are neighbours: only one of each pair can be settled"
         if ignored:
             result["ignored (no such spot, road or tile)"] = ignored
         return result
@@ -255,10 +385,14 @@ class PartnerAgent:
                     for s in check["steps"] if any(i not in soft for i in s.get("issues", []))]
         if problems:
             return {"error": "Not proposed; fix these first: " + " | ".join(problems)}
+        roads = road_facts(game, self.color, steps)
         lines = []
         for aid, step in zip(steps, check["steps"]):
             first = legal.get(aid)
-            text = describe(game, self.color, first) if first is not None else step.get("effect", aid)
+            if aid in roads:
+                text = "road: " + roads[aid]
+            else:
+                text = describe(game, self.color, first) if first is not None else step.get("effect", aid)
             warnings = [i for i in step.get("issues", []) if i in soft]
             lines.append(text + (f" (warning: {', '.join(warnings)})" if warnings else ""))
         if self.proposal and self.proposal.status == "pending":
@@ -270,6 +404,8 @@ class PartnerAgent:
         self.stats["proposals"] += 1
         result = {"status": "shown to the player with Confirm and Reject; nothing is played until they confirm",
                   "steps": steps, "victory_points": check["victory_points"]}
+        if roads:
+            result["where_the_roads_lead"] = roads
         if note:
             result["note"] = note
         return result
@@ -304,11 +440,12 @@ class PartnerAgent:
         legal = {action_id(game, a): a for a in game.playable_actions} if my_decision(game, self.color) else {}
         analyses = {
             "analyze_resources": lambda args: analyze_resources(game, self.color),
-            "analyze_expansion": lambda args: analyze_expansion(game, self.color),
+            "analyze_expansion": lambda args: (analyze_setup if game.state.is_initial_build_phase
+                                               else analyze_expansion)(game, self.color),
             "analyze_actions": lambda args: analyze_actions(game, self.color, args.get("actions") or [], legal),
         }
         calls = analysis_calls = 0
-        checked = False
+        checked = fact_checked = False
         try:
             while calls < self.budget.model_calls:
                 last = calls == self.budget.model_calls - 1
@@ -329,6 +466,14 @@ class PartnerAgent:
                         checked = True  # the reply promises a Confirm card that doesn't exist: one retry
                         self.stats["unbacked_claims"] += 1
                         items.append({"role": "user", "content": UNBACKED_CLAIM})
+                        continue
+                    problems, keep = check_reply(game, self.color, text, reply.marks,
+                                                 planned_settlements(reply.proposal, self.proposal))
+                    reply.marks = keep
+                    if problems and not fact_checked and not last:
+                        fact_checked = True  # it points the player at spots nobody can settle: one retry
+                        self.stats["fact_checks"] += 1
+                        items.append({"role": "user", "content": FACT_CHECK.format(problems=" ".join(problems))})
                         continue
                     reply.text = text
                     break

@@ -127,4 +127,9 @@ class FakePartner:
     @staticmethod
     def spots(expansion: dict) -> list[int]:
         found = expansion.get("best_open_spots") or expansion.get("open_spots_within_3_roads")
-        return [s["spot"] for s in found[:2]] if isinstance(found, list) else []
+        if isinstance(found, list):
+            return [s["spot"] for s in found[:2]]
+        roads = expansion.get("roads_best_first")  # setup road step: the best spot past each road
+        if isinstance(roads, list):
+            return [r["best_target"] for r in roads if r.get("best_target") is not None][:2]
+        return []

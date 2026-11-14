@@ -3,17 +3,22 @@
 import asyncio
 import json
 import random
+import re
 
-from catanatron import Color
+from catanatron import Color, Game
+from catanatron.models.enums import ActionType
+from catanatron.players.value import ValueFunctionPlayer
 
 from catan_agent.actions import action_id
+from catan_agent.analysis import VARIETY_PIPS, analyze_setup
+from catan_agent.boardinfo import node_pips, node_tiles
 from catan_agent.boardsvg import PICK_EVENT, render_board
 from catan_agent.fake_llm import FakePartner, FakeResponse
 from catan_agent.partner import UNBACKED_CLAIM, PartnerAgent, proposal_marks
 from catan_agent.partner_table import HUMAN, PartnerTable
 from catan_agent.table import Seat
 
-from conftest import snapshots
+from conftest import COLORS, snapshots
 from test_view import hide_differently
 
 
@@ -163,6 +168,86 @@ def test_a_reply_that_promises_a_confirm_card_must_make_one():
     honest = Scripted("Spot 8 looks best; want me to propose it?")
     reply = PartnerAgent(game.state.current_color(), model="offline", responder=honest).respond(game, "where?")
     assert len(honest.seen) == 1 and reply.proposal is None
+
+
+def blocked_pair(game):
+    """A legal first settlement and one of its neighbours, which the settlement would block."""
+    n = next(a.value for a in game.playable_actions if a.action_type == ActionType.BUILD_SETTLEMENT)
+    return n, min(game.state.board.buildable_subgraph.neighbors(n))
+
+
+def test_setup_analysis_scores_new_resources_and_says_where_roads_lead():
+    game = setup_game()
+    me = game.state.current_color()
+    result = analyze_setup(game, me)
+    spots = result["best_open_spots"]
+    catan_map = game.state.board.map
+    for s in spots:
+        resources = {t.resource.lower() for t in node_tiles(catan_map, s["spot"])}
+        assert s["score"] == node_pips(catan_map, s["spot"]) + VARIETY_PIPS * len(resources)
+        for road, text in s["roads_best_first"].items():
+            targets = {int(x) for x in re.findall(r"spot (\d+)", text)}
+            assert targets and not targets & set(s["blocks_spots"]) or text == "no open spot beyond"
+    assert [s["score"] for s in spots] == sorted((s["score"] for s in spots), reverse=True)
+
+    game = game.copy()
+    game.execute(next(a for a in game.playable_actions if a.value == spots[0]["spot"]))
+    roads = analyze_setup(game, me)["roads_best_first"]
+    near = spots[0]["spot"]
+    assert len(roads) == len(game.playable_actions)
+    for r in roads:
+        assert f"next to your settlement at spot {near}" in r["ends_at"]
+        assert r["best_target"] is None or not game.state.board.buildable_subgraph.has_edge(near, r["best_target"])
+
+
+def test_setup_ranking_agrees_with_catanatrons_value_function():
+    hits = total = 0
+    for seed in range(4):
+        game = Game([ValueFunctionPlayer(c) for c in COLORS], seed=seed)
+        while game.state.is_initial_build_phase:
+            if game.playable_actions[0].action_type == ActionType.BUILD_SETTLEMENT:
+                me = game.state.current_color()
+                top = [s["spot"] for s in analyze_setup(game, me, limit=3)["best_open_spots"]]
+                hits += ValueFunctionPlayer(me).decide(game.copy(), game.playable_actions).value in top
+                total += 1
+            game.play_tick()
+    assert hits / total >= 0.9  # measured: 100% top-3 over 40 seeds (pips alone: 67%)
+
+
+def test_the_partner_hears_the_facts_about_roads_and_blocked_spots():
+    game = setup_game()
+    n, m = blocked_pair(game)
+    responder = Scripted([("propose_moves", {"actions": [f"settlement@{n}", f"road@{min(n, m)}-{max(n, m)}"],
+                                             "summary": ""}),
+                          ("show_on_board", {"spots": [m, n], "roads": [], "tiles": [], "style": "suggest"}),
+                          ("analyze_expansion", {})])
+    partner = PartnerAgent(game.state.current_color(), model="offline", responder=responder)
+    reply = partner.respond(game, "place it")
+    outputs = [json.loads(i["output"]) for i in responder.seen[-1]["input"]
+               if isinstance(i, dict) and i.get("type") == "function_call_output"]
+    road = f"road@{min(n, m)}-{max(n, m)}"
+    assert f"ends at spot {m}, which can never be settled once we settle spot {n}" in \
+        outputs[0]["where_the_roads_lead"][road]
+    assert reply.proposal.lines[1].startswith(f"road: ends at spot {m}")  # the Confirm card says so too
+    assert [x["id"] for x in reply.marks if x["kind"] == "spot"] == [n]  # m is not drawn as a suggestion
+    assert str(m) in json.dumps(outputs[1]["not drawn (use style warn to point out a blocked spot)"])
+    assert "best_open_spots" in outputs[2] and "score" in outputs[2]["best_open_spots"][0]  # setup analysis
+
+
+def test_a_reply_that_points_at_a_blocked_spot_gets_one_fact_check():
+    game = setup_game()
+    n, m = blocked_pair(game)
+    proposal = [("propose_moves", {"actions": [f"settlement@{n}"], "summary": ""})]
+    responder = Scripted(proposal, f"Settle spot {n}, then contest the expansion at spot {m}.", "Fixed reply.")
+    partner = PartnerAgent(game.state.current_color(), model="offline", responder=responder)
+    reply = partner.respond(game, "go")
+    nudge = [i["content"] for i in responder.seen[2]["input"] if isinstance(i, dict) and i.get("role") == "user"][-1]
+    assert nudge.startswith("Fact check") and f"spot {m}" in nudge
+    assert reply.text == "Fixed reply." and partner.stats["fact_checks"] == 1
+
+    honest = Scripted(proposal, f"Settle spot {n}; spot {m} can never be settled after that.")
+    reply = PartnerAgent(game.state.current_color(), model="offline", responder=honest).respond(game, "go")
+    assert len(honest.seen) == 2 and reply.text.startswith(f"Settle spot {n}")
 
 
 def test_no_proposals_when_its_not_the_players_decision():
