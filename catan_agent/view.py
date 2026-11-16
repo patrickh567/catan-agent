@@ -66,7 +66,7 @@ def _tag(c, color, partner) -> str:
     return " (you)" if c == color else " (your partner)" if c == partner else ""
 
 
-def player_view(game, color, memory: dict, partner=None) -> str:
+def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan") -> str:
     state = game.state
     board = state.board
     robber = board.map.land_tiles[board.robber_coordinate]
@@ -123,7 +123,7 @@ def player_view(game, color, memory: dict, partner=None) -> str:
     ]
     lines += [f"- {e}" for e in public_events(game, color)] or ["- none yet"]
     saved = "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in memory.items() if v)
-    lines += ["", f"Your saved plan: {saved or 'none yet'}"]
+    lines += ["", f"{plan_label}: {saved or 'none yet'}"]
     return "\n".join(lines)
 
 

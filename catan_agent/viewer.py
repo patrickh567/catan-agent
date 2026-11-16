@@ -270,6 +270,9 @@ def main() -> None:
                 memory = {k: v for k, v in player.memory.items() if v}
                 if memory:
                     with ui.element("div").classes("cv-memory w-full"):
+                        if player.shares_plan:
+                            ui.label(f"Team plan, shared with {player.partner.value.title()} · last changed by "
+                                     f"{player.saved.by.value.title()} on turn {player.saved.turn}").classes("font-bold")
                         for k, v in memory.items():
                             ui.label(f"{k.replace('_', ' ').capitalize()}: {v}")
 

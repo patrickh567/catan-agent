@@ -64,8 +64,9 @@ python -m catan_agent.run --player agent --partner W                       # the
 - **Opponents:** `--opponents` takes two bots here (default `W,F`).
 - **What the LLM players know:** who their partner is, and that the partner's win counts as theirs. `analyze_actions` flags moves that rob or block the partner. Partners can't see each other's cards.
 - **Trading:** on its turn, after rolling, an LLM player can offer its partner a trade, such as `offer:1wood>2ore`. It can make at most 2 offers per turn. The partner answers with `accept_trade` or `reject_trade`, and an accepted offer is carried out at once. Nobody trades with opponents.
+- **Team plan:** when both partners are LLM players, they share one saved plan (objective, observations, reconsider-if) instead of keeping one each. Either can rewrite it at any of its decisions, including those off its own turn (answering an offer, discarding after a 7). The prompt says who changed the plan last and on which turn, and points out a change the partner made since the player's last decision. With a bot partner, the plan stays private.
 - **Bots don't trade:** Catanatron's bots never offer trades. When offered one, ValueFunction always declines and WeightedRandom accepts about 1 in 5 at random. So trading only means something between two LLM partners.
-- **Extra results:** `teammate`, `teammate_victory_points`, `trade_offers` and `trades`.
+- **Extra results:** `teammate`, `teammate_victory_points`, `shared_plan`, `trade_offers` and `trades`. Every record also has `plan_changes`: how often the plan was rewritten, counting both partners when they share it.
 
 ## Watch games live
 
@@ -78,7 +79,7 @@ The viewer is a NiceGUI page that redraws after every move. It shows:
 - **Board:** tiles, number tokens, ports, roads, settlements, cities and the robber, with the last move highlighted.
 - **Players:** each player's cards, victory points, knights and longest road.
 - **Event log:** every move as it happens.
-- **LLM players:** for each one, the analyses and model calls of the decision in progress, then its submitted list (moves already played are crossed out), its explanation and its saved plan.
+- **LLM players:** for each one, the analyses and model calls of the decision in progress, then its submitted list (moves already played are crossed out), its explanation and its saved plan (in 2 vs 2, the team plan, with who changed it last).
 
 Controls:
 
@@ -151,4 +152,4 @@ The tests run offline. They cover:
 - **Full games:** both players complete games with the stand-in model.
 - **Limits:** the per-decision budgets and the fallback work.
 - **Seats:** the player lands in the seat it was assigned.
-- **2 vs 2:** partners sit opposite and trade only with each other. Every trade moves exactly the offered cards. Offers are refused outside team games.
+- **2 vs 2:** partners sit opposite and trade only with each other. Every trade moves exactly the offered cards. Offers are refused outside team games. Two LLM partners share one plan and each sees the other's changes, and a bot partner leaves the plan private.

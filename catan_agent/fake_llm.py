@@ -3,7 +3,7 @@
 It reads the legal actions from the prompt and follows a fixed, simple policy. When it is given the
 agent's tools it first calls two analyses, so the agent's whole tool loop runs. In 2 vs 2 games it
 accepts its partner's offers and offers 1 of a plentiful card for 1 of its scarcest, so the whole
-trade flow runs too.
+trade flow runs too, and with a team plan it rewrites the objective at the start of each of its turns.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ def legal_ids(prompt: str) -> list[str]:
     return re.findall(r"^- (\S+): ", section, flags=re.M)
 
 
-def submission(actions: list[str]) -> tuple[str, dict]:
-    return "submit_actions", {"actions": actions, "explanation": "fake model", "objective": "",
+def submission(actions: list[str], objective: str = "") -> tuple[str, dict]:
+    return "submit_actions", {"actions": actions, "explanation": "fake model", "objective": objective,
                               "observations": "", "reconsider_if": ""}
 
 
@@ -55,11 +55,19 @@ class FakeModel:
         if kwargs.get("tool_choice") == "auto" and not answered and tools.issuperset(self.analyses):
             calls = [(name, {}) for name in self.analyses]
         else:
-            calls = [submission(self.choose(prompt))]
+            calls = [submission(self.choose(prompt), self.team_objective(prompt))]
         meter.calls += 1
         meter.input_tokens += sum(len(str(i.get("content", ""))) for i in items if isinstance(i, dict)) // 4
         meter.output_tokens += 40
         return FakeResponse(calls)
+
+    @staticmethod
+    def team_objective(prompt: str) -> str:
+        """With a team plan, a new objective naming this player at the start of each of its turns; else ""."""
+        if "Team plan (shared with" not in prompt or "DECISION: Your turn" not in prompt:
+            return ""
+        turn, me = re.search(r"GAME STATE: turn (\d+); you are (\w+)\.", prompt).groups()
+        return f"{me} builds what the simple policy picks (turn {turn})"
 
     @staticmethod
     def choose(prompt: str) -> list[str]:

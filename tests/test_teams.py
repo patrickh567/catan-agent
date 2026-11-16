@@ -71,6 +71,8 @@ def test_the_prompts_name_the_partner_and_the_team_rule():
     assert "either of you reaches 10 victory points" in system
     assert "offer:<give>><get>" in system
     assert "WHITE (your partner)" in user
+    # A bot partner can't read a plan, so the plan stays private
+    assert not player.shares_plan and "team plan" not in system and "Your saved plan: none yet" in user
 
     solo = BaselinePlayer(RED, model="fake", responder=FakeModel())
     Game(seat_players(0, solo, [RandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 0), seed=0)
@@ -110,6 +112,49 @@ def test_a_declined_offer_trades_nothing_and_the_game_goes_on():
         if colors[r.action.value[10]] == r.action.color:
             assert event_text(r, game.state.board.map.land_tiles, colors=colors) is None
     assert game.state.num_turns >= 120 or game.winning_color() is not None
+
+
+def test_two_llm_partners_share_one_plan_and_see_each_others_changes():
+    prompts = {RED: [], WHITE: []}
+
+    def capturing(color):
+        def respond(meter, **kwargs):
+            prompts[color].append(kwargs["input"][1]["content"])
+            return FakeModel()(meter, **kwargs)  # rewrites the objective at the start of each of its turns
+        return respond
+
+    red = BaselinePlayer(RED, model="fake", responder=capturing(RED), teams=True)
+    white = BaselinePlayer(WHITE, model="fake", responder=capturing(WHITE), teams=True)
+    game = Game(seat_players(0, red, [WeightedRandomPlayer(BLUE), WeightedRandomPlayer(ORANGE)], 0, white), seed=0)
+    assert red.saved is white.saved and red.memory is white.memory
+    assert "You and WHITE keep one team plan" in red.system_prompt
+    assert "You and RED keep one team plan" in white.system_prompt
+    while game.winning_color() is None and game.state.num_turns < 60:
+        game.play_tick()
+    assert red.stats["plan_changes"] and white.stats["plan_changes"]
+    assert any("WHITE changed it on turn" in p and "after your last decision" in p and "objective: WHITE builds" in p
+               for p in prompts[RED])
+    assert any("RED changed it on turn" in p and "after your last decision" in p and "objective: RED builds" in p
+               for p in prompts[WHITE])
+    changes = [e["plan_change"] for e in red.trace + white.trace if "plan_change" in e]
+    assert len(changes) == red.stats["plan_changes"] + white.stats["plan_changes"]
+
+
+def test_the_team_plan_says_who_changed_it_and_starts_fresh_each_game():
+    red = BaselinePlayer(RED, model="fake", responder=FakeModel(), teams=True)
+    white = BaselinePlayer(WHITE, model="fake", responder=FakeModel(), teams=True)
+    Game(seat_players(0, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, white), seed=0)
+    assert red.plan_label() == "Team plan (shared with WHITE, your partner)"
+    red.saved.by, red.saved.turn, red.saved.changes = WHITE, 7, 1
+    assert red.plan_label() == ("Team plan (shared with WHITE, your partner; WHITE changed it on turn 7, "
+                                "after your last decision)")
+    red.plan_seen = 1  # RED has seen that change
+    assert red.plan_label() == "Team plan (shared with WHITE, your partner; WHITE last changed it on turn 7)"
+    assert white.plan_label() == "Team plan (shared with RED, your partner; you last changed it on turn 7)"
+
+    first = red.saved
+    Game(seat_players(1, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 1, white), seed=1)
+    assert red.saved is white.saved and red.saved is not first and red.saved.by is None
 
 
 def test_offers_are_refused_outside_team_games():

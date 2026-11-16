@@ -118,6 +118,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
         "reasoning_tokens": usage["reasoning_tokens"], "fallbacks": stats["fallbacks"],
         "rejected_submissions": stats["rejected_submissions"], "replans": stats["replans"],
         "api_errors": stats["api_errors"], "planned_steps": stats["planned_steps"], "forced": stats["forced"],
+        "plan_changes": stats["plan_changes"],
         "decision_seconds_mean": round(statistics.fmean(latencies), 2) if latencies else 0.0,
         "decision_seconds_p95": round(_p95(latencies), 2),
         "model_seconds": round(usage["seconds"], 1), "wall_seconds": round(time.perf_counter() - started, 1),
@@ -125,7 +126,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
     }
     if partner is not None:
         record |= {"teammate": partner.color.value, "teammate_victory_points": vp[partner.color.value],
-                   "llm_players": len(llms), "trade_offers": stats["offers"],
+                   "llm_players": len(llms), "shared_plan": player.shares_plan, "trade_offers": stats["offers"],
                    "trades": sum(r.action.action_type.value == "CONFIRM_TRADE" for r in game.state.action_records)}
     return record
 
