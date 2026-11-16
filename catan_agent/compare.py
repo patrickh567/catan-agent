@@ -3,9 +3,9 @@
   python -m catan_agent.compare results/20261112-170000_baseline+agent.jsonl
   python -m catan_agent.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10
 
-Games are paired by seed, seat, opponents, turn cap and points to win, and each difference uses only the games both
-players played, with a 95% bootstrap interval over those pairs. Paired games share the board, the
-seating and the development-card deck; the dice still diverge once the players' moves differ.
+Games are paired by seed, seat, opponents, turn cap, points to win and partner (2 vs 2), and each difference uses
+only the games both players played, with a 95% bootstrap interval over those pairs. Paired games share the board,
+the seating and the development-card deck; the dice still diverge once the players' moves differ.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def load(paths) -> list[dict]:
 
 def task(record) -> tuple:
     return (record["seed"], record["seat"], record["opponents"], record.get("max_turns"),
-            record.get("vps_to_win", 10))
+            record.get("vps_to_win", 10), record.get("partner"))
 
 
 def _mean(values) -> float:

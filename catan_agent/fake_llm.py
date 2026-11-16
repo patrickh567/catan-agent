@@ -1,7 +1,9 @@
 """An offline stand-in for the Responses API, for tests and dry runs: no network, no cost.
 
 It reads the legal actions from the prompt and follows a fixed, simple policy. When it is given the
-agent's tools it first calls two analyses, so the agent's whole tool loop runs.
+agent's tools it first calls two analyses, so the agent's whole tool loop runs. In 2 vs 2 games it
+accepts its partner's offers and offers 1 of a plentiful card for 1 of its scarcest, so the whole
+trade flow runs too.
 """
 
 from __future__ import annotations
@@ -65,13 +67,22 @@ class FakeModel:
         if "DECISION: Setup" in prompt:
             spots = re.findall(r"^- (settlement@\d+): .*?\((\d+) pips\)", prompt, flags=re.M)
             return [max(spots, key=lambda s: int(s[1]))[0]] if spots else legal[:1]
+        if "accept_trade" in legal:
+            return ["accept_trade"]
         robber = [a for a in legal if a.startswith("robber@")]
         if robber:
             return [next((a for a in robber if ":steal_" in a), robber[0])]
         if "roll" in legal:
             return ["roll"]
+        offer = []
+        if "offer(s) left this turn" in prompt:
+            line = prompt.split("Your hand:", 1)[1].split("\n", 1)[0]
+            counts = {r: int(n) for r, n in re.findall(r"(wood|brick|sheep|wheat|ore) (\d+)", line)}
+            most, least = max(counts, key=counts.get), min(counts, key=counts.get)
+            if counts[most] >= 3 and most != least:
+                offer = [f"offer:1{most}>1{least}"]
         for prefix in ("city@", "settlement@", "road@", "buy_dev_card"):
             options = [a for a in legal if a.startswith(prefix)]
             if options:
-                return [options[0], "end_turn"]
-        return ["end_turn"] if "end_turn" in legal else legal[:1]
+                return offer + [options[0], "end_turn"]
+        return offer + ["end_turn"] if "end_turn" in legal else legal[:1]

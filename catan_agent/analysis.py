@@ -132,7 +132,7 @@ def _roads_to(board, via: dict, target: int) -> list[str]:
     return roads[::-1]
 
 
-def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3) -> dict:
+def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3, partner=None) -> dict:
     """Open settlement spots you can reach, with the roads to build and who else is close."""
     state, board = game.state, game.state.board
     catan_map = board.map
@@ -161,7 +161,8 @@ def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3) -> dict:
         spot = spot_info(n) | {"roads_needed": dist[n], "build": _roads_to(board, via, n) + [f"settlement@{n}"]}
         closer = sorted((d[n], c.value) for c, d in rivals.items() if n in d and d[n] <= dist[n])
         if closer:
-            spot["contested"] = f"{closer[0][1]} is {closer[0][0]} road(s) away"
+            mine = partner is not None and closer[0][1] == partner.value
+            spot["contested"] = f"{closer[0][1]}{' (your partner)' if mine else ''} is {closer[0][0]} road(s) away"
         spots.append(spot)
     spots.sort(key=lambda s: (-(s["pips"] - 2 * s["roads_needed"]), s["roads_needed"], s["spot"]))
     return {"ranking": "pips minus 2 per road needed",
@@ -182,8 +183,10 @@ def dev_card_odds(game, color) -> dict[str, float]:
     return {card.lower(): round(max(n, 0) / total, 2) for card, n in unseen.items()} if total else {}
 
 
-def analyze_actions(game, color, ids, legal_ids) -> dict:
-    """Walk a candidate list of action ids in order: cost, problems, and effects of each step."""
+def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int = 0) -> dict:
+    """Walk a candidate list of action ids in order: cost, problems, and effects of each step.
+    In 2 vs 2 games, `partner` is the partner's color and `offers_left` the trade offers left this turn;
+    an offer's effect assumes the partner accepts."""
     state, board = game.state, game.state.board
     catan_map = board.map
     graph = board.buildable_subgraph
@@ -196,6 +199,7 @@ def analyze_actions(game, color, ids, legal_ids) -> dict:
     free_roads = state.free_roads_available if state.is_road_building else 0
     new_roads: set[tuple[int, int]] = set()
     knights = state.player_state[f"{player_key(state, color)}_PLAYED_KNIGHT"]
+    offers = 0
     steps = []
     for i, raw in enumerate(list(ids)[:15]):
         aid = normalize(raw)
@@ -295,6 +299,10 @@ def analyze_actions(game, color, ids, legal_ids) -> dict:
                     ", ".join(f"{who} loses {p}/36 cards per roll" for who, p in blocked.items()) or "nobody")
                 if color.value in blocked:
                     issues.append("this blocks your own production")
+                if partner is not None and partner.value in blocked:
+                    issues.append("this blocks your partner's production")
+                if partner is not None and victim == partner.value:
+                    issues.append("this steals from your partner")
                 if victim:
                     text += f"; steal 1 random card from {victim} ({player_num_resource_cards(state, Color(victim))} cards)"
                 step["effect"] = text
@@ -306,6 +314,27 @@ def analyze_actions(game, color, ids, legal_ids) -> dict:
                 h[r] -= 1
         elif kind == "roll":
             step["effect"] = "random; a 7 (1 in 6) triggers the robber"
+        elif kind == "offer":
+            offers += 1
+            give = {r: n for r, n in zip(NAMES, arg[0]) if n}
+            get = {r: n for r, n in zip(NAMES, arg[1]) if n}
+            if partner is None:
+                issues.append("offers are only allowed to your partner, in 2 vs 2 games")
+            elif offers > offers_left:
+                issues.append("no offers left this turn")
+            if set(give) & set(get):
+                issues.append("can't offer and ask for the same resource")
+            missing = {r: n - h[r] for r, n in give.items() if h[r] < n}
+            if missing:
+                issues.append(f"you don't have {_fmt(missing)}")
+            elif not issues:
+                for r, n in give.items():
+                    h[r] -= n
+                for r, n in get.items():
+                    h[r] += n
+            whom = partner.value if partner is not None else "your partner"
+            step["effect"] = (f"if {whom} accepts: -{_fmt(give)}, +{_fmt(get)} (later steps assume they do); "
+                              "if not, you are asked again")
         if issues:
             step["issues"] = issues
         steps.append(step)

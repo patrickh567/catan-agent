@@ -90,6 +90,19 @@ def test_an_illegal_first_action_is_rejected():
     assert player.memory["objective"] == ""  # a rejected submission doesn't change the saved plan
 
 
+def test_the_prompt_states_the_games_points_to_win():
+    prompts = []
+
+    def capture(meter, **kwargs):
+        prompts.append(kwargs["input"][0]["content"])
+        return FakeModel()(meter, **kwargs)
+
+    player = BaselinePlayer(Color.RED, model="fake", responder=capture)
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0, vps_to_win=6)
+    game.play_tick()
+    assert "The first player to 6 victory points wins." in prompts[0]
+
+
 def test_seat_placement_puts_the_player_where_asked():
     for seed in range(12):
         for seat in range(4):

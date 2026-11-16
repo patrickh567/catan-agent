@@ -21,14 +21,15 @@ from catanatron.state_functions import (
     player_num_resource_cards,
 )
 
-from .actions import action_id, describe
+from .actions import action_id, cards_text, describe
 from .analysis import NAMES, hand, production, trade_rates
 from .boardinfo import edge, node_summary, pips, tile_label
 
 
 def decision_point(game, color) -> tuple:
     """Which decision the current request belongs to. Plans and budgets are per decision point:
-    one setup placement, the moment before a roll, the main turn, or a discard (PLAN.md §5.1)."""
+    one setup placement, the moment before a roll, the main turn, a discard, or an answer to a
+    partner's trade offer (PLAN.md §5.1)."""
     state = game.state
     if state.is_initial_build_phase:
         roads_built = 15 - state.player_state[f"{player_key(state, color)}_ROADS_AVAILABLE"]
@@ -36,7 +37,7 @@ def decision_point(game, color) -> tuple:
     if state.is_discarding:
         return ("discard", state.num_turns)
     if state.colors[state.current_turn_index] != color:
-        return ("off_turn", state.num_turns)
+        return ("off_turn", state.num_turns, len(state.action_records))  # each offer is a new decision
     if not player_has_rolled(state, color):
         return ("pre_roll", state.num_turns)
     return ("turn", state.num_turns)
@@ -61,12 +62,16 @@ def _ids(nodes) -> str:
     return ", ".join(str(n) for n in sorted(nodes)) or "none"
 
 
-def player_view(game, color, memory: dict) -> str:
+def _tag(c, color, partner) -> str:
+    return " (you)" if c == color else " (your partner)" if c == partner else ""
+
+
+def player_view(game, color, memory: dict, partner=None) -> str:
     state = game.state
     board = state.board
     robber = board.map.land_tiles[board.robber_coordinate]
     bank = ", ".join(f"{r} {n}" for r, n in zip(NAMES, state.resource_freqdeck))
-    seats = ", ".join(c.value + (" (you)" if c == color else "") for c in state.colors)
+    seats = ", ".join(c.value + _tag(c, color, partner) for c in state.colors)
     road_holder = get_longest_road_color(state)
     army_holder, army_size = get_largest_army(state)
     lines = [
@@ -88,7 +93,7 @@ def player_view(game, color, memory: dict) -> str:
             vp = f"{get_visible_victory_points(state, c)} VP visible"
         roads = sorted({edge(*e) for e, owner in board.roads.items() if owner == c})
         lines.append(
-            f"- {c.value}{' (you)' if c == color else ''}: {vp}; {player_num_resource_cards(state, c)} resource cards; "
+            f"- {c.value}{_tag(c, color, partner)}: {vp}; {player_num_resource_cards(state, c)} resource cards; "
             f"{player_num_dev_cards(state, c)} development cards; "
             f"{state.player_state[f'{key}_PLAYED_KNIGHT']} knights played; "
             f"longest road {state.player_state[f'{key}_LONGEST_ROAD_LENGTH']}")
@@ -122,15 +127,28 @@ def player_view(game, color, memory: dict) -> str:
     return "\n".join(lines)
 
 
-def event_text(record, land_tiles, viewer=None, reveal: bool = False) -> str | None:
+def event_text(record, land_tiles, viewer=None, reveal: bool = False, colors=None) -> str | None:
     """One line for an action-log record (None for end-of-turn). `viewer` is the color called "you".
     Hidden results, i.e. development cards drawn and stolen cards, are shown only to the players
-    involved, or to everyone when reveal=True (the spectator viewer)."""
+    involved, or to everyone when reveal=True (the spectator viewer). `colors` is the seat order."""
     action, result = record.action, record.result
     t, v = action.action_type, action.value
     who = "you" if action.color == viewer else action.color.value
     if t == ActionType.END_TURN:
         return None
+    if t == ActionType.OFFER_TRADE:
+        return f"{who} offered {cards_text(v[:5])} for {cards_text(v[5:10])}"
+    if t == ActionType.ACCEPT_TRADE:
+        return f"{who} accepted the offer"
+    if t == ActionType.REJECT_TRADE:
+        if colors is not None and colors[v[10]] == action.color:
+            return None  # Catanatron also asks the offering player about its own offer; not a real answer
+        return f"{who} declined the offer"
+    if t == ActionType.CONFIRM_TRADE:
+        other = "you" if v[10] == viewer else v[10].value
+        return f"{who} traded {cards_text(v[:5])} for {cards_text(v[5:10])} with {other}"
+    if t == ActionType.CANCEL_TRADE:
+        return f"{who} called off the offer"
     if t == ActionType.ROLL:
         return f"{who} rolled {sum(result)}" if result else f"{who} rolled"
     if t == ActionType.BUILD_SETTLEMENT:
@@ -168,8 +186,10 @@ def event_text(record, land_tiles, viewer=None, reveal: bool = False) -> str | N
 
 def public_events(game, color, limit: int = 16) -> list[str]:
     """The action log as `color` may see it."""
-    land_tiles = game.state.board.map.land_tiles
-    events = [text for record in game.state.action_records if (text := event_text(record, land_tiles, viewer=color))]
+    state = game.state
+    land_tiles = state.board.map.land_tiles
+    events = [text for record in state.action_records
+              if (text := event_text(record, land_tiles, viewer=color, colors=state.colors))]
     return events[-limit:]
 
 
@@ -180,7 +200,7 @@ def _last_roll(state, color):
     return None
 
 
-def decision_text(game, color, playable_actions, note: str = "") -> str:
+def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0) -> str:
     state = game.state
     kind = decision_point(game, color)[0]
     if kind == "setup":
@@ -208,11 +228,18 @@ def decision_text(game, color, playable_actions, note: str = "") -> str:
         else:
             task = (f"Your turn (you rolled {rolled}): list everything you want to do this turn, in order, "
                     "ending with end_turn.")
-    else:
-        task = "Respond to the trade offer."
+    else:  # the only decision off your turn: an answer to a trade offer
+        offer = state.current_trade
+        offerer = state.colors[offer[10]]
+        task = (f"{offerer.value}{_tag(offerer, color, partner)} offers you a trade: you would give "
+                f"{cards_text(offer[5:10])} and get {cards_text(offer[:5])}. Answer with accept_trade or reject_trade.")
     lines = [f"DECISION: {task}"]
     if note:
         lines.append(f"Note: {note}")
+    if kind == "turn" and partner is not None and offers_left > 0:
+        lines.append(f"You may also offer {partner.value}, your partner, a trade at any point after the roll "
+                     f"({offers_left} offer(s) left this turn): offer:<give>><get>, e.g. offer:1wood>2ore. "
+                     "Offers aren't in the list below.")
     lines.append("Legal actions right now (id: what it does):")
-    lines += [f"- {action_id(game, a)}: {describe(game, color, a)}" for a in playable_actions]
+    lines += [f"- {action_id(game, a)}: {describe(game, color, a, partner)}" for a in playable_actions]
     return "\n".join(lines)

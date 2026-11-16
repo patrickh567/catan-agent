@@ -76,6 +76,9 @@ def status_text() -> str:
     game = table.view
     state = game.state
     winner = game.winning_color()
+    if winner and table.teams:
+        team = " + ".join(c.value.title() for c in table.team(winner))
+        return f"Team {team} wins after {state.num_turns} turns: {winner.value.title()} reached {game.vps_to_win} VP"
     if winner:
         return f"{winner.value.title()} wins after {state.num_turns} turns · {table.labels[winner]}"
     if state.num_turns >= table.max_turns:
@@ -126,19 +129,22 @@ def main() -> None:
             model = ui.select(MODELS, value=table.model, label="Model").props("outlined dense").classes("grow")
             effort = ui.select(EFFORTS, value=table.effort, label="Reasoning effort").props("outlined dense") \
                 .classes("w-40")
+        teams = ui.switch("2 vs 2: seats 1 + 3 against seats 2 + 4", value=table.teams) \
+            .tooltip("A team wins when either partner reaches the points to win. LLM partners can trade with each "
+                     "other; the bots never offer trades, and the ValueFunction bot never accepts them.")
 
         def open_setup():
             for select, seat in zip(kinds, table.seats):
                 select.value = seat.kind
             seed.value, turns.value, model.value, effort.value = table.seed, table.max_turns, table.model, table.effort
-            vps.value = table.vps_to_win
+            vps.value, teams.value = table.vps_to_win, table.teams
             setup.open()
 
         def apply_setup():
             for seat, select in zip(table.seats, kinds):
                 seat.kind = select.value
             table.seed, table.max_turns = int(seed.value or 0), int(turns.value or 250)
-            table.vps_to_win = int(vps.value or 10)
+            table.vps_to_win, table.teams = int(vps.value or 10), bool(teams.value)
             table.model, table.effort = model.value, effort.value
             table.new_game()
             setup.close()
@@ -199,6 +205,9 @@ def main() -> None:
                             dot(color)
                             ui.label(color.value.title()).classes("font-bold")
                             ui.label(table.labels[color]).classes("cv-muted")
+                            if table.teams:
+                                partner = next(c for c in table.team(color) if c != color)
+                                ui.label(f"with {partner.value.title()}").classes("cv-badge")
                         ui.label(f"{vp} VP").classes("cv-vp")
                     with ui.row().classes("items-center gap-1 cv-small"):
                         if local["reveal"]:
@@ -270,7 +279,7 @@ def main() -> None:
         land_tiles = state.board.map.land_tiles
         lines = []
         for record in reversed(state.action_records):
-            text = event_text(record, land_tiles, reveal=local["reveal"])
+            text = event_text(record, land_tiles, reveal=local["reveal"], colors=state.colors)
             if text:
                 lines.append((record.action.color, text))
             if len(lines) == 40:

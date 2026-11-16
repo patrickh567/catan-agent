@@ -51,6 +51,7 @@ class Table:
                       Seat(Color.WHITE, "WeightedRandom bot"), Seat(Color.ORANGE, "ValueFunction bot")]
         self.seed, self.model, self.effort, self.max_turns = 0, MODELS[0], "low", 250
         self.vps_to_win = 10
+        self.teams = False  # 2 vs 2: seats 1 and 3 against seats 2 and 4
         self.delay = 0.6  # seconds between moves
         self.game = self.view = None
         self.labels: dict[Color, str] = {}
@@ -67,6 +68,9 @@ class Table:
         self.running = False
         self.generation += 1
         players = [SEAT_TYPES[s.kind](s.color, self.model, self.effort) for s in self.seats]
+        for player in players:
+            if isinstance(player, LLMPlayer):
+                player.teams = self.teams  # read when the game starts, to find the partner
         self.game = Game(seat_in_order(self.seed, players), seed=self.seed, vps_to_win=self.vps_to_win)
         if list(self.game.state.colors) != [s.color for s in self.seats]:
             raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")
@@ -75,6 +79,12 @@ class Table:
         self.last_action, self.error = None, None
         self.view = self.game.copy()
         self.version += 1
+
+    def team(self, color) -> list[Color]:
+        """In 2 vs 2 games, the colors of `color`'s team (seats 1 and 3, or 2 and 4)."""
+        colors = [s.color for s in self.seats]
+        i = colors.index(color)
+        return [colors[i % 2], colors[i % 2 + 2]]
 
     @property
     def finished(self) -> bool:

@@ -1,0 +1,182 @@
+"""2 vs 2 games: seating, the prompts, trades between partners, and the runner and table in team mode."""
+
+import asyncio
+import json
+
+import pytest
+from catanatron import Color, Game, RandomPlayer
+from catanatron.models.enums import ActionType
+from catanatron.players.weighted_random import WeightedRandomPlayer
+from catanatron.state_functions import get_player_freqdeck
+
+from catan_agent.actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
+from catan_agent.analysis import analyze_actions
+from catan_agent.compare import load
+from catan_agent.fake_llm import FakeModel
+from catan_agent.players import BaselinePlayer
+from catan_agent.run import main, seat_players
+from catan_agent.table import Seat, Table
+from catan_agent.view import event_text
+
+from conftest import bot_game
+
+RED, BLUE, WHITE, ORANGE = Color.RED, Color.BLUE, Color.WHITE, Color.ORANGE
+
+
+class Refuses(FakeModel):
+    """The stand-in model, except that it turns down every trade offer."""
+
+    @staticmethod
+    def choose(prompt):
+        return ["reject_trade"] if "offers you a trade" in prompt else FakeModel.choose(prompt)
+
+
+def team_game(seed: int, white_model, max_turns: int = 150):
+    """RED and WHITE (stand-in LLM players, partners) against two WeightedRandom bots, which accept
+    about one offer in five at random. Returns the game and, for each trade, the hands around it."""
+    red = BaselinePlayer(RED, model="fake", responder=FakeModel(), teams=True)
+    white = BaselinePlayer(WHITE, model="fake", responder=white_model, teams=True)
+    game = Game(seat_players(seed, red, [WeightedRandomPlayer(BLUE), WeightedRandomPlayer(ORANGE)], seed % 4, white),
+                seed=seed)
+    trades = []
+    while game.winning_color() is None and game.state.num_turns < max_turns:
+        before = {c: get_player_freqdeck(game.state, c) for c in game.state.colors}
+        record = game.play_tick()
+        if record.action.action_type == ActionType.CONFIRM_TRADE:
+            trades.append((record, before, {c: get_player_freqdeck(game.state, c) for c in game.state.colors}))
+    return game, red, white, trades
+
+
+def test_the_partner_sits_opposite():
+    for seed in range(12):
+        for seat in range(4):
+            players = [RandomPlayer(c) for c in (RED, WHITE, BLUE, ORANGE)]
+            game = Game(seat_players(seed, players[0], players[2:], seat, players[1]), seed=seed)
+            assert game.state.colors[seat] == RED
+            assert game.state.colors[(seat + 2) % 4] == WHITE
+
+
+def test_the_prompts_name_the_partner_and_the_team_rule():
+    prompts = []
+
+    def capture(meter, **kwargs):
+        prompts.append(kwargs["input"])
+        return FakeModel()(meter, **kwargs)
+
+    player = BaselinePlayer(RED, model="fake", responder=capture, teams=True)
+    game = Game(seat_players(0, player, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, RandomPlayer(WHITE)), seed=0)
+    game.play_tick()
+    system, user = prompts[0][0]["content"], prompts[0][1]["content"]
+    assert "You and WHITE, sitting opposite you, are a team against BLUE and ORANGE" in system
+    assert "either of you reaches 10 victory points" in system
+    assert "offer:<give>><get>" in system
+    assert "WHITE (your partner)" in user
+
+    solo = BaselinePlayer(RED, model="fake", responder=FakeModel())
+    Game(seat_players(0, solo, [RandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 0), seed=0)
+    assert "partner" not in solo.system_prompt
+    assert "against three computer opponents" in solo.system_prompt
+
+
+def test_partners_trade_with_each_other_and_with_nobody_else():
+    traded = 0
+    for seed in range(3):
+        game, red, white, trades = team_game(seed, FakeModel())
+        traded += len(trades)
+        colors = game.state.colors
+        for record in game.state.action_records:
+            if record.action.action_type == ActionType.ACCEPT_TRADE:
+                assert colors[record.action.value[10]] != record.action.color  # never one's own offer
+        assert red.stats["offers"] + white.stats["offers"] > 0
+        for record, before, after in trades:
+            offerer, other = record.action.color, record.action.value[10]
+            assert {offerer, other} == {RED, WHITE}
+            give, get = record.action.value[:5], record.action.value[5:10]
+            assert [b - g + w for b, g, w in zip(before[offerer], give, get)] == after[offerer]
+            assert [b + g - w for b, g, w in zip(before[other], give, get)] == after[other]
+            text = event_text(record, game.state.board.map.land_tiles, viewer=other, colors=colors)
+            assert text.startswith(f"{offerer.value} traded ") and text.endswith("with you")
+    assert traded, "the stand-ins should have traded at least once"
+
+
+def test_a_declined_offer_trades_nothing_and_the_game_goes_on():
+    game, red, white, trades = team_game(1, Refuses(), max_turns=120)
+    assert red.stats["offers"] > 0
+    assert all(record.action.color == WHITE for record, _, _ in trades)  # every one of RED's offers was turned down
+    colors = game.state.colors
+    rejects = [r for r in game.state.action_records if r.action.action_type == ActionType.REJECT_TRADE]
+    assert any(r.action.color == WHITE for r in rejects)
+    for r in rejects:  # the engine asks the offering player too; the log leaves that out
+        if colors[r.action.value[10]] == r.action.color:
+            assert event_text(r, game.state.board.map.land_tiles, colors=colors) is None
+    assert game.state.num_turns >= 120 or game.winning_color() is not None
+
+
+def test_offers_are_refused_outside_team_games():
+    class Offers(FakeModel):
+        @staticmethod
+        def choose(prompt):
+            return ["offer:1wood>1ore", "end_turn"] if "Your turn (you rolled" in prompt else FakeModel.choose(prompt)
+
+    player = BaselinePlayer(RED, model="fake", responder=Offers())
+    game = Game(seat_players(2, player, [WeightedRandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 2), seed=2)
+    while game.winning_color() is None and game.state.num_turns < 40:
+        game.play_tick()
+    assert player.stats["rejected_submissions"] > 0
+    assert not any(r.action.action_type == ActionType.OFFER_TRADE for r in game.state.action_records)
+
+
+def test_offer_ids():
+    assert normalize("offer:1Brick + 1wood>2ORE") == "offer:1wood+1brick>2ore"
+    assert parse_id("offer:1wood>2ore") == ("offer", ((1, 0, 0, 0, 0), (0, 0, 0, 0, 2)))
+    assert is_action_id("accept_trade") and is_action_id("confirm_trade:white")
+    assert not is_action_id("offer:0wood>1ore") and not is_action_id("offer:1wood>")
+    assert action_id(None, offer_action(RED, (1, 0, 0, 0, 0), (0, 0, 0, 0, 2))) == "offer:1wood>2ore"
+    assert cards_text((1, 0, 2, 0, 1)) == "1 wood, 2 sheep and 1 ore"
+
+
+def test_analyze_actions_flags_robbing_the_partner():
+    game = bot_game(0)
+    while game.state.is_initial_build_phase:
+        game.play_tick()
+    me, partner = game.state.colors[0], game.state.colors[2]
+    board = game.state.board
+    tile = next(t for t in board.map.land_tiles.values() if t.resource is not None
+                and any(board.buildings.get(n, (None,))[0] == partner for n in t.nodes.values()))
+    aid = f"robber@tile{tile.id}:steal_{partner.value.lower()}"
+    issues = analyze_actions(game, me, [aid], {aid}, partner=partner)["steps"][0]["issues"]
+    assert "this steals from your partner" in issues
+    assert "this blocks your partner's production" in issues
+    offer = analyze_actions(game, me, ["offer:9wood>1ore"], set(), partner=partner, offers_left=2)
+    assert any(i.startswith("you don't have") for i in offer["steps"][0]["issues"])
+
+
+def test_a_quick_2_vs_2_run(tmp_path):
+    main(["--player", "agent", "--fake", "--partner", "same", "--games", "2", "--workers", "2",
+          "--vps-to-win", "6", "--out", str(tmp_path)])
+    records = load(list(tmp_path.glob("*_agent.jsonl")))
+    assert len(records) == 2
+    for r in records:
+        assert (r["partner"], r["teammate"], r["llm_players"], r["opponents"]) == ("same", "WHITE", 2, "W,F")
+        assert r["won"] == (r["winner"] in ("RED", "WHITE"))
+    for path in (tmp_path / "traces").glob("*.json"):
+        assert json.loads(path.read_text())["partner"]["color"] == "WHITE"
+    with pytest.raises(SystemExit):
+        main(["--player", "agent", "--fake", "--partner", "F", "--opponents", "W,W,F", "--out", str(tmp_path)])
+
+
+def test_the_table_plays_a_2_vs_2_game():
+    table = Table()
+    table.seats = [Seat(RED, "Agent (offline stand-in)"), Seat(BLUE, "Random bot"),
+                   Seat(WHITE, "Baseline (offline stand-in)"), Seat(ORANGE, "Random bot")]
+    table.seed, table.delay, table.max_turns, table.teams = 5, 0, 150, True
+    table.new_game()
+    assert table.llm[RED].partner == WHITE and table.llm[WHITE].partner == RED
+    assert table.team(ORANGE) == [BLUE, ORANGE]
+
+    async def play():
+        table.start()
+        await table.task
+
+    asyncio.run(play())
+    assert table.finished and table.error is None

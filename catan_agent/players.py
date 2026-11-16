@@ -1,9 +1,12 @@
 """LLM players for Catanatron: a one-call baseline and a simple tool-using agent (PLAN.md §5-6).
 
 Both act once per decision point (a setup placement, the moment before a roll when a development
-card could be played, the main turn, a discard) and return an ordered list of action ids. An
-executor plays the list one engine action at a time, and asks again only when a step is no longer
-legal or the list runs out before the decision is finished.
+card could be played, the main turn, a discard, an answer to a partner's trade offer) and return an
+ordered list of action ids. An executor plays the list one engine action at a time, and asks again
+only when a step is no longer legal or the list runs out before the decision is finished.
+
+In 2 vs 2 games (teams=True) the partner is the player in the opposite seat, and partners may trade
+with each other. The trade steps that need no choice are taken by rule, without a model call.
 """
 
 from __future__ import annotations
@@ -14,27 +17,67 @@ from dataclasses import dataclass
 
 import openai
 from catanatron import Player
-from catanatron.models.enums import ActionType
+from catanatron.models.enums import ActionPrompt, ActionType
+from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
-from .actions import action_id, is_action_id, normalize
+from .actions import action_id, is_action_id, normalize, offer_action, parse_id
 from .analysis import analyze_actions, analyze_expansion, analyze_resources
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, respond, tool_output
 from .view import decision_point, decision_text, player_view, static_board_text
 
-RULES = """You are playing Settlers of Catan as {color} against three computer opponents. The first player to 10 victory points wins.
+MAX_OFFERS = 2  # trade offers per turn, in 2 vs 2 games
+
+RULES = """{header}
 
 Scoring: settlement 1 VP; city 2 VP (replaces your settlement); longest road of 5+ segments 2 VP; largest army of 3+ played knights 2 VP; victory-point development card 1 VP.
 Costs: road = wood + brick; settlement = wood + brick + sheep + wheat; city = 2 wheat + 3 ore; development card = sheep + wheat + ore.
 Production: each roll of a tile's number gives every settlement on that tile 1 card and every city 2, except on the tile under the robber.
-Building: a settlement needs an open spot (no building on it or on a neighbouring spot) connected to your roads, except during setup. Roads extend from your own roads and buildings and cannot pass an opponent's building.
+Building: a settlement needs an open spot (no building on it or on a neighbouring spot) connected to your roads, except during setup. Roads extend from your own roads and buildings and cannot pass {blocking}.
 Robber: on a roll of 7, everyone holding more than 7 cards discards half, and the roller moves the robber onto a tile, blocking it, and steals a random card from a player with a building there. A knight does the same, without the discards.
 Development cards: play at most one per turn, never on the turn you bought it. Victory-point cards count automatically.
-Trading: with the bank only, 4:1; 3:1 with a 3:1 port; 2:1 for that resource with a 2:1 port. You use a port by having a settlement or city on one of its spots.
+{bank} 4:1; 3:1 with a 3:1 port; 2:1 for that resource with a 2:1 port. You use a port by having a settlement or city on one of its spots.
 
 How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. If a step turns out not to be legal, you will be asked again.
 Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.
-You see public information and your own cards only; opponents' hands, the deck order and future rolls are hidden.
+You see public information and your own cards only; {hidden}, the deck order and future rolls are hidden.
 You can keep a short plan between decisions: when you submit, fill objective, observations and reconsider_if to change it, or leave them empty to keep the saved plan."""
+
+SOLO = {
+    "header": "You are playing Settlers of Catan as {color} against three computer opponents. The first player to "
+              "{vps_to_win} victory points wins.",
+    "blocking": "an opponent's building",
+    "bank": "Trading: with the bank only,",
+    "hidden": "opponents' hands",
+}
+TEAM = {
+    "header": "You are playing Settlers of Catan 2 vs 2, as {color}. You and {partner}, sitting opposite you, are a "
+              "team against {opponents}. Your team wins as soon as either of you reaches {vps_to_win} victory "
+              "points, so {partner} winning is as good as you winning: help whichever of you is closer, and don't "
+              "rob or block {partner}.",
+    "blocking": "another player's building, even your partner's",
+    "bank": "Trading with the bank:",
+    "hidden": "the other players' hands (your partner's included)",
+}
+TRADING = ("Trading with your partner: on your turn, after rolling, you may offer {partner} a trade with "
+           "offer:<give>><get>, e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat. Cards can't be given away for "
+           "nothing, but a lopsided offer is allowed. If {partner} accepts, the trade happens at once and your list "
+           "goes on; if not, a later step that needed the cards fails and you are asked again. At most {max_offers} "
+           "offers per turn. When {partner} offers you a trade, answer with accept_trade or reject_trade. You can't "
+           "trade with your opponents.")
+
+
+def system_prompt(game, color, partner=None) -> str:
+    """Rules, then the board. Fixed for the whole game, so the API can cache it."""
+    values = {"color": color.value, "vps_to_win": game.vps_to_win}
+    parts = SOLO
+    if partner is not None:
+        others = [c.value for c in game.state.colors if c not in (color, partner)]
+        values |= {"partner": partner.value, "opponents": " and ".join(others), "max_offers": MAX_OFFERS}
+        parts = TEAM
+    text = RULES.format(**{key: part.format(**values) for key, part in parts.items()})
+    if partner is not None:
+        text += "\n" + TRADING.format(**values)
+    return text + "\n\n" + static_board_text(game)
 
 
 def _tool(name: str, description: str, properties: dict | None = None) -> dict:
@@ -96,12 +139,13 @@ class LLMPlayer(Player):
     TASK = ""
 
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
-                 responder=respond):
+                 responder=respond, teams: bool = False):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort
         self.budget = budget or self.DEFAULT_BUDGET
         self.responder = responder  # respond(meter, **kwargs); tests pass an offline stand-in
+        self.teams = teams  # 2 vs 2: the partner is the player in the opposite seat
         self.before(None)
 
     def before(self, game):
@@ -115,10 +159,19 @@ class LLMPlayer(Player):
         self.current: dict | None = None  # the decision being worked on right now (read by the viewer)
         self.latencies: list[float] = []
         self.meter = Meter()
-        self.board_text = static_board_text(game) if game is not None else ""
+        self.offers = Counter()  # trade offers made, per turn
+        self.partner = None
+        if game is not None and self.teams:
+            colors = game.state.colors
+            self.partner = colors[(colors.index(self.color) + 2) % len(colors)]
+        self.system_prompt = system_prompt(game, self.color, self.partner) if game is not None else ""
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 
     def decide(self, game, playable_actions):
+        ruled = self._trade_by_rule(game, playable_actions)
+        if ruled is not None:
+            self.stats["forced"] += 1
+            return ruled
         if len(playable_actions) == 1:
             self.stats["forced"] += 1
             return playable_actions[0]
@@ -130,9 +183,10 @@ class LLMPlayer(Player):
         note = ""
         if self.queue:
             step = self.queue.pop(0)
-            if step in legal:
+            action = self._resolve(game, legal, step)
+            if action is not None:
                 self.stats["planned_steps"] += 1
-                return legal[step]
+                return self._take(game, action)
             note = f"The next step of your list, {step}, is not legal now. Plan the rest of this decision again."
             self.queue = []
             self.stats["replans"] += 1
@@ -150,7 +204,7 @@ class LLMPlayer(Player):
         if plan:
             self.queue = plan[1:]
             entry["plan"] = plan
-            action = legal[plan[0]]
+            action = self._take(game, self._resolve(game, legal, plan[0]))
             self.stats["planned_steps"] += 1
         else:
             action = self.fallback(playable_actions)
@@ -172,11 +226,70 @@ class LLMPlayer(Player):
     def plan(self, game, playable_actions, legal: dict, note: str, entry: dict) -> list[str] | None:
         raise NotImplementedError
 
+    # ---- trades between partners (2 vs 2) ----
+
+    def _trade_by_rule(self, game, playable_actions):
+        """The trade steps that need no model call, or None. Catanatron also asks the offering player
+        to answer its own offer; offers from anyone but the partner are declined (only partners
+        trade); and once everyone has answered, an offer the partner accepted is confirmed with the
+        partner, and any other is called off."""
+        state = game.state
+        if state.current_prompt == ActionPrompt.DECIDE_TRADE:
+            if state.colors[state.current_trade[10]] == self.partner:
+                return None  # the partner's offer: the model decides
+            return next(a for a in playable_actions if a.action_type == ActionType.REJECT_TRADE)
+        if state.current_prompt == ActionPrompt.DECIDE_ACCEPTEES:
+            if self.queue and self.queue[0].startswith(("confirm_trade", "cancel_trade")):
+                self.queue.pop(0)  # the list named the step this rule takes
+            for action in playable_actions:
+                if action.action_type == ActionType.CONFIRM_TRADE and action.value[10] == self.partner:
+                    return action
+            return next(a for a in playable_actions if a.action_type == ActionType.CANCEL_TRADE)
+        return None
+
+    def offers_left(self, game) -> int:
+        """Trade offers this player may still make this turn: only in 2 vs 2 games, on its own turn."""
+        state = game.state
+        if self.partner is None or state.colors[state.current_turn_index] != self.color:
+            return 0
+        return max(0, MAX_OFFERS - self.offers[state.num_turns])
+
+    def _offer(self, game, aid: str):
+        """The engine action for an offer id, if this player can make that offer right now; else None.
+        Catanatron never lists offers among the legal actions, so they are checked here."""
+        kind, arg = parse_id(aid)
+        state = game.state
+        if (kind != "offer" or not self.offers_left(game) or state.current_prompt != ActionPrompt.PLAY_TURN
+                or not player_has_rolled(state, self.color)):
+            return None
+        give, get = arg
+        if any(g and w for g, w in zip(give, get)):
+            return None  # Catanatron refuses an offer that asks for a resource it gives
+        if any(have < n for have, n in zip(get_player_freqdeck(state, self.color), give)):
+            return None
+        return offer_action(self.color, give, get)
+
+    def _resolve(self, game, legal: dict, aid: str):
+        """The engine action for an id: a legal action, or an offer that can be made now. None if neither."""
+        return legal.get(aid) or self._offer(game, aid)
+
+    def _take(self, game, action):
+        if action.action_type == ActionType.OFFER_TRADE:
+            self.offers[game.state.num_turns] += 1
+            self.stats["offers"] += 1
+        return action
+
+    def _legal_ids(self, game, legal: dict, ids) -> set[str]:
+        """The legal ids, plus the list's first step if it is an offer that can be made now."""
+        first = normalize(ids[0]) if ids else ""
+        return set(legal) | ({first} if self._offer(game, first) is not None else set())
+
     def messages(self, game, playable_actions, note: str) -> list[dict]:
-        system = RULES.format(color=self.color.value) + "\n\n" + self.board_text  # fixed per game: cacheable
-        user = "\n\n".join([player_view(game, self.color, self.memory),
-                            decision_text(game, self.color, playable_actions, note), self.TASK])
-        return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        user = "\n\n".join([player_view(game, self.color, self.memory, self.partner),
+                            decision_text(game, self.color, playable_actions, note, self.partner,
+                                          self.offers_left(game)),
+                            self.TASK])
+        return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 
     def _can_call(self) -> bool:
         return (self.used["model_calls"] < self.budget.model_calls
@@ -207,13 +320,14 @@ class LLMPlayer(Player):
             entry["steps"].append({"type": "text", "text": text[:600]})
         return resp
 
-    def accept(self, args: dict, legal: dict, entry: dict):
+    def accept(self, args: dict, legal: dict, entry: dict, game):
         """Check a submitted list. Returns (ids, "") if usable, else (None, reason)."""
         ids = [normalize(a) for a in (args.get("actions") or []) if str(a).strip()]
         if not ids:
             return None, "The list is empty."
-        if ids[0] not in legal:
-            return None, f"{ids[0]} is not legal right now; the first action must be one of the legal actions listed."
+        if ids[0] not in legal and self._offer(game, ids[0]) is None:
+            offers = ", or an offer to your partner that you hold the cards for" if self.offers_left(game) else ""
+            return None, f"{ids[0]} is not legal right now; the first action must be one of the legal actions listed{offers}."
         bad = [a for a in ids if a not in legal and not is_action_id(a)]
         if bad:
             return None, "Not valid action ids: " + ", ".join(bad[:5])
@@ -240,7 +354,7 @@ class BaselinePlayer(LLMPlayer):
             return None
         calls = [c for c in function_calls(resp) if c.name == "submit_actions"]
         args = call_args(calls[0]) if calls else {}
-        ids, error = self.accept(args, legal, entry) if calls else (None, "No submit_actions call.")
+        ids, error = self.accept(args, legal, entry, game) if calls else (None, "No submit_actions call.")
         entry["steps"].append({"type": "submit", "actions": args.get("actions"), "error": error})
         if error:
             self.stats["rejected_submissions"] += 1
@@ -261,10 +375,13 @@ class AgentPlayer(LLMPlayer):
                 "submit_actions. Simple decisions can be submitted right away.")
 
     def plan(self, game, playable_actions, legal, note, entry):
+        offers = self.offers_left(game)
         analyses = {
             "analyze_resources": lambda args: analyze_resources(game, self.color),
-            "analyze_expansion": lambda args: analyze_expansion(game, self.color),
-            "analyze_actions": lambda args: analyze_actions(game, self.color, args.get("actions") or [], legal),
+            "analyze_expansion": lambda args: analyze_expansion(game, self.color, partner=self.partner),
+            "analyze_actions": lambda args: analyze_actions(
+                game, self.color, args.get("actions") or [], self._legal_ids(game, legal, args.get("actions") or []),
+                partner=self.partner, offers_left=offers),
         }
         items = self.messages(game, playable_actions, note)
         while self._can_call():
@@ -284,7 +401,7 @@ class AgentPlayer(LLMPlayer):
                 if plan is not None:
                     result = {"error": "Your list was already accepted."}
                 elif call.name == "submit_actions":
-                    ids, error = self.accept(args, legal, entry)
+                    ids, error = self.accept(args, legal, entry, game)
                     result = {"accepted": True} if not error else {"accepted": False, "error": error}
                     if error:
                         self.stats["rejected_submissions"] += 1

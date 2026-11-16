@@ -42,12 +42,30 @@ python -m catan_agent.run --player baseline agent --games 4 --vps-to-win 6 --wor
 Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (seat 0 plays first). Other options:
 
 - `--opponents W,W,F` (W = WeightedRandom, F = ValueFunction, R = Random)
+- `--partner` for 2 vs 2 games (see below)
 - `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`)
 - `--effort low`
 - `--max-turns 250`
 - per-decision budgets: `--model-calls`, `--analysis-calls`, `--output-tokens`
 
 Each run writes `results/<time>_<player>.jsonl`, one line per game: the outcome, victory points, turns, calls, tokens, fallbacks and decision times. It also writes `results/traces/`, which records every decision: the model calls, tool calls and results, the submitted list, the explanation and any fallback.
+
+## 2 vs 2
+
+```bash
+python -m catan_agent.run --player agent --partner same --opponents F,F    # two agents against two ValueFunction bots
+python -m catan_agent.run --player baseline agent --partner same --games 10 --seed 100   # compare the players as teams
+python -m catan_agent.run --player agent --partner W                       # the agent with a WeightedRandom partner, vs W,F
+```
+
+- **Seats:** the partner (WHITE) sits opposite the player, so the teams play alternately.
+- **Winning:** a team wins as soon as either partner reaches the points to win. In the results, `won` means the team won.
+- **Partner:** `--partner same` is a second copy of the player. It calls the API too, and the results count both partners' calls, tokens and decisions. `--partner W`, `F` or `R` is a bot.
+- **Opponents:** `--opponents` takes two bots here (default `W,F`).
+- **What the LLM players know:** who their partner is, and that the partner's win counts as theirs. `analyze_actions` flags moves that rob or block the partner. Partners can't see each other's cards.
+- **Trading:** on its turn, after rolling, an LLM player can offer its partner a trade, such as `offer:1wood>2ore`. It can make at most 2 offers per turn. The partner answers with `accept_trade` or `reject_trade`, and an accepted offer is carried out at once. Nobody trades with opponents.
+- **Bots don't trade:** Catanatron's bots never offer trades. When offered one, ValueFunction always declines and WeightedRandom accepts about 1 in 5 at random. So trading only means something between two LLM partners.
+- **Extra results:** `teammate`, `teammate_victory_points`, `trade_offers` and `trades`.
 
 ## Watch games live
 
@@ -71,6 +89,8 @@ Controls:
   - the agent or the baseline, using the OpenAI API (this costs money)
   - an offline stand-in for either (free)
   - any Catanatron bot: WeightedRandom, ValueFunction, AlphaBeta, VictoryPoint, GreedyPlayouts, MCTS or Random
+
+  Setup also has a **2 vs 2** switch: seats 1 + 3 play against seats 2 + 4.
 - **Show hidden cards:** turn this off to see only what the players can see.
 - **Show ids:** shows the tile and spot numbers that action ids like `settlement@12` refer to.
 
@@ -131,3 +151,4 @@ The tests run offline. They cover:
 - **Full games:** both players complete games with the stand-in model.
 - **Limits:** the per-decision budgets and the fallback work.
 - **Seats:** the player lands in the seat it was assigned.
+- **2 vs 2:** partners sit opposite and trade only with each other. Every trade moves exactly the offered cards. Offers are refused outside team games.

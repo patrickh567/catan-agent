@@ -4,10 +4,11 @@
   python -m catan_agent.run --player baseline agent --games 20 --seed 100   # same games, then a comparison
   python -m catan_agent.run --player agent --games 4 --vps-to-win 6 --workers 4   # quick: short games, in parallel
   python -m catan_agent.run --player agent --fake     # offline stand-in model: no API calls
+  python -m catan_agent.run --player agent --partner same --opponents F,F   # 2 vs 2: two agents against two bots
 
 Game i uses seed (--seed + i), and the LLM player sits in seat (seed mod 4) unless --seat is given,
 so consecutive seeds rotate through all four seats (PLAN.md §7). With several players, each game is
-played by each of them: same board, seat and opponents.
+played by each of them: same board, seat and opponents. In 2 vs 2 games the partner sits opposite.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import random
 import statistics
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -32,11 +33,12 @@ from catanatron.state_functions import get_actual_victory_points
 from .compare import report
 from .fake_llm import FakeModel
 from .llm import MODELS, backend
-from .players import AgentPlayer, BaselinePlayer
+from .players import AgentPlayer, BaselinePlayer, LLMPlayer
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "agent": AgentPlayer}
 OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
+PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 
 
 def seat_in_order(seed: int, seating: list) -> list:
@@ -52,33 +54,44 @@ def seat_in_order(seed: int, seating: list) -> list:
     return order
 
 
-def seat_players(seed: int, player, opponents: list, seat: int) -> list:
-    """Seat `player` in `seat` (0 plays first) and the opponents in the other seats, in order."""
-    seating = list(opponents)
-    seating.insert(seat, player)
-    return seat_in_order(seed, seating)
+def seat_players(seed: int, player, opponents: list, seat: int, partner=None) -> list:
+    """Seat `player` in `seat` (0 plays first), its partner if any (2 vs 2) in the opposite seat, and
+    the opponents in the other seats, in order."""
+    seating = [None] * (len(opponents) + 1 + (partner is not None))
+    seating[seat] = player
+    if partner is not None:
+        seating[(seat + 2) % 4] = partner
+    rest = iter(opponents)
+    return seat_in_order(seed, [p if p is not None else next(rest) for p in seating])
 
 
-def by_decision_type(trace: list[dict]) -> dict:
-    """Decisions, model calls and analyses per decision type, from a player's trace."""
-    points = defaultdict(lambda: [0, 0])
-    for entry in trace:
-        counts = points[tuple(entry["point"])]
-        counts[0] += sum(step["type"] == "model_call" for step in entry["steps"])
-        counts[1] += sum(step["type"] == "tool" and step["name"] != "submit_actions"
-                         and "error" not in step["result"] for step in entry["steps"])
+def by_decision_type(*traces: list[dict]) -> dict:
+    """Decisions, model calls and analyses per decision type, from one or more players' traces."""
     out = defaultdict(lambda: {"decisions": 0, "model_calls": 0, "analysis_calls": 0})
-    for (kind, _), (calls, analyses) in points.items():
-        out[kind]["decisions"] += 1
-        out[kind]["model_calls"] += calls
-        out[kind]["analysis_calls"] += analyses
+    for trace in traces:  # decision points are per player: partners' points can look alike
+        points = defaultdict(lambda: [0, 0])
+        for entry in trace:
+            counts = points[tuple(entry["point"])]
+            counts[0] += sum(step["type"] == "model_call" for step in entry["steps"])
+            counts[1] += sum(step["type"] == "tool" and step["name"] != "submit_actions"
+                             and "error" not in step["result"] for step in entry["steps"])
+        for point, (calls, analyses) in points.items():
+            kind = point[0]
+            out[kind]["decisions"] += 1
+            out[kind]["model_calls"] += calls
+            out[kind]["analysis_calls"] += analyses
     return dict(out)
 
 
-def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns: int, vps_to_win: int = 10) -> dict:
-    opponents = [BOTS[code](color) for code, color in zip(opponent_codes, OPPONENT_COLORS)]
-    game = Game(seat_players(seed, player, opponents, seat), seed=seed, vps_to_win=vps_to_win)
-    if game.state.colors[seat] != player.color:
+def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns: int, vps_to_win: int = 10,
+              partner=None) -> dict:
+    """One game. With a partner (2 vs 2), `won` means the team won, and when the partner is an LLM
+    player too, the calls, tokens and decisions count both of them."""
+    colors = TEAM_OPPONENT_COLORS if partner is not None else OPPONENT_COLORS
+    opponents = [BOTS[code](color) for code, color in zip(opponent_codes, colors)]
+    game = Game(seat_players(seed, player, opponents, seat, partner), seed=seed, vps_to_win=vps_to_win)
+    if game.state.colors[seat] != player.color or (
+            partner is not None and game.state.colors[(seat + 2) % 4] != partner.color):
         raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")
     started = time.perf_counter()
     while game.winning_color() is None and game.state.num_turns < max_turns:
@@ -88,11 +101,16 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
 
     winner = game.winning_color()
     vp = {c.value: get_actual_victory_points(game.state, c) for c in game.state.colors}
-    usage, stats, latencies = player.meter.snapshot(), player.stats, player.latencies
-    return {
+    team = [player] + ([partner] if partner is not None else [])
+    llms = [p for p in team if isinstance(p, LLMPlayer)]
+    usage = {k: sum(p.meter.snapshot()[k] for p in llms) for k in player.meter.snapshot()}
+    stats = sum((p.stats for p in llms), Counter())
+    latencies = [s for p in llms for s in p.latencies]
+    record = {
         "seed": seed, "seat": seat, "player": player.LABEL, "model": player.model, "effort": player.effort,
         "opponents": ",".join(opponent_codes), "max_turns": max_turns, "vps_to_win": vps_to_win,
-        "winner": winner.value if winner else None, "won": winner == player.color, "capped": winner is None,
+        "winner": winner.value if winner else None, "won": winner in {p.color for p in team},
+        "capped": winner is None,
         "turns": game.state.num_turns, "victory_points": vp[player.color.value], "all_victory_points": vp,
         "decision_points": stats["decision_points"], "model_calls": usage["calls"],
         "analysis_calls": stats["analysis_calls"], "input_tokens": usage["input_tokens"],
@@ -103,8 +121,13 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
         "decision_seconds_mean": round(statistics.fmean(latencies), 2) if latencies else 0.0,
         "decision_seconds_p95": round(_p95(latencies), 2),
         "model_seconds": round(usage["seconds"], 1), "wall_seconds": round(time.perf_counter() - started, 1),
-        "by_decision_type": by_decision_type(player.trace),
+        "by_decision_type": by_decision_type(*(p.trace for p in llms)),
     }
+    if partner is not None:
+        record |= {"teammate": partner.color.value, "teammate_victory_points": vp[partner.color.value],
+                   "llm_players": len(llms), "trade_offers": stats["offers"],
+                   "trades": sum(r.action.action_type.value == "CONFIRM_TRADE" for r in game.state.action_records)}
+    return record
 
 
 def _p95(values: list[float]) -> float:
@@ -171,8 +194,14 @@ def main(argv=None) -> None:
                         help="games per player (seeds); with two players, --games 4 plays 8 games")
     parser.add_argument("--seed", type=int, default=0, help="seed of the first game; game i uses seed + i")
     parser.add_argument("--seat", type=int, choices=range(4), help="the LLM player's seat (default: seed mod 4)")
-    parser.add_argument("--opponents", default="W,W,F",
-                        help="three bots: W = WeightedRandom, F = ValueFunction, R = Random (default W,W,F)")
+    parser.add_argument("--opponents",
+                        help="three bots: W = WeightedRandom, F = ValueFunction, R = Random (default W,W,F); "
+                             "with --partner, two (default W,F)")
+    parser.add_argument("--partner", type=lambda s: "same" if s.lower() == "same" else s.upper(),
+                        metavar="{same,W,F,R}",
+                        help="play 2 vs 2: a partner in the opposite seat, against two --opponents. 'same' is a "
+                             "second copy of the player (it calls the API too, and its calls, tokens and decisions "
+                             "are added to the player's); W, F or R is a bot")
     parser.add_argument("--vps-to-win", type=int, default=10,
                         help="victory points to win (default 10); 6 makes games about 40%% shorter")
     parser.add_argument("--workers", type=int, default=1,
@@ -189,9 +218,13 @@ def main(argv=None) -> None:
     parser.add_argument("--out", default="results", help="folder for results and traces")
     args = parser.parse_args(argv)
 
-    opponents = args.opponents.upper().split(",")
-    if len(opponents) != 3 or any(code not in BOTS for code in opponents):
-        parser.error("--opponents needs three of W, F, R, e.g. W,W,F")
+    team = args.partner is not None
+    if team and args.partner != "same" and args.partner not in BOTS:
+        parser.error("--partner must be same, W, F or R")
+    opponents = (args.opponents or ("W,F" if team else "W,W,F")).upper().split(",")
+    if len(opponents) != (2 if team else 3) or any(code not in BOTS for code in opponents):
+        parser.error("with --partner, --opponents needs two of W, F, R, e.g. W,F" if team
+                     else "--opponents needs three of W, F, R, e.g. W,W,F")
     kinds = list(dict.fromkeys(args.player))
     budgets = {}
     for kind in kinds:
@@ -207,32 +240,51 @@ def main(argv=None) -> None:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
     who = " and ".join(PLAYERS[k].LABEL for k in kinds)
+    versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}" if team
+              else f"vs {','.join(opponents)}")
     print(f"{who} with {'the offline fake model' if args.fake else f'{args.model} via {backend()}'}"
-          f" (effort {args.effort or 'default'}) vs {','.join(opponents)}; first to {args.vps_to_win} VP; "
+          f" (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
           f"{args.games} game(s) each, {args.workers} at a time")
+
+    def llm_player(kind, color):
+        return PLAYERS[kind](color, model=args.model, effort=args.effort, budget=budgets[kind], teams=team,
+                             **({"responder": FakeModel()} if args.fake else {}))
 
     def play(job):
         seed, seat, kind = job
-        player = PLAYERS[kind](Color.RED, model=args.model, effort=args.effort, budget=budgets[kind],
-                               **({"responder": FakeModel()} if args.fake else {}))
-        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win) | {"arm": kind}
-        return record, player
+        player = llm_player(kind, Color.RED)
+        partner = None
+        if args.partner == "same":
+            partner = llm_player(kind, PARTNER_COLOR)
+        elif team:
+            partner = BOTS[args.partner](PARTNER_COLOR)
+        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner) | {"arm": kind}
+        if team:
+            record["partner"] = args.partner
+        return record, player, partner
 
     jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind)
             for i in range(args.games) for kind in kinds]
     started = time.perf_counter()
     records = []
-    for done, ((seed, seat, kind), (record, player)) in enumerate(in_parallel(jobs, args.workers, play), start=1):
+    for done, ((seed, seat, kind), (record, player, partner)) in enumerate(
+            in_parallel(jobs, args.workers, play), start=1):
         records.append(record)
         with results_path.open("a") as f:
             f.write(json.dumps(record) + "\n")
-        trace_path = out / "traces" / f"{stamp}_{kind}_seed{seed}.json"
-        trace_path.write_text(json.dumps({"result": record, "final_plan": player.memory,
-                                          "decisions": player.trace}, indent=1))
-        outcome = "WON" if record["won"] else f"lost to {record['winner']}" if record["winner"] else "capped"
+        trace = {"result": record, "final_plan": player.memory, "decisions": player.trace}
+        if isinstance(partner, LLMPlayer):
+            trace["partner"] = {"color": partner.color.value, "final_plan": partner.memory,
+                                "decisions": partner.trace}
+        (out / "traces" / f"{stamp}_{kind}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
+        if record["won"]:
+            outcome = "WON" if record["winner"] == player.color.value else f"WON (partner {record['winner']})"
+        else:
+            outcome = f"lost to {record['winner']}" if record["winner"] else "capped"
+        trades = f", {record['trades']} trades between partners" if team else ""
         print(f"[{done}/{len(jobs)}] seed {seed} seat {seat} {kind}: {outcome}, {record['victory_points']} VP, "
-              f"{record['turns']} turns, {record['model_calls']} model calls, {record['fallbacks']} fallbacks, "
-              f"{record['wall_seconds']:.0f}s")
+              f"{record['turns']} turns, {record['model_calls']} model calls, {record['fallbacks']} fallbacks"
+              f"{trades}, {record['wall_seconds']:.0f}s")
 
     print(f"\nAll games done in {time.perf_counter() - started:.0f}s\n")
     for kind in kinds:
