@@ -10,11 +10,11 @@ from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_player_freqdeck
 
 from catan_agent.actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
-from catan_agent.analysis import analyze_actions
-from catan_agent.compare import load
+from catan_agent.analysis import analyze_actions, analyze_threats, hand
+from catan_agent.compare import load, report
 from catan_agent.fake_llm import FakeModel
-from catan_agent.players import BaselinePlayer
-from catan_agent.run import main, seat_players
+from catan_agent.players import AgentPlayer, BaselinePlayer, SavedPlan
+from catan_agent.run import main, seat_players, variants_for
 from catan_agent.table import Seat, Table
 from catan_agent.view import event_text
 
@@ -120,7 +120,7 @@ def test_two_llm_partners_share_one_plan_and_see_each_others_changes():
     def capturing(color):
         def respond(meter, **kwargs):
             prompts[color].append(kwargs["input"][1]["content"])
-            return FakeModel()(meter, **kwargs)  # rewrites the objective at the start of each of its turns
+            return FakeModel()(meter, **kwargs)  # rewrites its next build at the start of each of its turns
         return respond
 
     red = BaselinePlayer(RED, model="fake", responder=capturing(RED), teams=True)
@@ -129,12 +129,15 @@ def test_two_llm_partners_share_one_plan_and_see_each_others_changes():
     assert red.saved is white.saved and red.memory is white.memory
     assert "You and WHITE keep one team plan" in red.system_prompt
     assert "You and RED keep one team plan" in white.system_prompt
+    assert "is a person" not in red.system_prompt + white.system_prompt
     while game.winning_color() is None and game.state.num_turns < 60:
         game.play_tick()
     assert red.stats["plan_changes"] and white.stats["plan_changes"]
-    assert any("WHITE changed it on turn" in p and "after your last decision" in p and "objective: WHITE builds" in p
+    assert any("WHITE changed it on turn" in p and "after your last decision" in p
+               and "- WHITE (your partner): next: WHITE builds" in p
                for p in prompts[RED])
-    assert any("RED changed it on turn" in p and "after your last decision" in p and "objective: RED builds" in p
+    assert any("RED changed it on turn" in p and "after your last decision" in p
+               and "- RED (your partner): next: RED builds" in p
                for p in prompts[WHITE])
     changes = [e["plan_change"] for e in red.trace + white.trace if "plan_change" in e]
     assert len(changes) == red.stats["plan_changes"] + white.stats["plan_changes"]
@@ -145,16 +148,168 @@ def test_the_team_plan_says_who_changed_it_and_starts_fresh_each_game():
     white = BaselinePlayer(WHITE, model="fake", responder=FakeModel(), teams=True)
     Game(seat_players(0, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, white), seed=0)
     assert red.plan_label() == "Team plan (shared with WHITE, your partner)"
-    red.saved.by, red.saved.turn, red.saved.changes = WHITE, 7, 1
+    assert white.saved.rewrite(WHITE, 7, {"strategy": "WHITE goes for longest road"}) == (["strategy"], [])
     assert red.plan_label() == ("Team plan (shared with WHITE, your partner; WHITE changed it on turn 7, "
                                 "after your last decision)")
     red.plan_seen = 1  # RED has seen that change
     assert red.plan_label() == "Team plan (shared with WHITE, your partner; WHITE last changed it on turn 7)"
     assert white.plan_label() == "Team plan (shared with RED, your partner; you last changed it on turn 7)"
+    white.saved.rewrite(WHITE, 8, {"threats": "BLUE is ahead"})
+    red.saved.rewrite(RED, 8, {"next:RED": "RED builds cities"})  # RED's own change doesn't hide WHITE's
+    assert red.plan_label() == ("Team plan (shared with WHITE, your partner; WHITE changed it on turn 8, "
+                                "after your last decision)")
 
     first = red.saved
     Game(seat_players(1, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 1, white), seed=1)
     assert red.saved is white.saved and red.saved is not first and red.saved.by is None
+
+
+def two_partners(seed=0, cls=BaselinePlayer, **settings):
+    red = cls(RED, model="fake", responder=FakeModel(), teams=True, **settings)
+    white = cls(WHITE, model="fake", responder=FakeModel(), teams=True, **settings)
+    game = Game(seat_players(seed, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], seed % 4, white), seed=seed)
+    return game, red, white
+
+
+def test_the_structured_team_plan_has_team_parts_and_a_part_for_each_partner():
+    game, red, white = two_partners()
+    assert red.structured and {"strategy", "threats", "my_next", "my_needs", "my_spares"} <= set(
+        red.submit_tool["parameters"]["properties"])
+    assert "read their needs and spares" in red.system_prompt and "fill only the fields" in red.system_prompt
+    legal = {action_id(game, a): a for a in game.playable_actions}
+    red.messages(game, game.playable_actions, "")
+    ids, error = red.accept({"actions": [next(iter(legal))], "strategy": "RED goes for the win",
+                             "my_needs": "2 ore", "my_spares": "3 wood"}, legal, {"steps": []}, game)
+    assert ids and not error
+    fields = red.saved.fields
+    assert (fields["needs:RED"], fields["spares:RED"], fields["needs:WHITE"]) == ("2 ore", "3 wood", "")
+    user = white.messages(game, game.playable_actions, "")[1]["content"]
+    assert "- strategy: RED goes for the win" in user and "- threats: not set" in user
+    assert "- WHITE (you): next: not set; needs: not set; spares: not set" in user
+    assert "- RED (your partner): next: not set; needs: 2 ore; spares: 3 wood" in user
+
+
+def test_the_free_text_team_plan_is_still_an_option():
+    _, red, white = two_partners(structured_plan=False)
+    assert red.saved is white.saved and not red.structured
+    assert set(red.saved.fields) == {"objective", "observations", "reconsider_if"}
+    assert "A rewrite replaces the whole plan" in red.system_prompt and "needs and spares" not in red.system_prompt
+    assert "my_needs" not in red.submit_tool["parameters"]["properties"]
+    mixed_red = BaselinePlayer(RED, model="fake", responder=FakeModel(), teams=True, structured_plan=False)
+    mixed_white = BaselinePlayer(WHITE, model="fake", responder=FakeModel(), teams=True)
+    Game(seat_players(0, mixed_red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, mixed_white), seed=0)
+    assert not mixed_red.shares_plan and not mixed_white.shares_plan  # different forms don't mix
+
+
+def test_open_hands_show_the_partners_cards_and_check_offers_against_them():
+    game, red, white = two_partners(open_hands=True)
+    while game.state.num_turns < 30:
+        game.play_tick()
+    user = red.messages(game, game.playable_actions, "")[1]["content"]
+    partner = hand(game, WHITE)
+    assert ("Your partner WHITE's hand: " + ", ".join(f"{r} {n}" for r, n in partner.items())) in user
+    assert user.count("hand:") == 2  # yours and your partner's, no opponent's
+    assert "plus WHITE's resource cards" in red.system_prompt and "ask only for cards they hold" in red.system_prompt
+    check = analyze_actions(game, RED, ["offer:1wood>19ore"], set(), partner=WHITE, offers_left=2, partner_hand=partner)
+    assert any(issue.startswith("WHITE doesn't hold") for issue in check["steps"][0]["issues"])
+
+    game, red, _ = two_partners()  # closed hands, the default
+    assert "Your partner WHITE's hand" not in red.messages(game, game.playable_actions, "")[1]["content"]
+    assert "your own cards only" in red.system_prompt
+
+
+def test_analyze_threats_points_at_the_leading_opponent_and_spares_the_team():
+    game = bot_game(4)
+    for _ in range(160):
+        game.play_tick()
+    colors, board = game.state.colors, game.state.board
+    me, partner = colors[0], colors[2]
+    result = analyze_threats(game, me, partner=partner)
+    assert result["leading_opponent"].split(":")[0] in {colors[1].value, colors[3].value}
+    assert len(result["standings"]) == 4 and result["robber_targets"]
+    for target in result["robber_targets"]:
+        kind, (tile_id, victim) = parse_id(target["action"])
+        tile = board.map.tiles_by_id[tile_id]
+        owners = {board.buildings[n][0] for n in tile.nodes.values() if n in board.buildings}
+        assert kind == "robber" and not owners & {me, partner} and owners
+        assert victim is None or victim in {colors[1].value, colors[3].value}
+
+    with_tool, _, _ = two_partners(cls=AgentPlayer)
+    assert "analyze_threats" in [t["name"] for t in with_tool.state.players[0].tools]
+    _, without, _ = two_partners(cls=AgentPlayer, threats=False)
+    assert "analyze_threats" not in [t["name"] for t in without.tools]
+
+
+def test_a_run_compares_open_hands_and_the_threats_tool(tmp_path):
+    main(["--player", "agent", "--fake", "--partner", "same", "--open-hands", "both", "--threats", "both",
+          "--games", "2", "--workers", "8", "--vps-to-win", "6", "--out", str(tmp_path)])
+    records = load(list(tmp_path.glob("*_agent.jsonl")))
+    assert {r["arm"] for r in records} == {"agent", "agent, open hands", "agent, no threats tool",
+                                           "agent, open hands, no threats tool"}
+    assert len(records) == 8 and all(r["structured_plan"] for r in records)
+    assert "Agent (tools) minus Agent (tools), no threats tool, over 2 paired games" in report(records)
+    choices = {"team_plan": [True, False], "trading": [True], "structured_plan": [True, False],
+               "open_hands": [False], "threats": [True, False]}
+    assert len(variants_for("agent", choices, team=True)) == 6  # without a team plan, its form doesn't matter
+    assert len(variants_for("baseline", choices, team=True)) == 3  # and only the agent has the threats tool
+
+
+def test_a_rewrite_keeps_a_field_someone_else_changed_since_the_writer_saw_the_plan():
+    plan = SavedPlan()
+    seen = plan.snapshot()  # an LLM player starts deciding
+    assert plan.rewrite(RED, 3, {"objective": "RED: city on 12"}) == (["objective"], [])  # a person edits meanwhile
+    assert plan.rewrite(WHITE, 3, {"objective": "WHITE's idea", "observations": "BLUE leads"}, base=seen) \
+        == (["observations"], ["objective"])
+    assert plan.fields == {"objective": "RED: city on 12", "observations": "BLUE leads", "reconsider_if": ""}
+    assert (plan.by, plan.turn, plan.changes) == (WHITE, 3, 2)
+    assert [(h["by"], h["changed"], h["kept"]) for h in plan.history] == [
+        (RED, ["objective"], []), (WHITE, ["observations"], ["objective"])]
+    assert plan.rewrite(RED, 4, {"objective": "RED: city on 12"}) == ([], [])  # no change, no history entry
+    assert plan.changes == len(plan.history) == 2
+
+
+def test_trading_and_the_team_plan_can_be_turned_off():
+    def partners(seed, **switches):
+        red = BaselinePlayer(RED, model="fake", responder=FakeModel(), teams=True, **switches)
+        white = BaselinePlayer(WHITE, model="fake", responder=FakeModel(), teams=True, **switches)
+        game = Game(seat_players(seed, red, [WeightedRandomPlayer(BLUE), WeightedRandomPlayer(ORANGE)], seed % 4, white),
+                    seed=seed)
+        return game, red, white
+
+    game, red, white = partners(0, trading=False)
+    assert red.saved is white.saved  # the plan is still shared
+    assert "Trading with your partner" not in red.system_prompt and "Trading: with the bank only" in red.system_prompt
+    assert "trade each other" not in red.system_prompt and "answer an offer" not in red.system_prompt
+    assert red.offer_closed(game) == "Trading between partners is off in this game."
+    while game.winning_color() is None and game.state.num_turns < 80:
+        game.play_tick()
+    assert red.stats["offers"] + white.stats["offers"] == 0
+    assert not any(r.action.action_type == ActionType.OFFER_TRADE for r in game.state.action_records)
+
+    game, red, white = partners(0, team_plan=False)
+    assert not red.shares_plan and red.saved is not white.saved
+    assert "team plan" not in red.system_prompt and "Trading with your partner" in red.system_prompt
+    while game.winning_color() is None and game.state.num_turns < 80:
+        game.play_tick()
+    assert red.stats["offers"] + white.stats["offers"] > 0  # trading still works
+
+
+def test_a_run_plays_each_game_with_and_without_the_team_features(tmp_path):
+    main(["--player", "agent", "--fake", "--partner", "same", "--team-plan", "both", "--trades", "both",
+          "--games", "2", "--workers", "8", "--vps-to-win", "6", "--out", str(tmp_path)])
+    records = load(list(tmp_path.glob("*_agent.jsonl")))
+    assert len(records) == 8 and len(list((tmp_path / "traces").glob("*.json"))) == 8
+    assert {r["arm"] for r in records} == {"agent", "agent, no team plan", "agent, no trades",
+                                           "agent, no team plan, no trades"}
+    for r in records:
+        assert r["shared_plan"] == r["team_plan"]
+        if not r["trading"]:
+            assert r["trades"] == r["trade_offers"] == 0
+    assert {(r["seed"], r["seat"]) for r in records if r["arm"] == "agent"} == \
+        {(r["seed"], r["seat"]) for r in records if r["arm"] == "agent, no team plan, no trades"}
+    assert "Agent (tools) minus Agent (tools), no team plan, no trades, over 2 paired games" in report(records)
+    with pytest.raises(SystemExit):
+        main(["--player", "agent", "--fake", "--trades", "off", "--out", str(tmp_path)])
 
 
 def test_offers_are_refused_outside_team_games():
@@ -206,6 +361,11 @@ def test_a_quick_2_vs_2_run(tmp_path):
         assert r["won"] == (r["winner"] in ("RED", "WHITE"))
     for path in (tmp_path / "traces").glob("*.json"):
         assert json.loads(path.read_text())["partner"]["color"] == "WHITE"
+    calls = load(list((tmp_path / "tool_calls").glob("*.jsonl")))
+    for seed in {r["seed"] for r in records}:  # both partners' calls, in the order of the game
+        rows = [c for c in calls if c["seed"] == seed]
+        assert {c["color"] for c in rows} == {"RED", "WHITE"}
+        assert [c["turn"] for c in rows] == sorted(c["turn"] for c in rows)
     with pytest.raises(SystemExit):
         main(["--player", "agent", "--fake", "--partner", "F", "--opponents", "W,W,F", "--out", str(tmp_path)])
 

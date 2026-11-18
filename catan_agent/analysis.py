@@ -15,9 +15,12 @@ from catanatron.models.player import Color
 from catanatron.state_functions import (
     get_actual_victory_points,
     get_largest_army,
+    get_longest_road_color,
     get_player_buildings,
     get_player_freqdeck,
+    get_visible_victory_points,
     player_key,
+    player_num_dev_cards,
     player_num_resource_cards,
 )
 
@@ -183,10 +186,12 @@ def dev_card_odds(game, color) -> dict[str, float]:
     return {card.lower(): round(max(n, 0) / total, 2) for card, n in unseen.items()} if total else {}
 
 
-def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int = 0) -> dict:
+def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
+                    partner_hand: dict | None = None) -> dict:
     """Walk a candidate list of action ids in order: cost, problems, and effects of each step.
     In 2 vs 2 games, `partner` is the partner's color and `offers_left` the trade offers left this turn;
-    an offer's effect assumes the partner accepts."""
+    an offer's effect assumes the partner accepts. With open hands, `partner_hand` is the partner's hand,
+    and an offer that asks for cards the partner doesn't hold is flagged."""
     state, board = game.state, game.state.board
     catan_map = board.map
     graph = board.buildable_subgraph
@@ -327,6 +332,10 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             missing = {r: n - h[r] for r, n in give.items() if h[r] < n}
             if missing:
                 issues.append(f"you don't have {_fmt(missing)}")
+            if partner_hand is not None:
+                lacking = {r: n - partner_hand.get(r, 0) for r, n in get.items() if partner_hand.get(r, 0) < n}
+                if lacking:
+                    issues.append(f"{partner.value if partner else 'your partner'} doesn't hold {_fmt(lacking)}")
             elif not issues:
                 for r, n in give.items():
                     h[r] -= n
@@ -341,3 +350,76 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
     change = {r: round(prod[r] - prod_before[r], 3) for r in prod if abs(prod[r] - prod_before[r]) > 1e-9}
     return {"steps": steps, "all_steps_ok": all("issues" not in s for s in steps), "hand_after": h,
             "victory_points": f"{vp_before} -> {vp}", "production_per_roll_change": change or "none"}
+
+
+def analyze_threats(game, color, partner=None) -> dict:
+    """Who is closest to winning and how to slow them, from public information only: every player's
+    visible victory points, the longest-road and largest-army races, the robber moves that hurt the
+    leading opponent most without blocking your team, and the open spots that opponent can reach soonest."""
+    state, board = game.state, game.state.board
+    catan_map, player_state = board.map, state.player_state
+    team = {color} | ({partner} if partner is not None else set())
+    opponents = [c for c in state.colors if c not in team]
+
+    def who(c) -> str:
+        return "you" if c == color else f"{c.value} (your partner)" if c == partner else c.value
+
+    def stat(c, name) -> int:
+        return player_state[f"{player_key(state, c)}_{name}"]
+
+    vp = {c: get_visible_victory_points(state, c) for c in state.colors}
+    cards = {c: player_num_resource_cards(state, c) for c in state.colors}
+    def count(n, word) -> str:
+        return f"{n} {word}" + ("s" if n != 1 else "")
+
+    standings = [f"{who(c)}: {vp[c]} visible VP, {game.vps_to_win - vp[c]} from winning; {count(cards[c], 'card')}, "
+                 f"{player_num_dev_cards(state, c)} development cards; {stat(c, 'PLAYED_KNIGHT')} knights played; "
+                 f"longest road {stat(c, 'LONGEST_ROAD_LENGTH')}"
+                 for c in sorted(state.colors, key=lambda c: -vp[c])]
+    leader = max(opponents, key=lambda c: (vp[c], cards[c] + player_num_dev_cards(state, c)))
+
+    def race(holder, counts: dict, needed: int) -> str:
+        ranked = sorted(state.colors, key=lambda c: -counts[c])
+        if holder is not None:
+            return f"{who(holder)} holds it with {counts[holder]}; next: " + ", ".join(
+                f"{who(c)} {counts[c]}" for c in ranked if c != holder)
+        return f"nobody holds it (it takes {needed}); " + ", ".join(f"{who(c)} {counts[c]}" for c in ranked)
+
+    longest_road = race(get_longest_road_color(state), {c: stat(c, "LONGEST_ROAD_LENGTH") for c in state.colors}, 5)
+    largest_army = race(get_largest_army(state)[0], {c: stat(c, "PLAYED_KNIGHT") for c in state.colors}, 3)
+
+    targets = []
+    for coordinate, tile in catan_map.land_tiles.items():
+        if coordinate == board.robber_coordinate or tile.resource is None:
+            continue
+        blocked = Counter()
+        for node in tile.nodes.values():
+            if building := board.buildings.get(node):
+                blocked[building[0]] += pips(tile.number) * (2 if building[1] == CITY else 1)
+        if not blocked or team & set(blocked):
+            continue  # it blocks nobody, or it blocks your own team
+        victims = [c for c in blocked if cards[c]]
+        victim = leader if leader in victims else max(victims, key=lambda c: vp[c], default=None)
+        effect = (f"blocks {tile_label(tile)}: " + ", ".join(f"{who(c)} loses {n}/36 cards per roll"
+                                                         for c, n in blocked.most_common()))
+        if victim is not None:
+            effect += f"; steal from {who(victim)} ({count(cards[victim], 'card')})"
+        action = f"robber@tile{tile.id}" + (f":steal_{victim.value.lower()}" if victim is not None else "")
+        targets.append(((-blocked[leader], -sum(blocked.values()), tile.id), {"action": action, "effect": effect}))
+    targets.sort(key=lambda t: t[0])  # ties broken by tile id, so the order never depends on how sets iterate
+
+    out = {"standings": standings,
+           "leading_opponent": f"{who(leader)}: {vp[leader]} visible VP, {game.vps_to_win - vp[leader]} from winning",
+           "longest_road": longest_road, "largest_army": largest_army,
+           "robber_targets": [t for _, t in targets[:3]] or "no tile blocks an opponent without blocking your team"}
+    if state.is_initial_build_phase:
+        out["leader_can_reach"] = "setup: any open spot is legal"
+    else:
+        dist, _ = _distances(board, leader, 2)
+        mine, _ = _distances(board, color, 2)
+        spots = sorted((n for n in board.board_buildable_ids if n in dist),
+                       key=lambda n: (-node_pips(catan_map, n), dist[n], n))
+        out["leader_can_reach"] = [f"spot {n} ({node_pips(catan_map, n)} pips): {dist[n]} road(s) for {who(leader)}"
+                                   + (f", {mine[n]} for you" if n in mine else "") for n in spots[:3]] or \
+            f"no open spot within 2 roads of {who(leader)}"
+    return out

@@ -6,6 +6,11 @@
 Games are paired by seed, seat, opponents, turn cap, points to win and partner (2 vs 2), and each difference uses
 only the games both players played, with a 95% bootstrap interval over those pairs. Paired games share the board,
 the seating and the development-card deck; the dice still diverge once the players' moves differ.
+
+Players are told apart by their type, their settings (team plan, trades, structured plan, open hands, the threats
+tool) and their model and effort, so runs made with different settings, even before a setting existed, compare
+correctly. Every other player is compared with a reference: the one with the fewest of those features turned on,
+so a run with a setting at "both" shows what it adds; among equals, the baseline.
 """
 
 from __future__ import annotations
@@ -16,7 +21,16 @@ import random
 import statistics
 from collections import defaultdict
 
-REFERENCE = "baseline"  # every other player is compared with this one when it is present
+REFERENCE = "baseline"  # among players with the same features, the others are compared with this one
+SETTINGS = {  # a player setting the runner can vary: (default, how an arm's name marks the other value, 2 vs 2 only)
+    "team_plan": (True, "no team plan", True),
+    "trading": (True, "no trades", True),
+    "structured_plan": (True, "free plan", True),
+    "open_hands": (False, "open hands", True),
+    "threats": (True, "no threats tool", False),
+}
+LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False}
+# ^ what games recorded before a setting existed were played with
 
 
 def load(paths) -> list[dict]:
@@ -30,6 +44,35 @@ def load(paths) -> list[dict]:
 def task(record) -> tuple:
     return (record["seed"], record["seat"], record["opponents"], record.get("max_turns"),
             record.get("vps_to_win", 10), record.get("partner"))
+
+
+def kind(record) -> str:
+    return (record.get("arm") or record["player"]).split(",")[0]
+
+
+def setting(record, name):
+    """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, and the
+    threats tool for anything but the agent."""
+    team_only = SETTINGS[name][2]
+    if (team_only and "teammate" not in record) or (name == "threats" and kind(record) != "agent"):
+        return None
+    return record.get(name, LEGACY[name])
+
+
+def features_on(record) -> int:
+    """How many of the settings that add something were on: team plan, trades, structured plan, open hands,
+    the threats tool."""
+    return sum(bool(setting(record, name)) for name in SETTINGS)
+
+
+def arm(record) -> tuple:
+    """What tells players apart: type, settings, model and effort."""
+    return (kind(record), tuple(setting(record, name) for name in SETTINGS), record.get("model"), record.get("effort"))
+
+
+def team_vp(record) -> int:
+    """The leading partner's victory points: how close the team came to winning."""
+    return max(record["victory_points"], record["teammate_victory_points"])
 
 
 def _mean(values) -> float:
@@ -63,11 +106,24 @@ def bootstrap_difference(pairs, stat, resamples: int = 4000, seed: int = 0):
 
 
 def report(records: list[dict], prices=None) -> str:
-    arms: dict[str, list[dict]] = defaultdict(list)
+    arms: dict[tuple, list[dict]] = defaultdict(list)
     for r in records:
-        arms[r.get("arm") or r["player"]].append(r)
+        arms[arm(r)].append(r)
     names = list(arms)
-    label = {name: rs[0]["player"] for name, rs in arms.items()}
+    # Each player's label marks the settings that differ between the players compared, and the model and effort
+    # when those differ.
+    varies = [i for i, name in enumerate(SETTINGS) if len({n[1][i] for n in names if n[1][i] is not None}) > 1]
+    models = len({(n[2], n[3]) for n in names}) > 1
+    label = {}
+    for name in names:
+        marks = [mark for i, (setting_name, (default, mark, _)) in enumerate(SETTINGS.items())
+                 if i in varies and name[1][i] is not None and name[1][i] != default]
+        if models:
+            marks.append(f"{name[2]} {name[3] or 'default'} effort")
+        label[name] = arms[name][0]["player"] + "".join(f", {m}" for m in marks)
+    header = {name: text.split(", ", 1) for name, text in label.items()}  # "Agent (tools)" / "no trades"
+    width = max(24, *(len(part) + 2 for parts in header.values() for part in parts))
+    team = all("teammate" in r for r in records)
     lines = []
 
     settings = {name: sorted({f"{r['model']} (effort {r['effort'] or 'default'})" for r in rs})
@@ -77,13 +133,23 @@ def report(records: list[dict], prices=None) -> str:
                      "player design with model: " + "; ".join(f"{label[n]}: {', '.join(s)}" for n, s in settings.items()))
 
     def row(title, fn):
-        return f"{title:<27}" + "".join(f"{fn(arms[n]):>24}" for n in names)
+        return f"{title:<27}" + "".join(f"{fn(arms[n]):>{width}}" for n in names)
 
+    lines.append(f"{'':<27}" + "".join(f"{header[n][0]:>{width}}" for n in names))
+    if any(len(parts) > 1 for parts in header.values()):
+        lines.append(f"{'':<27}" + "".join(f"{(header[n] + [''])[1]:>{width}}" for n in names))
     lines += [
-        f"{'':<27}" + "".join(f"{label[n]:>24}" for n in names),
         row("Games", lambda rs: str(len(rs))),
         row("Win rate", lambda rs: f"{100 * _mean(r['won'] for r in rs):.0f}% ({sum(r['won'] for r in rs)}/{len(rs)})"),
         row("Final VP (mean)", lambda rs: f"{_mean(r['victory_points'] for r in rs):.1f}"),
+    ]
+    if team:
+        lines += [
+            row("Team VP, leading partner", lambda rs: f"{_mean(team_vp(r) for r in rs):.1f}"),
+            row("Trades per game", lambda rs: f"{_mean(r.get('trades', 0) for r in rs):.1f}"),
+            row("Plan changes per game", lambda rs: f"{_mean(r.get('plan_changes', 0) for r in rs):.1f}"),
+        ]
+    lines += [
         row("Turns (mean); capped", lambda rs: f"{_mean(r['turns'] for r in rs):.0f}; {sum(r['capped'] for r in rs)}"),
         row("Decisions per game", lambda rs: f"{_mean(r['decision_points'] for r in rs):.1f}"),
         row("Model calls per decision", lambda rs: f"{_per_decision(rs, 'model_calls'):.2f}"),
@@ -105,13 +171,14 @@ def report(records: list[dict], prices=None) -> str:
     differences = [
         ("Win rate (points)", lambda rs: 100 * _mean(r["won"] for r in rs), "{:+.0f}"),
         ("Final VP", lambda rs: _mean(r["victory_points"] for r in rs), "{:+.2f}"),
+        *([("Team VP, leading partner", lambda rs: _mean(team_vp(r) for r in rs), "{:+.2f}")] if team else []),
         ("Tokens per decision", lambda rs: _per_decision(rs, "input_tokens", "output_tokens"), "{:+,.0f}"),
         ("Model calls per decision", lambda rs: _per_decision(rs, "model_calls"), "{:+.2f}"),
         ("Decision time (s)", lambda rs: _mean(r["decision_seconds_mean"] for r in rs), "{:+.1f}"),
     ]
     if prices:
         differences.append(("Cost per game (USD)", lambda rs: _mean(_cost(r, prices) for r in rs), "{:+.3f}"))
-    reference = REFERENCE if REFERENCE in arms else names[0]
+    reference = min(names, key=lambda n: (features_on(arms[n][0]), n[0] != REFERENCE, names.index(n)))
     for name in names:
         if name == reference:
             continue

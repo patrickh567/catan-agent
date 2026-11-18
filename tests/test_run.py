@@ -21,3 +21,19 @@ def test_quick_parallel_paired_run(tmp_path, capsys):
     assert len(list((tmp_path / "traces").glob("*.json"))) == 6
     assert "over 3 paired games" in capsys.readouterr().out
     json.loads(results.read_text().splitlines()[0])  # one JSON record per line
+
+    calls = load([tmp_path / "tool_calls" / results.name])  # one line per tool call
+    for r in records:
+        rows = [c for c in calls if (c["seed"], c["arm"]) == (r["seed"], r["arm"])]
+        trace = json.loads((tmp_path / "traces" / f"{results.name.split('_')[0]}_{r['arm']}_seed{r['seed']}.json")
+                           .read_text())["decisions"]
+        assert len(rows) == sum(s["type"] in ("tool", "submit") for e in trace for s in e["steps"])
+        assert all(c["turn"] >= 1 and c["color"] == "RED" and c["model_call"] >= 1 for c in rows)
+        assert [c["turn"] for c in rows] == sorted(c["turn"] for c in rows)  # in the order of the game
+        submits = [c for c in rows if c["tool"] == "submit_actions"]
+        assert submits and all("actions" in c["args"] and "accepted" in c["result"] for c in submits)
+        if r["arm"] == "baseline":
+            assert {c["tool"] for c in rows} == {"submit_actions"}
+            assert all("explanation" in c["args"] for c in submits)
+        else:
+            assert {"analyze_resources", "analyze_expansion"} <= {c["tool"] for c in rows}

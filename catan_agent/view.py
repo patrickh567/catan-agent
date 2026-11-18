@@ -66,7 +66,10 @@ def _tag(c, color, partner) -> str:
     return " (you)" if c == color else " (your partner)" if c == partner else ""
 
 
-def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan") -> str:
+def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan",
+                partner_hand: dict | None = None, plan_block: str | None = None) -> str:
+    """The game as `color` sees it. With open hands (2 vs 2), `partner_hand` is the partner's resource
+    cards; `plan_block` is a structured team plan already laid out (else the plan is one line)."""
     state = game.state
     board = state.board
     robber = board.map.land_tiles[board.robber_coordinate]
@@ -115,6 +118,8 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
     lines += [
         "",
         "Your hand: " + ", ".join(f"{r} {n}" for r, n in h.items()) + f" ({sum(h.values())} cards)",
+        *([f"Your partner {partner.value}'s hand: " + ", ".join(f"{r} {n}" for r, n in partner_hand.items())
+           + f" ({sum(partner_hand.values())} cards)"] if partner_hand is not None else []),
         "Your development cards: " + (", ".join(cards) or "none"),
         "Your expected production per roll: " + ", ".join(f"{r} {p:.2f}" for r, p in production(game, color).items()),
         "Your bank trade rates: " + ", ".join(f"{r} {n}:1" for r, n in trade_rates(game, color).items()),
@@ -123,7 +128,7 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
     ]
     lines += [f"- {e}" for e in public_events(game, color)] or ["- none yet"]
     saved = "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in memory.items() if v)
-    lines += ["", f"{plan_label}: {saved or 'none yet'}"]
+    lines += ["", plan_block if plan_block is not None else f"{plan_label}: {saved or 'none yet'}"]
     return "\n".join(lines)
 
 

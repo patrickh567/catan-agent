@@ -2,17 +2,20 @@
 
 Catanatron places tiles on cube coordinates and names each tile's corners (spots) by direction,
 so pointy-top hexes line up exactly. The SVG only ever contains game data (numbers, resource and
-color names), never model-written text, so the viewer can insert it without sanitizing.
+color names, action ids and their descriptions), never model-written text, so the viewer can insert
+it without sanitizing.
 """
 
 from __future__ import annotations
 
 import math
+from html import escape
 
 from catanatron.models.enums import CITY, ActionType, NodeRef
 from catanatron.models.map import PORT_DIRECTION_TO_NODEREFS
 from catanatron.models.tiles import Port, Water
 
+from .actions import parse_id
 from .boardinfo import edge, pips
 
 SIZE = 52  # hex corner radius in SVG units
@@ -26,6 +29,8 @@ RESOURCE_FILL = {"WOOD": "#2f7a3b", "BRICK": "#b4552d", "SHEEP": "#8cc15a", "WHE
                  "ORE": "#7b8794", None: "#d9c79f"}
 PLAYER_FILL = {"RED": "#e53935", "BLUE": "#1e88e5", "WHITE": "#f4f4f4", "ORANGE": "#fb8c00"}
 HIGHLIGHT = "#fff59d"
+CHOICE = "#e879f9"  # a person's possible moves
+PICK_EVENT = "cv_pick"  # sent with the action id when a person clicks one of their moves on the board
 FONT = 'font-family="Inter, Segoe UI, system-ui, sans-serif"'
 
 
@@ -61,8 +66,44 @@ SETTLEMENT_SHAPE = [(-8, 6), (-8, -2), (0, -10), (8, -2), (8, 6)]
 CITY_SHAPE = [(-13, 8), (-13, -2), (-6, -9), (1, -2), (13, -2), (13, 8)]
 
 
-def render_board(game, highlight=None, show_ids: bool = True) -> str:
-    """The board as an SVG string. `highlight` is the last Action, drawn with a glow."""
+def _choice_marks(catan_map, positions, choices: dict) -> list[str]:
+    """A person's moves on the board: spots, road segments and robber tiles. Clicking one sends
+    PICK_EVENT with its action id. A tile where the robber could rob more than one player is outlined
+    only; the buttons pick whom to rob."""
+    out, robber = [], {}
+
+    def mark(aid, text, shape) -> str:
+        return (f'<g class="choice" onclick="emitEvent(\'{PICK_EVENT}\', \'{aid}\')">'
+                f"<title>{escape(aid)}: {escape(text)}</title>{shape}</g>")
+    for aid, text in choices.items():
+        kind, arg = parse_id(aid)
+        if kind in ("settlement", "city"):
+            x, y = positions[arg]
+            out.append(mark(aid, text, f'<circle cx="{_f(x)}" cy="{_f(y)}" r="12" fill="{CHOICE}" fill-opacity="0.35" '
+                                       f'stroke="{CHOICE}" stroke-width="2.5"/>'))
+        elif kind == "road":
+            (x1, y1), (x2, y2) = positions[arg[0]], positions[arg[1]]
+            x1, y1, x2, y2 = x1 + 0.2 * (x2 - x1), y1 + 0.2 * (y2 - y1), x2 - 0.2 * (x2 - x1), y2 - 0.2 * (y2 - y1)
+            out.append(mark(aid, text, f'<line x1="{_f(x1)}" y1="{_f(y1)}" x2="{_f(x2)}" y2="{_f(y2)}" stroke="{CHOICE}" '
+                                       f'stroke-width="11" stroke-opacity="0.55" stroke-linecap="round"/>'))
+        elif kind == "robber":
+            robber.setdefault(arg[0], []).append((aid, text))
+    coordinates = {tile.id: coordinate for coordinate, tile in catan_map.land_tiles.items()}
+    for tile_id, options in sorted(robber.items()):
+        cx, cy = center(coordinates[tile_id])
+        hexagon = f'points="{_hexagon(cx, cy, 0.86)}" stroke="{CHOICE}" stroke-width="3.5"'
+        if len(options) == 1:
+            out.append(mark(*options[0], f'<polygon {hexagon} fill="{CHOICE}" fill-opacity="0.18"/>'))
+        else:
+            out.append(f'<polygon class="choice-several" {hexagon} fill="none" stroke-dasharray="7 5">'
+                       f"<title>tile{tile_id}: pick whom to rob with the buttons</title></polygon>")
+    return out
+
+
+def render_board(game, highlight=None, show_ids: bool = True, choices: dict | None = None) -> str:
+    """The board as an SVG string. `highlight` is the last Action, drawn with a glow. `choices` maps a
+    person's legal action ids to descriptions: the spots, roads and robber tiles among them are drawn on
+    top, and can be clicked."""
     board = game.state.board
     catan_map = board.map
     positions = node_positions(catan_map)
@@ -168,5 +209,7 @@ def render_board(game, highlight=None, show_ids: bool = True) -> str:
         shape = CITY_SHAPE if building == CITY else SETTLEMENT_SHAPE
         out.append(f'<polygon class="building" points="{_polygon(shape, x, y)}" fill="{PLAYER_FILL[color.value]}" '
                    f'stroke="#111" stroke-width="1.6" stroke-linejoin="round" filter="url(#shadow)"/>')
+    if choices:
+        out += _choice_marks(catan_map, positions, choices)
     out.append("</svg>")
     return "".join(out)

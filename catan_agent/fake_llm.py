@@ -4,6 +4,7 @@ It reads the legal actions from the prompt and follows a fixed, simple policy. W
 agent's tools it first calls two analyses, so the agent's whole tool loop runs. In 2 vs 2 games it
 accepts its partner's offers and offers 1 of a plentiful card for 1 of its scarcest, so the whole
 trade flow runs too, and with a team plan it rewrites the objective at the start of each of its turns.
+A person's suggestion to the team plan it adopts at once, as the plan's strategy (or objective).
 """
 
 from __future__ import annotations
@@ -36,9 +37,15 @@ def legal_ids(prompt: str) -> list[str]:
     return re.findall(r"^- (\S+): ", section, flags=re.M)
 
 
-def submission(actions: list[str], objective: str = "") -> tuple[str, dict]:
-    return "submit_actions", {"actions": actions, "explanation": "fake model", "objective": objective,
-                              "observations": "", "reconsider_if": ""}
+def submission(actions: list[str], objective: str = "", suggestion: str = "") -> tuple[str, dict]:
+    """A submission. `objective` goes in both plan forms: objective (free text) and my_next (structured).
+    A person's `suggestion` is adopted as the strategy (structured) or the objective (free text)."""
+    return "submit_actions", {"actions": actions, "explanation": "fake model",
+                              "objective": suggestion or objective, "observations": "", "reconsider_if": "",
+                              "strategy": suggestion, "threats": "", "my_next": objective, "my_needs": "",
+                              "my_spares": "", "partner_next": "", "partner_needs": "", "partner_spares": "",
+                              "suggestion_decision": "adopted" if suggestion else "",
+                              "suggestion_reply": f"Adopted: {suggestion}" if suggestion else ""}
 
 
 class FakeModel:
@@ -55,11 +62,19 @@ class FakeModel:
         if kwargs.get("tool_choice") == "auto" and not answered and tools.issuperset(self.analyses):
             calls = [(name, {}) for name in self.analyses]
         else:
-            calls = [submission(self.choose(prompt), self.team_objective(prompt))]
+            calls = [submission(self.choose(prompt), self.team_objective(prompt), self.suggestion(prompt))]
         meter.calls += 1
         meter.input_tokens += sum(len(str(i.get("content", ""))) for i in items if isinstance(i, dict)) // 4
         meter.output_tokens += 40
         return FakeResponse(calls)
+
+    @staticmethod
+    def suggestion(prompt: str) -> str:
+        """The first of a person's unanswered suggestions in the prompt, or ""."""
+        if "that you haven't answered:" not in prompt:
+            return ""
+        found = re.search(r'^- turn \d+: "(.*)"$', prompt.split("that you haven't answered:", 1)[1], flags=re.M)
+        return found[1] if found else ""
 
     @staticmethod
     def team_objective(prompt: str) -> str:

@@ -5,16 +5,20 @@
   python -m catan_agent.run --player agent --games 4 --vps-to-win 6 --workers 4   # quick: short games, in parallel
   python -m catan_agent.run --player agent --fake     # offline stand-in model: no API calls
   python -m catan_agent.run --player agent --partner same --opponents F,F   # 2 vs 2: two agents against two bots
+  python -m catan_agent.run --player agent --partner same --team-plan both --trades both --games 20   # what each helps
 
 Game i uses seed (--seed + i), and the LLM player sits in seat (seed mod 4) unless --seat is given,
 so consecutive seeds rotate through all four seats (PLAN.md §7). With several players, each game is
-played by each of them: same board, seat and opponents. In 2 vs 2 games the partner sits opposite.
+played by each of them: same board, seat and opponents. In 2 vs 2 games the partner sits opposite,
+and --team-plan / --trades turn the shared plan and trading between partners off, or (both) play
+every game each way, so the comparison shows what each feature adds.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import itertools
 import json
 import queue
 import random
@@ -30,7 +34,7 @@ from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_actual_victory_points
 
-from .compare import report
+from .compare import SETTINGS, report
 from .fake_llm import FakeModel
 from .llm import MODELS, backend
 from .players import AgentPlayer, BaselinePlayer, LLMPlayer
@@ -39,6 +43,32 @@ BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "agent": AgentPlayer}
 OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
+SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
+FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
+         "open_hands": "open_hands", "threats": "threats"}  # each setting's command-line option
+
+
+def variant_suffix(variant: dict | None = None) -> str:
+    """What an arm's name and label add for the settings that differ from the defaults: "" when none do."""
+    variant = variant or {}
+    return "".join(f", {mark}" for name, (default, mark, _) in SETTINGS.items()
+                   if variant.get(name, default) != default)
+
+
+def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
+    """Every combination of the settings' chosen values that plays differently for this player type:
+    without a partner the 2 vs 2 settings don't apply, without a team plan its form doesn't matter, and
+    only the agent has the threats tool."""
+    out = []
+    for combo in itertools.product(*choices.values()):
+        variant = dict(zip(choices, combo))
+        for name, (default, _, team_only) in SETTINGS.items():
+            if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
+                    or (name == "threats" and kind != "agent")):
+                variant[name] = default
+        if variant not in out:
+            out.append(variant)
+    return out
 
 
 def seat_in_order(seed: int, seating: list) -> list:
@@ -131,6 +161,30 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
     return record
 
 
+def tool_calls(trace: list[dict], color: str) -> list[dict]:
+    """One row per tool call in an LLM player's trace: the turn, the decision, which of the decision's model
+    calls made it, the tool, its arguments and its result. The baseline's one submission counts as a call
+    of submit_actions."""
+    rows = []
+    for number, entry in enumerate(trace, start=1):
+        model_call = 0
+        for step in entry["steps"]:
+            if step["type"] == "model_call":
+                model_call += 1
+                continue
+            if step["type"] == "tool":
+                tool, args, result = step["name"], step["args"], step["result"]
+            elif step["type"] == "submit":
+                tool, args = "submit_actions", step.get("args") or {"actions": step["actions"]}
+                result = {"accepted": False, "error": step["error"]} if step["error"] else {"accepted": True}
+            else:
+                continue
+            rows.append({"color": color, "turn": entry.get("turn"), "decision": entry["point"][0],
+                         "decision_number": number, "model_call": model_call, "tool": tool, "args": args,
+                         "result": result, "started": entry["started"]})
+    return rows
+
+
 def _p95(values: list[float]) -> float:
     if len(values) < 2:
         return values[0] if values else 0.0
@@ -177,7 +231,7 @@ def summarize(records: list[dict]) -> str:
     mean = lambda key: statistics.fmean(r[key] for r in records)  # noqa: E731
     wins = sum(r["won"] for r in records)
     return "\n".join([
-        f"{records[0]['player']}: won {wins}/{n} ({100 * wins / n:.0f}%); capped {sum(r['capped'] for r in records)}; "
+        f"{records[0].get('label') or records[0]['player']}: won {wins}/{n} ({100 * wins / n:.0f}%); capped {sum(r['capped'] for r in records)}; "
         f"mean final VP {mean('victory_points'):.1f}; mean turns {mean('turns'):.0f}",
         f"  per game: {mean('decision_points'):.1f} decision points, {mean('model_calls'):.1f} model calls, "
         f"{mean('analysis_calls'):.1f} analyses, {mean('input_tokens'):,.0f} input tokens "
@@ -203,6 +257,20 @@ def main(argv=None) -> None:
                         help="play 2 vs 2: a partner in the opposite seat, against two --opponents. 'same' is a "
                              "second copy of the player (it calls the API too, and its calls, tokens and decisions "
                              "are added to the player's); W, F or R is a bot")
+    parser.add_argument("--team-plan", choices=SWITCH, default="on",
+                        help="with --partner: whether two LLM partners share one plan (default on). off gives each "
+                             "its own plan; both plays every game each way, to compare")
+    parser.add_argument("--trades", choices=SWITCH, default="on",
+                        help="with --partner: whether partners may trade with each other (default on). both plays "
+                             "every game each way, to compare")
+    parser.add_argument("--structured-plan", choices=SWITCH, default="on",
+                        help="with --partner: the team plan's fixed parts (strategy, threats, and each partner's next "
+                             "build, needs and spares) instead of free text (default on); both plays every game each way")
+    parser.add_argument("--open-hands", choices=SWITCH, default="off",
+                        help="with --partner: partners see each other's resource cards (default off); both plays every "
+                             "game each way")
+    parser.add_argument("--threats", choices=SWITCH, default="on",
+                        help="the agent's analyze_threats tool (default on); both plays every game each way")
     parser.add_argument("--vps-to-win", type=int, default=10,
                         help="victory points to win (default 10); 6 makes games about 40%% shorter")
     parser.add_argument("--workers", type=int, default=1,
@@ -222,6 +290,10 @@ def main(argv=None) -> None:
     team = args.partner is not None
     if team and args.partner != "same" and args.partner not in BOTS:
         parser.error("--partner must be same, W, F or R")
+    choices = {name: SWITCH[getattr(args, FLAGS[name])] for name in SETTINGS}
+    if not team and any(SETTINGS[name][2] and choices[name] != [SETTINGS[name][0]] for name in SETTINGS):
+        parser.error("--team-plan, --trades, --structured-plan and --open-hands are for 2 vs 2 games: add --partner")
+    variants = {kind: variants_for(kind, choices, team) for kind in dict.fromkeys(args.player)}
     opponents = (args.opponents or ("W,F" if team else "W,W,F")).upper().split(",")
     if len(opponents) != (2 if team else 3) or any(code not in BOTS for code in opponents):
         parser.error("with --partner, --opponents needs two of W, F, R, e.g. W,F" if team
@@ -240,35 +312,44 @@ def main(argv=None) -> None:
     (out / "traces").mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
+    calls_path = out / "tool_calls" / results_path.name  # one line per tool call, for every decision
+    calls_path.parent.mkdir(exist_ok=True)
     who = " and ".join(PLAYERS[k].LABEL for k in kinds)
-    versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}" if team
-              else f"vs {','.join(opponents)}")
+    versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
+              f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
+              f"{args.open_hands}" if team else f"vs {','.join(opponents)}") + f"; threats tool {args.threats}"
     print(f"{who} with {'the offline fake model' if args.fake else f'{args.model} via {backend()}'}"
           f" (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
-          f"{args.games} game(s) each, {args.workers} at a time")
+          f"{args.games} game(s) each{f' in {n} variants' if (n := max(map(len, variants.values()))) > 1 else ''}, "
+          f"{args.workers} at a time")
 
-    def llm_player(kind, color):
+    def llm_player(kind, color, variant):
         return PLAYERS[kind](color, model=args.model, effort=args.effort, budget=budgets[kind], teams=team,
-                             **({"responder": FakeModel()} if args.fake else {}))
+                             **variant, **({"responder": FakeModel()} if args.fake else {}))
 
     def play(job):
-        seed, seat, kind = job
-        player = llm_player(kind, Color.RED)
+        seed, seat, kind, variant = job
+        player = llm_player(kind, Color.RED, variant)
         partner = None
         if args.partner == "same":
-            partner = llm_player(kind, PARTNER_COLOR)
+            partner = llm_player(kind, PARTNER_COLOR, variant)
         elif team:
             partner = BOTS[args.partner](PARTNER_COLOR)
-        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner) | {"arm": kind}
+        suffix = variant_suffix(variant)
+        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner)
+        record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
+        record |= {name: value for name, value in variant.items()
+                   if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")}
         if team:
             record["partner"] = args.partner
         return record, player, partner
 
-    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind)
-            for i in range(args.games) for kind in kinds]
+    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind, variant)
+            for i in range(args.games) for kind in kinds for variant in variants[kind]]
+    arms = list(dict.fromkeys(kind + variant_suffix(variant) for _, _, kind, variant in jobs))
     started = time.perf_counter()
     records = []
-    for done, ((seed, seat, kind), (record, player, partner)) in enumerate(
+    for done, ((seed, seat, kind, variant), (record, player, partner)) in enumerate(
             in_parallel(jobs, args.workers, play), start=1):
         records.append(record)
         with results_path.open("a") as f:
@@ -277,24 +358,32 @@ def main(argv=None) -> None:
         if isinstance(partner, LLMPlayer):
             trace["partner"] = {"color": partner.color.value, "final_plan": partner.memory,
                                 "decisions": partner.trace}
-        (out / "traces" / f"{stamp}_{kind}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
+        llms = [p for p in (player, partner) if isinstance(p, LLMPlayer)]
+        rows = sorted((row for p in llms for row in tool_calls(p.trace, p.color.value)),
+                      key=lambda row: row["started"])
+        with calls_path.open("a") as f:  # both partners, in the order they decided
+            for row in rows:
+                del row["started"]
+                f.write(json.dumps({"seed": seed, "seat": seat, "arm": record["arm"]} | row) + "\n")
+        variant_slug = variant_suffix(variant).replace(", ", "_").replace(" ", "-")  # e.g. _no-team-plan
+        (out / "traces" / f"{stamp}_{kind}{variant_slug}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
         if record["won"]:
             outcome = "WON" if record["winner"] == player.color.value else f"WON (partner {record['winner']})"
         else:
             outcome = f"lost to {record['winner']}" if record["winner"] else "capped"
         trades = f", {record['trades']} trades between partners" if team else ""
-        print(f"[{done}/{len(jobs)}] seed {seed} seat {seat} {kind}: {outcome}, {record['victory_points']} VP, "
+        print(f"[{done}/{len(jobs)}] seed {seed} seat {seat} {record['arm']}: {outcome}, {record['victory_points']} VP, "
               f"{record['turns']} turns, {record['model_calls']} model calls, {record['fallbacks']} fallbacks"
               f"{trades}, {record['wall_seconds']:.0f}s")
 
     print(f"\nAll games done in {time.perf_counter() - started:.0f}s\n")
-    for kind in kinds:
-        print(summarize([r for r in records if r["arm"] == kind]))
-    if len(kinds) > 1:
+    for arm in arms:
+        print(summarize([r for r in records if r["arm"] == arm]))
+    if len(arms) > 1:
         print()
         print(report(records))
-    print(f"\nResults: {results_path}  Traces: {out / 'traces'}")
-    if len(kinds) > 1:
+    print(f"\nResults: {results_path}\nTool calls: {calls_path}\nTraces: {out / 'traces'}")
+    if len(arms) > 1:
         print(f"Compare again later with: python -m catan_agent.compare {results_path}")
 
 

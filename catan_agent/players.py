@@ -7,12 +7,16 @@ only when a step is no longer legal or the list runs out before the decision is 
 
 In 2 vs 2 games (teams=True) the partner is the player in the opposite seat, and partners may trade
 with each other. The trade steps that need no choice are taken by rule, without a model call. When
-both partners are LLM players they also share one saved plan, which either can rewrite at any of
-its decisions.
+both partners can read a plan (LLM players, or a person playing in the viewer) they share one team
+plan: an LLM player rewrites it at any of its decisions. A person with an LLM partner suggests changes,
+which the LLM player answers at its next decision; two people edit the plan directly. By default the team
+plan is structured (team parts, and each partner's next build, needs and spares); with open hands,
+each partner also sees the other's resource cards.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -23,7 +27,7 @@ from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
-from .analysis import analyze_actions, analyze_expansion, analyze_resources
+from .analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats, hand
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, respond, tool_output
 from .view import decision_point, decision_text, player_view, static_board_text
 
@@ -41,7 +45,7 @@ Development cards: play at most one per turn, never on the turn you bought it. V
 
 How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. If a step turns out not to be legal, you will be asked again.
 Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.
-You see public information and your own cards only; {hidden}, the deck order and future rolls are hidden.
+You see public information and {seen}; {hidden}, the deck order and future rolls are hidden.
 {plan}"""
 
 SOLO = {
@@ -49,6 +53,7 @@ SOLO = {
               "{vps_to_win} victory points wins.",
     "blocking": "an opponent's building",
     "bank": "Trading: with the bank only,",
+    "seen": "your own cards only",
     "hidden": "opponents' hands",
 }
 TEAM = {
@@ -58,8 +63,14 @@ TEAM = {
               "rob or block {partner}.",
     "blocking": "another player's building, even your partner's",
     "bank": "Trading with the bank:",
+    "seen": "your own cards only",
     "hidden": "the other players' hands (your partner's included)",
 }
+OPEN_HANDS = {  # 2 vs 2 with open hands: partners see each other's resource cards
+    "seen": "your own cards, plus {partner}'s resource cards (shown after yours)",
+    "hidden": "the opponents' hands, {partner}'s development cards",
+}
+OPEN_HANDS_TRADING = " You see {partner}'s cards, so ask only for cards they hold."
 TRADING = ("Trading with your partner: on your turn, after rolling, you may offer {partner} a trade with "
            "offer:<give>><get>, e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat. Cards can't be given away for "
            "nothing, but a lopsided offer is allowed. If {partner} accepts, the trade happens at once and your list "
@@ -70,24 +81,74 @@ OWN_PLAN = ("You can keep a short plan between decisions: when you submit, fill 
             "reconsider_if to change it, or leave them empty to keep the saved plan.")
 TEAM_PLAN = ("You and {partner} keep one team plan, which you both see: when you submit, fill objective, observations "
              "and reconsider_if to rewrite it, or leave them empty to keep it. Either of you can rewrite it at any of "
-             "your decisions, including when you answer an offer, so use it to coordinate: who is going for what, "
-             "which cards you could trade each other, and which of you to push toward the win. A rewrite replaces the "
-             "whole plan, so keep {partner}'s part unless it is out of date.")
+             "your decisions{when_offered}, so use it to coordinate: who is going for what{trade_cards} and which of "
+             "you to push toward the win. A rewrite replaces the whole plan, so keep {partner}'s part unless it is "
+             "out of date.")
+PLAN_TRADE_PARTS = {"when_offered": ", including when you answer an offer",
+                    "trade_cards": ", which cards you could trade each other,"}
+STRUCTURED_PLAN = (
+    "You and {partner} keep one team plan, which you both see. It has two team parts, strategy (which of you goes for "
+    "the win, and how the other helps) and threats (the opponent closest to winning, and how you slow them), and a "
+    "part for each of you: next (your next build or goal), needs (the cards it takes that you lack) and spares (cards "
+    "you could give away). When you submit, fill only the fields whose content has changed, in a few words each, and "
+    "leave the others empty to keep them; my_next, my_needs and my_spares are your part. Either of you can change "
+    "the team parts at any of your decisions{when_offered}.{read_before_offering}")
+STRUCTURED_TRADE_PARTS = {
+    "when_offered": ", including when you answer an offer",
+    "read_before_offering": " Before offering {partner} a trade, read their needs and spares: ask for cards they "
+                            "can spare, and offer cards they need.",
+}
+TEAM_PARTS = ("strategy", "threats")  # a structured team plan's parts for the whole team
+OWN_PARTS = ("next", "needs", "spares")  # and each partner's own part, stored as next:RED and so on
+PERSON_PARTNER = (" {partner} is a person, not a program. They read the team plan on their screen but don't edit it: "
+                  "they suggest changes, which your prompt shows until you answer them. Answer each suggestion the next "
+                  "time you submit: adopt it unless it would clearly cost your team the game, change the plan to "
+                  "match{their_part}, and tell {partner} what you did, or why not, in suggestion_reply.")
+THEIR_PART = ", including {partner}'s part (partner_next, partner_needs, partner_spares) when they tell you about it"
+SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 
-def system_prompt(game, color, partner=None, shared_plan: bool = False) -> str:
-    """Rules, then the board. Fixed for the whole game, so the API can cache it."""
+def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
+                  trading: bool = True, structured: bool = False, open_hands: bool = False) -> str:
+    """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
+    trading off, the prompt says nothing about trading with the partner."""
     values = {"color": color.value, "vps_to_win": game.vps_to_win}
     parts = SOLO
     if partner is not None:
         others = [c.value for c in game.state.colors if c not in (color, partner)]
         values |= {"partner": partner.value, "opponents": " and ".join(others), "max_offers": MAX_OFFERS}
-        parts = TEAM
-    plan = TEAM_PLAN.format(**values) if shared_plan else OWN_PLAN
+        parts = TEAM if trading else {**TEAM, "bank": SOLO["bank"]}
+        if open_hands:
+            parts = {**parts, **OPEN_HANDS}
+    if shared_plan and structured:
+        extra = STRUCTURED_TRADE_PARTS if trading else dict.fromkeys(STRUCTURED_TRADE_PARTS, "")
+        plan = STRUCTURED_PLAN.format(**values, **{key: part.format(**values) for key, part in extra.items()})
+    elif shared_plan:
+        plan = TEAM_PLAN.format(**values, **(PLAN_TRADE_PARTS if trading else dict.fromkeys(PLAN_TRADE_PARTS, "")))
+    else:
+        plan = OWN_PLAN
+    if shared_plan and partner_is_person:
+        plan += PERSON_PARTNER.format(**values, their_part=THEIR_PART.format(**values) if structured else "")
     text = RULES.format(**{key: part.format(**values) for key, part in parts.items()}, plan=plan)
-    if partner is not None:
-        text += "\n" + TRADING.format(**values)
+    if partner is not None and trading:
+        text += "\n" + TRADING.format(**values) + (OPEN_HANDS_TRADING.format(**values) if open_hands else "")
     return text + "\n\n" + static_board_text(game)
+
+
+def team_plan_fields(colors) -> dict:
+    """The empty fields of a structured team plan: the team parts, then each partner's part."""
+    return dict.fromkeys([*TEAM_PARTS, *(f"{part}:{c.value}" for c in colors for part in OWN_PARTS)], "")
+
+
+def structured_plan_text(label: str, fields: dict, color, partner) -> str:
+    """A structured team plan as the prompt shows it: one line per team part, one per partner."""
+    if not any(fields.values()):
+        return f"{label}: none yet"
+    lines = [f"{label}:"] + [f"- {part}: {fields.get(part) or 'not set'}" for part in TEAM_PARTS]
+    for c, tag in ((color, "you"), (partner, "your partner")):
+        lines.append(f"- {c.value} ({tag}): " + "; ".join(
+            f"{part}: {fields.get(f'{part}:{c.value}') or 'not set'}" for part in OWN_PARTS))
+    return "\n".join(lines)
 
 
 def _tool(name: str, description: str, properties: dict | None = None) -> dict:
@@ -111,6 +172,49 @@ SUBMIT_ACTIONS = _tool(
         "reconsider_if": {"type": "string", "description": "What would make you change the objective, or \"\" to keep the saved one."},
     },
 )
+STRUCTURED_SUBMIT = _tool(  # submit_actions for a player that keeps a structured team plan
+    "submit_actions",
+    "Submit your list for this decision. Final: the actions are played in order.",
+    {
+        "actions": SUBMIT_ACTIONS["parameters"]["properties"]["actions"],
+        "explanation": SUBMIT_ACTIONS["parameters"]["properties"]["explanation"],
+        "strategy": {"type": "string", "description": "Team part: which of you goes for the win, and how the other "
+                                                      "helps; \"\" to keep it."},
+        "threats": {"type": "string", "description": "Team part: the opponent closest to winning, and how you slow "
+                                                     "them; \"\" to keep it."},
+        "my_next": {"type": "string", "description": "Your next build or goal, e.g. \"city on 12\"; \"\" to keep it."},
+        "my_needs": {"type": "string", "description": "The cards your next build takes that you lack, e.g. "
+                                                      "\"1 ore, 1 wheat\"; \"\" to keep it."},
+        "my_spares": {"type": "string", "description": "Cards you could give your partner, e.g. \"2 wood\" or "
+                                                       "\"none\"; \"\" to keep it."},
+    },
+)
+PARTNER_PART = {  # with a person as partner, the LLM player also records the person's part of a structured plan
+    "partner_next": {"type": "string", "description": "Your partner's next build or goal, as they told you; \"\" to "
+                                                      "keep it."},
+    "partner_needs": {"type": "string", "description": "The cards your partner says they need; \"\" to keep it."},
+    "partner_spares": {"type": "string", "description": "The cards your partner says they can spare; \"\" to keep "
+                                                        "it."},
+}
+SUGGESTION_ANSWER = {  # and answers the person's suggestions
+    "suggestion_decision": {"type": "string", "enum": [*SUGGESTION_DECISIONS, ""],
+                            "description": "Your answer to your partner's unanswered suggestions, or \"\" if there "
+                                           "are none."},
+    "suggestion_reply": {"type": "string", "description": "A sentence for your partner: what you changed in the plan, "
+                                                          "or why not; \"\" if there are no suggestions."},
+}
+
+
+def submit_tool(structured: bool, person_partner: bool) -> dict:
+    """submit_actions for this player: the plan fields it can fill, and with a person as partner, the fields to
+    record the person's part and answer their suggestions."""
+    base = STRUCTURED_SUBMIT if structured else SUBMIT_ACTIONS
+    if not person_partner:
+        return base
+    properties = {**base["parameters"]["properties"], **(PARTNER_PART if structured else {}), **SUGGESTION_ANSWER}
+    return _tool("submit_actions", base["description"], properties)
+
+
 ANALYZE_RESOURCES = _tool(
     "analyze_resources",
     "Your hand, expected production per resource, what each build still needs and roughly how many rounds "
@@ -120,6 +224,12 @@ ANALYZE_EXPANSION = _tool(
     "analyze_expansion",
     "Open settlement spots you can reach within 3 roads, ranked, with the road ids to build and whether an "
     "opponent is as close. During setup: the best open spots. No side effects.",
+)
+ANALYZE_THREATS = _tool(
+    "analyze_threats",
+    "Who is closest to winning and how to slow them: every player's visible victory points and how far each is "
+    "from winning, the longest-road and largest-army races, the robber moves that hurt the leading opponent most "
+    "without blocking your team, and the open spots that opponent can reach soonest. No side effects.",
 )
 ANALYZE_ACTIONS = _tool(
     "analyze_actions",
@@ -144,16 +254,153 @@ PLAN_FIELDS = ("objective", "observations", "reconsider_if")
 
 @dataclass
 class SavedPlan:
-    """The plan a player keeps between decisions. In 2 vs 2 games with two LLM partners, both hold the
-    same SavedPlan: one team plan, which either of them rewrites at any of its decisions."""
+    """The plan a player keeps between decisions. In 2 vs 2 games where both partners can read it (LLM
+    players and people, not bots), the two hold the same SavedPlan: one team plan, which either rewrites.
+    A person can rewrite it from the viewer while their LLM partner is deciding, hence the lock."""
     game_id: str | None = None  # the game it belongs to
     fields: dict = field(default_factory=lambda: dict.fromkeys(PLAN_FIELDS, ""))
     by: Color | None = None  # who changed it last
     turn: int = 0  # the turn of that change, numbered as in the prompts
     changes: int = 0
+    history: list[dict] = field(default_factory=list)  # each change: who, turn, the plan after it, what changed
+    suggestions: list[dict] = field(default_factory=list)  # a person's suggested changes, and the answers
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return dict(self.fields)
+
+    def suggest(self, by: Color, turn: int, text: str) -> dict:
+        """A person suggests a change; their LLM partner answers it at its next decision."""
+        with self.lock:
+            suggestion = {"id": len(self.suggestions) + 1, "by": by, "turn": turn, "text": text, "status": "pending",
+                          "reply": "", "answered_by": None, "answered_turn": None}
+            self.suggestions.append(suggestion)
+            return dict(suggestion)
+
+    def pending_for(self, color: Color) -> list[dict]:
+        """The suggestions waiting for `color`'s answer: its partner's, not yet answered."""
+        with self.lock:
+            return [dict(s) for s in self.suggestions if s["status"] == "pending" and s["by"] != color]
+
+    def answer(self, ids, by: Color, turn: int, decision: str, reply: str) -> None:
+        with self.lock:
+            for suggestion in self.suggestions:
+                if suggestion["id"] in ids and suggestion["status"] == "pending":
+                    suggestion.update(status=decision, reply=reply, answered_by=by, answered_turn=turn)
+
+    def rewrite(self, by: Color, turn: int, values: dict, base: dict | None = None) -> tuple[list[str], list[str]]:
+        """Set the given fields. `base` is the plan as the writer last saw it: a field that someone else
+        changed since then keeps their version. Returns (the fields changed, the fields kept)."""
+        changed, kept = [], []
+        with self.lock:
+            for key, value in values.items():
+                if key not in self.fields or value == self.fields[key]:
+                    continue
+                if base is not None and self.fields[key] != base.get(key):
+                    kept.append(key)
+                    continue
+                self.fields[key] = value
+                changed.append(key)
+            if changed:
+                self.by, self.turn, self.changes = by, turn, self.changes + 1
+                self.history.append({"by": by, "turn": turn, "fields": dict(self.fields), "changed": changed,
+                                     "kept": kept, "time": time.time()})
+        return changed, kept
 
 
-class LLMPlayer(Player):
+class TeamMember:
+    """What LLM players and people playing in the viewer have in common in 2 vs 2 games: the partner in
+    the opposite seat, the team plan they share, the limit on trade offers, and the trade steps taken by
+    rule. Bots aren't team members: they can't read a plan, so a partner of a bot keeps its plan to itself."""
+
+    teams = False  # 2 vs 2: the partner is the player in the opposite seat
+    team_plan = True  # 2 vs 2: share one plan with a partner who can read it (turn off to compare)
+    trading = True  # 2 vs 2: partners may trade with each other (turn off to compare)
+    structured_plan = True  # 2 vs 2: the team plan has fixed parts (off: free text, as a solo player's plan)
+    open_hands = False  # 2 vs 2: partners see each other's resource cards
+
+    def join_team(self, game) -> None:
+        """Find the partner and the plan. Catanatron calls before() for each player in seat order, so the
+        partner seated first starts the game's team plan and the other one joins it."""
+        self.partner = None
+        self.saved = SavedPlan(game.id if game is not None else None)
+        self.shares_plan = False
+        self.partner_is_person = False
+        self.offers = Counter()  # trade offers made, per turn
+        if game is None or not self.teams:
+            return
+        colors = game.state.colors
+        self.partner = colors[(colors.index(self.color) + 2) % len(colors)]
+        mate = next(p for p in game.state.players if p.color == self.partner)
+        self.shares_plan = (self.team_plan and isinstance(mate, TeamMember) and mate.teams and mate.team_plan
+                            and mate.structured_plan == self.structured_plan)
+        self.partner_is_person = isinstance(mate, PersonPlayer)
+        if self.shares_plan and mate.saved.game_id == game.id:
+            self.saved = mate.saved  # the partner, seated earlier, already started this game's team plan
+        elif self.shares_plan and self.structured_plan:
+            self.saved = SavedPlan(game.id, team_plan_fields(sorted((self.color, self.partner), key=colors.index)))
+
+    @property
+    def structured(self) -> bool:
+        """Whether this player keeps a structured team plan in this game."""
+        return self.shares_plan and self.structured_plan
+
+    def offers_left(self, game) -> int:
+        """Trade offers this player may still make this turn: only in 2 vs 2 games, on its own turn."""
+        state = game.state
+        if self.partner is None or not self.trading or state.colors[state.current_turn_index] != self.color:
+            return 0
+        return max(0, MAX_OFFERS - self.offers[state.num_turns])
+
+    def offer_closed(self, game) -> str:
+        """Why this player can't offer its partner any trade right now, or "" if it can."""
+        state = game.state
+        if self.partner is None:
+            return "Only partners trade, in 2 vs 2 games."
+        if not self.trading:
+            return "Trading between partners is off in this game."
+        if (state.colors[state.current_turn_index] != self.color or state.current_prompt != ActionPrompt.PLAY_TURN
+                or not player_has_rolled(state, self.color)):
+            return "You can offer a trade on your turn, after rolling."
+        if not self.offers_left(game):
+            return f"No offers left this turn (at most {MAX_OFFERS})."
+        return ""
+
+    def offer_problem(self, game, give, get) -> str:
+        """Why this player can't offer its partner these cards right now, or "" if it can. Catanatron
+        never lists offers among the legal actions, so they are checked here."""
+        state = game.state
+        closed = self.offer_closed(game)
+        if closed:
+            return closed
+        if not any(give) or not any(get):
+            return "An offer needs cards on both sides."
+        if any(g and w for g, w in zip(give, get)):
+            return "You can't give and ask for the same resource."  # Catanatron refuses such an offer
+        if any(have < n for have, n in zip(get_player_freqdeck(state, self.color), give)):
+            return "You don't hold the cards you offer."
+        return ""
+
+    def team_trade_rule(self, game, playable_actions):
+        """The trade steps that need no choice, or None. Catanatron also asks the offering player to
+        answer its own offer; offers from anyone but the partner are declined (only partners trade);
+        and once everyone has answered, an offer the partner accepted is confirmed with the partner,
+        and any other is called off."""
+        state = game.state
+        if state.current_prompt == ActionPrompt.DECIDE_TRADE:
+            if state.colors[state.current_trade[10]] == self.partner and self.trading:
+                return None  # the partner's offer: this player decides
+            return next(a for a in playable_actions if a.action_type == ActionType.REJECT_TRADE)
+        if state.current_prompt == ActionPrompt.DECIDE_ACCEPTEES:
+            for action in playable_actions:
+                if action.action_type == ActionType.CONFIRM_TRADE and action.value[10] == self.partner:
+                    return action
+            return next(a for a in playable_actions if a.action_type == ActionType.CANCEL_TRADE)
+        return None
+
+
+class LLMPlayer(TeamMember, Player):
     """Shared machinery: decision points, the plan executor, budgets, the fallback and the trace."""
 
     LABEL = "LLM player"
@@ -161,13 +408,17 @@ class LLMPlayer(Player):
     TASK = ""
 
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
-                 responder=respond, teams: bool = False):
+                 responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
+                 structured_plan: bool = True, open_hands: bool = False, threats: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort
         self.budget = budget or self.DEFAULT_BUDGET
         self.responder = responder  # respond(meter, **kwargs); tests pass an offline stand-in
         self.teams = teams  # 2 vs 2: the partner is the player in the opposite seat
+        self.team_plan, self.trading = team_plan, trading
+        self.structured_plan, self.open_hands = structured_plan, open_hands
+        self.threats = threats  # the agent's analyze_threats tool
         self.before(None)
 
     def before(self, game):
@@ -180,20 +431,14 @@ class LLMPlayer(Player):
         self.current: dict | None = None  # the decision being worked on right now (read by the viewer)
         self.latencies: list[float] = []
         self.meter = Meter()
-        self.offers = Counter()  # trade offers made, per turn
-        self.partner = None
-        self.saved = SavedPlan(game.id if game is not None else None)
-        self.shares_plan = False
-        if game is not None and self.teams:
-            colors = game.state.colors
-            self.partner = colors[(colors.index(self.color) + 2) % len(colors)]
-            mate = next(p for p in game.state.players if p.color == self.partner)
-            self.shares_plan = isinstance(mate, LLMPlayer) and mate.teams
-            if self.shares_plan and mate.saved.game_id == game.id:
-                self.saved = mate.saved  # the partner, seated earlier, already started this game's team plan
+        self.join_team(game)
         self.memory = self.saved.fields  # the plan's fields: one dict for both partners when they share it
         self.plan_seen = 0  # changes to the plan already shown to this player
-        self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan)
+        self.plan_base = dict(self.memory)  # the plan as this player last saw it
+        self.shown_suggestions: list[dict] = []  # the partner's suggestions in this decision's prompt
+        self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person)
+        self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
+                                            self.trading, self.structured, self.open_hands and self.partner is not None)
                               if game is not None else "")
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 
@@ -225,7 +470,8 @@ class LLMPlayer(Player):
             self.stats["replans"] += 1
 
         started = time.perf_counter()
-        entry = {"point": list(point), "note": note, "steps": [], "started": time.time()}
+        entry = {"point": list(point), "turn": game.state.num_turns + 1,  # numbered as in the prompts
+                 "note": note, "steps": [], "started": time.time()}
         self.current = entry
         try:
             plan = self.plan(game, playable_actions, legal, note, entry) if self._can_call() else None
@@ -259,45 +505,18 @@ class LLMPlayer(Player):
     # ---- trades between partners (2 vs 2) ----
 
     def _trade_by_rule(self, game, playable_actions):
-        """The trade steps that need no model call, or None. Catanatron also asks the offering player
-        to answer its own offer; offers from anyone but the partner are declined (only partners
-        trade); and once everyone has answered, an offer the partner accepted is confirmed with the
-        partner, and any other is called off."""
-        state = game.state
-        if state.current_prompt == ActionPrompt.DECIDE_TRADE:
-            if state.colors[state.current_trade[10]] == self.partner:
-                return None  # the partner's offer: the model decides
-            return next(a for a in playable_actions if a.action_type == ActionType.REJECT_TRADE)
-        if state.current_prompt == ActionPrompt.DECIDE_ACCEPTEES:
-            if self.queue and self.queue[0].startswith(("confirm_trade", "cancel_trade")):
-                self.queue.pop(0)  # the list named the step this rule takes
-            for action in playable_actions:
-                if action.action_type == ActionType.CONFIRM_TRADE and action.value[10] == self.partner:
-                    return action
-            return next(a for a in playable_actions if a.action_type == ActionType.CANCEL_TRADE)
-        return None
-
-    def offers_left(self, game) -> int:
-        """Trade offers this player may still make this turn: only in 2 vs 2 games, on its own turn."""
-        state = game.state
-        if self.partner is None or state.colors[state.current_turn_index] != self.color:
-            return 0
-        return max(0, MAX_OFFERS - self.offers[state.num_turns])
+        """The trade steps that need no model call (see TeamMember.team_trade_rule), or None."""
+        if (game.state.current_prompt == ActionPrompt.DECIDE_ACCEPTEES and self.queue
+                and self.queue[0].startswith(("confirm_trade", "cancel_trade"))):
+            self.queue.pop(0)  # the list named the step the rule takes
+        return self.team_trade_rule(game, playable_actions)
 
     def _offer(self, game, aid: str):
-        """The engine action for an offer id, if this player can make that offer right now; else None.
-        Catanatron never lists offers among the legal actions, so they are checked here."""
+        """The engine action for an offer id, if this player can make that offer right now; else None."""
         kind, arg = parse_id(aid)
-        state = game.state
-        if (kind != "offer" or not self.offers_left(game) or state.current_prompt != ActionPrompt.PLAY_TURN
-                or not player_has_rolled(state, self.color)):
+        if kind != "offer" or self.offer_problem(game, *arg):
             return None
-        give, get = arg
-        if any(g and w for g, w in zip(give, get)):
-            return None  # Catanatron refuses an offer that asks for a resource it gives
-        if any(have < n for have, n in zip(get_player_freqdeck(state, self.color), give)):
-            return None
-        return offer_action(self.color, give, get)
+        return offer_action(self.color, *arg)
 
     def _resolve(self, game, legal: dict, aid: str):
         """The engine action for an id: a legal action, or an offer that can be made now. None if neither."""
@@ -316,21 +535,45 @@ class LLMPlayer(Player):
 
     def plan_label(self) -> str:
         """How the prompt introduces the saved plan. A team plan says who changed it last and when, and
-        whether that was the partner, after this player's last decision."""
+        points out a change the partner made after this player's last decision."""
         if not self.shares_plan:
             return "Your saved plan"
         saved, label = self.saved, f"Team plan (shared with {self.partner.value}, your partner"
-        if saved.by == self.color:
+        news = [change for change in saved.history[self.plan_seen:] if change["by"] != self.color]
+        if news:
+            label += f"; {news[-1]['by'].value} changed it on turn {news[-1]['turn']}, after your last decision"
+        elif saved.by == self.color:
             label += f"; you last changed it on turn {saved.turn}"
-        elif saved.by is not None and saved.changes > self.plan_seen:
-            label += f"; {saved.by.value} changed it on turn {saved.turn}, after your last decision"
         elif saved.by is not None:
             label += f"; {saved.by.value} last changed it on turn {saved.turn}"
         return label + ")"
 
+    @property
+    def sees_partner_hand(self) -> bool:
+        return self.open_hands and self.partner is not None
+
+    def suggestions_text(self) -> str:
+        """The person's unanswered suggestions, as the prompt shows them after the team plan."""
+        partner = self.partner.value
+        lines = [f"Suggestions from {partner} (your partner, a person) that you haven't answered:"]
+        lines += [f'- turn {s["turn"]}: "{s["text"]}"' for s in self.shown_suggestions]
+        their_part = f", and use partner_next, partner_needs and partner_spares for what {partner} tells you about " \
+                     "themselves" if self.structured else ""
+        lines.append(f"Answer them when you submit: set suggestion_decision ({', '.join(SUGGESTION_DECISIONS)}) and "
+                     f"write suggestion_reply. To adopt one, change the plan to match{their_part}.")
+        return "\n".join(lines)
+
     def messages(self, game, playable_actions, note: str) -> list[dict]:
-        view = player_view(game, self.color, self.memory, self.partner, self.plan_label())
-        self.plan_seen = self.saved.changes
+        with self.saved.lock:  # a person may be suggesting a change from the viewer
+            label = self.plan_label()
+            self.plan_base, self.plan_seen = dict(self.memory), self.saved.changes
+        self.shown_suggestions = self.saved.pending_for(self.color) if self.partner_is_person else []
+        block = (structured_plan_text(label, self.plan_base, self.color, self.partner)
+                 if self.structured else None)
+        view = player_view(game, self.color, self.plan_base, self.partner, label, plan_block=block,
+                           partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
+        if self.shown_suggestions:
+            view += "\n" + self.suggestions_text()
         user = "\n\n".join([view,
                             decision_text(game, self.color, playable_actions, note, self.partner,
                                           self.offers_left(game)),
@@ -377,17 +620,29 @@ class LLMPlayer(Player):
         bad = [a for a in ids if a not in legal and not is_action_id(a)]
         if bad:
             return None, "Not valid action ids: " + ", ".join(bad[:5])
-        changed = False
-        for key in self.memory:
-            value = str(args.get(key) or "").strip()[:400]
-            if value and value != self.memory[key]:
-                self.memory[key], changed = value, True
+        if self.structured:  # my_next, my_needs and my_spares fill this player's own part
+            limit, fields = 160, {**{part: part for part in TEAM_PARTS},
+                                  **{f"my_{part}": f"{part}:{self.color.value}" for part in OWN_PARTS}}
+            if self.partner_is_person:  # and partner_next, ... the person's part, as they told it
+                fields |= {f"partner_{part}": f"{part}:{self.partner.value}" for part in OWN_PARTS}
+        else:
+            limit, fields = 400, {key: key for key in PLAN_FIELDS}
+        values = {field: str(args.get(arg) or "").strip()[:limit] for arg, field in fields.items()}
+        changed, kept = self.saved.rewrite(self.color, game.state.num_turns + 1,
+                                           {key: value for key, value in values.items() if value}, base=self.plan_base)
         if changed:
-            saved = self.saved
-            saved.by, saved.turn, saved.changes = self.color, game.state.num_turns + 1, saved.changes + 1
-            self.plan_seen = saved.changes
+            self.plan_base.update((key, values[key]) for key in changed)  # this player has seen its own change
             self.stats["plan_changes"] += 1
-            entry["plan_change"] = dict(self.memory)
+            entry["plan_change"] = self.saved.snapshot()
+        if kept:  # someone else rewrote these while this player was deciding: theirs stay
+            entry["plan_kept"] = kept
+        decision = str(args.get("suggestion_decision") or "").strip().lower()
+        if self.shown_suggestions and decision in SUGGESTION_DECISIONS:
+            reply = str(args.get("suggestion_reply") or "").strip()[:400]
+            answered = [s["id"] for s in self.shown_suggestions]
+            self.saved.answer(answered, self.color, game.state.num_turns + 1, decision, reply)
+            entry["suggestion_answer"] = {"ids": answered, "decision": decision, "reply": reply}
+            self.shown_suggestions = []
         entry["explanation"] = str(args.get("explanation") or "")[:600]
         self.used["accepted"] += 1
         return ids[:30], ""
@@ -402,13 +657,13 @@ class BaselinePlayer(LLMPlayer):
 
     def plan(self, game, playable_actions, legal, note, entry):
         resp = self._call(entry, input=self.messages(game, playable_actions, note),
-                          tools=[SUBMIT_ACTIONS], tool_choice=force("submit_actions"))
+                          tools=[self.submit_tool], tool_choice=force("submit_actions"))
         if resp is None:
             return None
         calls = [c for c in function_calls(resp) if c.name == "submit_actions"]
         args = call_args(calls[0]) if calls else {}
         ids, error = self.accept(args, legal, entry, game) if calls else (None, "No submit_actions call.")
-        entry["steps"].append({"type": "submit", "actions": args.get("actions"), "error": error})
+        entry["steps"].append({"type": "submit", "actions": args.get("actions"), "error": error, "args": args})
         if error:
             self.stats["rejected_submissions"] += 1
         return ids
@@ -419,7 +674,11 @@ class AgentPlayer(LLMPlayer):
 
     LABEL = "Agent (tools)"
     DEFAULT_BUDGET = Budget()
-    TOOLS = [ANALYZE_RESOURCES, ANALYZE_EXPANSION, ANALYZE_ACTIONS, SUBMIT_ACTIONS]
+
+    @property
+    def tools(self) -> list[dict]:
+        threats = [ANALYZE_THREATS] if self.threats else []
+        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *threats, ANALYZE_ACTIONS, self.submit_tool]
 
     @property
     def TASK(self) -> str:
@@ -434,12 +693,15 @@ class AgentPlayer(LLMPlayer):
             "analyze_expansion": lambda args: analyze_expansion(game, self.color, partner=self.partner),
             "analyze_actions": lambda args: analyze_actions(
                 game, self.color, args.get("actions") or [], self._legal_ids(game, legal, args.get("actions") or []),
-                partner=self.partner, offers_left=offers),
+                partner=self.partner, offers_left=offers,
+                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None),
         }
+        if self.threats:
+            analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
         items = self.messages(game, playable_actions, note)
         while self._can_call():
             last = self.used["model_calls"] == self.budget.model_calls - 1
-            resp = self._call(entry, input=items, tools=self.TOOLS,
+            resp = self._call(entry, input=items, tools=self.tools,
                               tool_choice=force("submit_actions") if last else "auto")
             if resp is None:
                 return None
@@ -473,3 +735,23 @@ class AgentPlayer(LLMPlayer):
             if plan:
                 return plan
         return None
+
+
+class PersonPlayer(TeamMember, Player):
+    """A person playing in the viewer. The viewer's table plays their moves from the page and never
+    calls decide(). In 2 vs 2 games they share the team plan with their partner, and can rewrite it at
+    any time."""
+
+    LABEL = "Person (viewer)"
+    IS_BOT = False
+
+    def __init__(self, color, teams: bool = False):
+        super().__init__(color)
+        self.teams = teams
+        self.before(None)
+
+    def before(self, game):
+        self.join_team(game)
+
+    def decide(self, game, playable_actions):
+        raise RuntimeError("A person's moves come from the viewer's page, not from decide().")

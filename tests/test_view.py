@@ -8,7 +8,7 @@ from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, ActionRecord, 
 from catanatron.state_functions import player_key, player_num_dev_cards, player_num_resource_cards
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import analyze_actions, analyze_expansion, analyze_resources
+from catan_agent.analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats
 from catan_agent.view import decision_text, player_view, static_board_text
 
 from conftest import snapshots
@@ -26,6 +26,7 @@ def visible(game, me) -> tuple:
         json.dumps(analyze_resources(game, me)),
         json.dumps(analyze_expansion(game, me)),
         json.dumps(analyze_actions(game, me, PROBE, legal)),
+        json.dumps(analyze_threats(game, me)),
     )
 
 

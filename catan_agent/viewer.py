@@ -1,8 +1,11 @@
-"""Watch games live in the browser: python -m catan_agent.viewer, then open http://127.0.0.1:8502
+"""Watch games live in the browser, or play one: python -m catan_agent.viewer, then open http://127.0.0.1:8502
 
 There is one shared table: every open tab shows and controls the same game. Under Setup, each of the
-four seats can be an LLM player or one of Catanatron's bots. LLM seats call the OpenAI API and cost
-money; the offline stand-ins and the bots are free.
+four seats can be you (a person), an LLM player or one of Catanatron's bots. LLM seats call the OpenAI
+API and cost money; the offline stand-ins and the bots are free. A person moves with the YOUR MOVE
+panel or by clicking the marked spots, roads and tiles on the board. In 2 vs 2 games, partners who can
+read a plan (LLM players and people) share a team plan, which the page shows live. A person with an
+LLM partner suggests changes, which the partner answers at its next decision; two people edit it directly.
 """
 
 from __future__ import annotations
@@ -10,11 +13,13 @@ from __future__ import annotations
 import argparse
 import time
 
-from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, ActionType
+from catanatron import Color
+from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, SETTLEMENT, ActionPrompt, ActionType
 from catanatron.state_functions import (
     get_actual_victory_points,
     get_largest_army,
     get_longest_road_color,
+    get_player_buildings,
     get_visible_victory_points,
     player_key,
     player_num_dev_cards,
@@ -22,13 +27,30 @@ from catanatron.state_functions import (
 )
 from nicegui import ui
 
-from .boardsvg import PLAYER_FILL, RESOURCE_FILL, render_board
+from .actions import cards_text, describe, parse_id
+from .boardinfo import node_pips
+from .boardsvg import PICK_EVENT, PLAYER_FILL, RESOURCE_FILL, render_board
 from .llm import MODELS
-from .table import SEAT_TYPES, Table
-from .view import event_text
+from .table import HUMAN, SEAT_TYPES, Table
+from .view import decision_point, event_text
 
 EFFORTS = ["low", "medium", "high", "none"]
 DICE = "⚀⚁⚂⚃⚄⚅"
+FIELD_NAMES = {"objective": "Objective", "observations": "Observations", "reconsider_if": "Reconsider if",
+               "strategy": "Strategy", "threats": "Threats"}
+GROUPS = [  # how a person's moves are grouped in the YOUR MOVE panel, in order
+    ("Answer", ("accept_trade", "reject_trade")),
+    ("", ("roll",)),
+    ("Settlement", ("settlement",)),
+    ("City", ("city",)),
+    ("Road", ("road",)),
+    ("Robber", ("robber",)),
+    ("Development cards", ("knight", "road_building", "monopoly", "year_of_plenty", "dev_card")),
+    ("Trade with the bank", ("trade",)),
+    ("Discard one card", ("discard",)),
+    ("", ("end_turn",)),
+]
+MANY = 14  # spots listed as buttons in a setup placement; the board marks all of them
 
 table = Table()
 table.new_game()
@@ -42,22 +64,41 @@ body.body--dark { background: radial-gradient(1200px 700px at 50% -10%, #1f3150 
 .cv-layout { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; width: 100%; align-items: start; }
 @media (max-width: 1150px) { .cv-layout { grid-template-columns: 1fr; } }
 .cv-board svg { width: 100%; height: auto; max-height: calc(100vh - 130px); display: block; margin: 0 auto; }
+.cv-board .choice { cursor: pointer; }
+.cv-board .choice:hover > * { fill-opacity: .75; stroke-opacity: 1; }
 .cv-card { width: 100%; background: rgba(15, 23, 42, .78); border: 1px solid rgba(148, 163, 184, .18);
            border-radius: 12px; padding: 10px 12px; }
+.cv-move { border-color: rgba(232, 121, 249, .6); box-shadow: 0 0 14px rgba(232, 121, 249, .18); }
+.cv-plan { border-color: rgba(250, 204, 21, .32); }
 .cv-section { font-size: 11px; letter-spacing: .14em; color: #94a3b8; font-weight: 700; margin-bottom: 4px; }
 .cv-muted { color: #94a3b8; font-size: 12px; }
 .cv-small { font-size: 12.5px; color: #cbd5e1; }
+.cv-task { font-size: 14px; color: #f8fafc; margin-bottom: 4px; }
+.cv-group { font-size: 10.5px; letter-spacing: .1em; color: #94a3b8; text-transform: uppercase; margin-top: 6px; }
 .cv-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; border: 1px solid #000a; flex: none; }
 .cv-player { padding: 6px 8px; border-radius: 8px; border-left: 3px solid transparent; }
 .cv-current { background: rgba(252, 211, 77, .08); border-left-color: #fcd34d; }
 .cv-vp { font-weight: 800; font-size: 16px; color: #fde68a; }
 .cv-res { min-width: 22px; text-align: center; border-radius: 5px; color: #111; font-weight: 700; font-size: 12px; padding: 0 4px; }
 .cv-badge { background: #334155; color: #fde68a; border-radius: 6px; padding: 0 6px; font-size: 11px; }
+.cv-tag { background: #713f12; color: #fde68a; border-radius: 6px; padding: 0 6px; font-size: 11px; }
 .cv-step { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 1px 6px;
            font-family: ui-monospace, monospace; font-size: 12px; }
 .cv-step-done { opacity: .45; text-decoration: line-through; }
 .cv-expl { font-size: 13px; color: #e2e8f0; font-style: italic; }
 .cv-memory { padding: 6px 8px; border-radius: 8px; background: rgba(30, 41, 59, .7); font-size: 12px; color: #cbd5e1; }
+.cv-field { width: 100%; padding: 3px 8px; margin: 1px 0; border-left: 3px solid transparent; border-radius: 6px; }
+.cv-field-name { font-size: 10.5px; letter-spacing: .06em; color: #94a3b8; text-transform: uppercase; }
+.cv-field-text { font-size: 13px; color: #e2e8f0; white-space: pre-wrap; }
+.cv-changed { border-left-color: #facc15; }
+@keyframes cv-flash { from { background-color: rgba(250, 204, 21, .42); } to { background-color: rgba(250, 204, 21, 0); } }
+.cv-fresh { animation: cv-flash 3s ease-out; }
+.cv-was { font-size: 11.5px; color: #64748b; text-decoration: line-through; }
+.cv-suggestion { font-size: 12.5px; color: #cbd5e1; padding: 3px 8px; border-left: 3px solid #475569; margin: 2px 0; }
+.cv-answer-adopted { color: #86efac; }
+.cv-answer-partly { color: #fcd34d; }
+.cv-answer-declined { color: #fca5a5; }
+.cv-count { width: 56px; }
 .cv-warn { color: #fca5a5; font-size: 12.5px; }
 .cv-log { font-size: 12.5px; line-height: 1.5; max-height: 300px; overflow-y: auto; color: #cbd5e1; width: 100%; }
 .cv-dialog { min-width: 540px; max-width: 100%; }
@@ -66,6 +107,23 @@ body.body--dark { background: radial-gradient(1200px 700px at 50% -10%, #1f3150 
 
 def dot(color) -> None:
     ui.element("span").classes("cv-dot").style(f"background:{PLAYER_FILL[color.value]}")
+
+
+def name(color) -> str:
+    return color.value.title()
+
+
+def who(color) -> str:
+    """A player's name, marked when it is a person playing here."""
+    return name(color) + (" (you)" if color in table.people else "")
+
+
+def field_name(key: str) -> str:
+    """A plan field's label: "Strategy", or "Red (you) · needs" for a partner's own part of a structured plan."""
+    if ":" in key:
+        part, color = key.split(":", 1)
+        return f"{who(Color[color])} · {part}"
+    return FIELD_NAMES.get(key, key)
 
 
 def last_roll(state):
@@ -77,17 +135,20 @@ def status_text() -> str:
     state = game.state
     winner = game.winning_color()
     if winner and table.teams:
-        team = " + ".join(c.value.title() for c in table.team(winner))
-        return f"Team {team} wins after {state.num_turns} turns: {winner.value.title()} reached {game.vps_to_win} VP"
+        team = " + ".join(name(c) for c in table.team(winner))
+        return f"Team {team} wins after {state.num_turns} turns: {name(winner)} reached {game.vps_to_win} VP"
     if winner:
-        return f"{winner.value.title()} wins after {state.num_turns} turns · {table.labels[winner]}"
+        return f"{name(winner)} wins after {state.num_turns} turns · {table.labels[winner]}"
     if state.num_turns >= table.max_turns:
         return f"Stopped at the {table.max_turns}-turn limit"
     roll = last_roll(state)
     dice = f" · last roll {DICE[roll[0] - 1]}{DICE[roll[1] - 1]} {sum(roll)}" if roll else ""
-    who = state.current_color()
-    return (f"Turn {state.num_turns + 1} · first to {game.vps_to_win} VP · {who.value.title()} to move: "
-            f"{table.labels[who]}{dice}")
+    mover = state.current_color()
+    text = f"Turn {state.num_turns + 1} · first to {game.vps_to_win} VP · "
+    if table.waiting_for_person():
+        return text + f"your move, {name(mover)}{dice}"
+    paused = " · paused: press Play" if table.people and not table.running else ""
+    return text + f"{name(mover)} to move: {table.labels[mover]}{dice}{paused}"
 
 
 def step_text(step: dict) -> str:
@@ -103,21 +164,89 @@ def step_text(step: dict) -> str:
     return step.get("text", step["type"])
 
 
+def person_task(game, color, partner) -> str:
+    """What the person is asked to do, in a sentence."""
+    state = game.state
+    kind = decision_point(game, color)[0]
+    if kind == "setup":
+        if state.current_prompt == ActionPrompt.BUILD_INITIAL_SETTLEMENT:
+            which = "first" if not get_player_buildings(state, color, SETTLEMENT) else "second"
+            return f"Place your {which} settlement: click a marked spot on the board, or pick one below."
+        return "Place the road next to the settlement you just built."
+    if kind == "discard":
+        count = state.discard_counts[state.color_to_index[color]]
+        return f"A 7 was rolled and you hold more than {state.discard_limit} cards: discard {count} more, one at a time."
+    if kind == "pre_roll":
+        return "Roll the dice, or play a development card first."
+    if kind == "turn":
+        if state.current_prompt == ActionPrompt.MOVE_ROBBER:
+            return "Move the robber, and pick whom to rob."
+        if state.is_road_building:
+            return f"Road building: place your free roads ({state.free_roads_available} left)."
+        roll = last_roll(state)
+        return f"Your turn: you rolled {sum(roll) if roll else '?'}. Build, trade, or end your turn."
+    offer = state.current_trade
+    offerer = state.colors[offer[10]]
+    mate = " (your partner)" if offerer == partner else ""
+    return f"{name(offerer)}{mate} offers you {cards_text(offer[:5])} for your {cards_text(offer[5:10])}."
+
+
+def choice_label(game, kind, arg) -> str:
+    if kind == "settlement":
+        return f"{arg} · {node_pips(game.state.board.map, arg)} pips"
+    if kind == "city":
+        return str(arg)
+    if kind == "road":
+        return f"{arg[0]}–{arg[1]}"
+    if kind == "robber":
+        return f"tile{arg[0]}" + (f" · rob {arg[1].title()}" if arg[1] else "")
+    if kind == "trade":
+        count, give, get = arg
+        return f"{count} {give.lower()} → 1 {get.lower()}"
+    if kind == "discard":
+        return arg.lower()
+    if kind == "monopoly":
+        return f"Monopoly: {arg.lower()}"
+    if kind == "year_of_plenty":
+        return "Year of plenty: " + " + ".join(r.lower() for r in arg)
+    return {"accept_trade": "Accept", "reject_trade": "Decline", "roll": "Roll the dice", "end_turn": "End turn",
+            "knight": "Play knight", "road_building": "Play road building",
+            "dev_card": "Buy a development card"}.get(kind, str(kind))
+
+
+def choice_groups(game, color, partner, choices: dict) -> list:
+    """A person's legal moves for the buttons: [(group title, [(id, label, description)])]."""
+    parsed = {aid: parse_id(aid) for aid in choices}
+    grouped = {kind for _, kinds in GROUPS for kind in kinds}
+    groups = []
+    for title, kinds in GROUPS + [("Other", None)]:
+        ids = [aid for aid, (kind, _) in parsed.items() if (kind in kinds if kinds else kind not in grouped)]
+        if kinds == ("settlement",):
+            ids.sort(key=lambda aid: -node_pips(game.state.board.map, parsed[aid][1]))
+        if ids:
+            groups.append((title, [(aid, choice_label(game, *parsed[aid]), describe(game, color, choices[aid], partner))
+                                   for aid in ids]))
+    return groups
+
+
 def main() -> None:
     ui.add_css(CSS)
     ui.page_title("Catan viewer")
-    local = {"version": None, "reveal": True, "ids": True, "thinking_drawn": 0.0}
+    local = {"version": None, "reveal": not table.people, "ids": True, "thinking_drawn": 0.0,
+             "generation": None, "plans": {}, "drawn": {}, "editing": None, "suggesting": None, "history_open": {}}
 
     # ---- setup dialog ----
     with ui.dialog() as setup, ui.card().classes("cv-dialog"):
         ui.label("Table setup").classes("text-lg font-bold")
         ui.label("Seat 1 plays first. LLM seats call the OpenAI API; the offline stand-ins and the bots are free.") \
             .classes("cv-muted")
+        ui.label(f"Pick “{HUMAN}” to play a seat yourself. In 2 vs 2 with an LLM partner you share a team plan: "
+                 "you suggest changes, and your partner answers them.").classes("cv-muted")
         kinds = []
         for i, seat in enumerate(table.seats):
             with ui.row().classes("items-center no-wrap gap-3 w-full"):
                 dot(seat.color)
-                ui.label(f"Seat {i + 1} · {seat.color.value.title()}").classes("w-32")
+                ui.label(f"Seat {i + 1} · {name(seat.color)}").classes("w-32")
                 kinds.append(ui.select(list(SEAT_TYPES), value=seat.kind).props("outlined dense").classes("grow"))
         with ui.row().classes("w-full gap-3 no-wrap"):
             seed = ui.number("Seed", value=table.seed, precision=0, min=0).props("outlined dense").classes("w-32")
@@ -130,7 +259,7 @@ def main() -> None:
             effort = ui.select(EFFORTS, value=table.effort, label="Reasoning effort").props("outlined dense") \
                 .classes("w-40")
         teams = ui.switch("2 vs 2: seats 1 + 3 against seats 2 + 4", value=table.teams) \
-            .tooltip("A team wins when either partner reaches the points to win. LLM partners can trade with each "
+            .tooltip("A team wins when either partner reaches the points to win. Partners can trade with each "
                      "other; the bots never offer trades, and the ValueFunction bot never accepts them.")
 
         def open_setup():
@@ -164,8 +293,8 @@ def main() -> None:
         table.seed += 1
         table.new_game()
 
-    def set_flag(name, value):
-        local[name] = value
+    def set_flag(flag, value):
+        local[flag] = value
         local["version"] = None  # redraw
 
     with ui.row().classes("w-full items-center justify-between gap-3"):
@@ -183,9 +312,243 @@ def main() -> None:
             ui.label("Delay per move").classes("cv-muted")
             ui.slider(min=0, max=2, step=0.1, value=table.delay,
                       on_change=lambda e: setattr(table, "delay", e.value)).props("label").classes("w-40")
-        ui.switch("Show hidden cards", value=True, on_change=lambda e: set_flag("reveal", e.value))
+        ui.switch("Show hidden cards", value=local["reveal"], on_change=lambda e: set_flag("reveal", e.value)) \
+            .tooltip("Everyone's cards. A person playing here always sees their own.")
         ui.switch("Show ids", value=True, on_change=lambda e: set_flag("ids", e.value))
         api_note = ui.label("LLM seats call the OpenAI API").classes("cv-muted")
+
+    # ---- a person's moves ----
+    def play(aid: str):
+        color = table.person_to_move()
+        error = table.person_move(color, aid) if color is not None else "It isn't your move."
+        if error:
+            ui.notify(error, type="warning")
+        update()
+
+    def pick(event):  # a click on a move drawn on the board
+        aid = event.args[0] if isinstance(event.args, list) and event.args else event.args
+        if isinstance(aid, str):
+            play(aid)
+
+    ui.on(PICK_EVENT, pick)
+
+    def offer(color, counts):
+        give, get = counts["give"], counts["get"]
+        error = table.person_offer(color, give, get)
+        if error:
+            ui.notify(error, type="warning")
+        else:
+            ui.notify(f"You offered {cards_text(give)} for {cards_text(get)}")
+        update()
+
+    def offer_form(color, partner):
+        left = table.people[color].offers_left(table.view)
+        counts = {"give": [0] * 5, "get": [0] * 5}
+        ui.label(f"Offer {name(partner)} a trade · {left} offer{'s' if left != 1 else ''} left this turn") \
+            .classes("cv-group")
+        with ui.grid(columns="auto repeat(5, 56px)").classes("items-center gap-1"):
+            ui.label("")
+            for r in RESOURCES:
+                ink = "#fff" if r in ("WOOD", "BRICK", "ORE") else "#111"
+                ui.label(r.lower()).classes("cv-res").style(f"background:{RESOURCE_FILL[r]};color:{ink}")
+            for side, text in (("give", "You give"), ("get", "You get")):
+                ui.label(text).classes("cv-muted")
+                for i in range(5):
+                    ui.number(value=0, min=0, max=19, precision=0, step=1,
+                              on_change=lambda e, side=side, i=i: counts[side].__setitem__(i, int(e.value or 0))) \
+                        .props("dense outlined").classes("cv-count")
+        ui.button(f"Offer to {name(partner)}", on_click=lambda: offer(color, counts)) \
+            .props("dense unelevated no-caps color=amber-8").classes("mt-1")
+
+    @ui.refreshable
+    def move_panel():
+        color = table.person_to_move() if table.waiting_for_person() else None
+        if color is None:
+            return
+        game, partner = table.view, table.people[color].partner
+        with ui.element("div").classes("cv-card cv-move"):
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                dot(color)
+                ui.label(f"YOUR MOVE · {name(color).upper()}").classes("cv-section")
+            ui.label(person_task(game, color, partner)).classes("cv-task")
+            for title, options in choice_groups(game, color, partner, table.person_choices()):
+                if title:
+                    ui.label(title).classes("cv-group")
+                shown = options[:MANY] if game.state.is_initial_build_phase else options
+                with ui.row().classes("gap-1"):
+                    for aid, label, text in shown:
+                        main_move = aid in ("roll", "end_turn", "accept_trade")
+                        style = "unelevated color=amber-8" if main_move else "outline color=grey-4"
+                        ui.button(label, on_click=lambda aid=aid: play(aid)) \
+                            .props(f"dense no-caps {style}").tooltip(f"{aid}: {text}")
+                if len(shown) < len(options):
+                    ui.label(f"…and {len(options) - len(shown)} more spots, marked on the board.").classes("cv-muted")
+            if table.can_offer(color):
+                offer_form(color, partner)
+            if not table.running:
+                ui.label("The game is paused: press Play so the others move after you.").classes("cv-muted mt-1")
+
+    # ---- the team plan ----
+    def plan_state() -> dict:
+        """What the plan cards show: each plan's changes, and its suggestions with their answers."""
+        return {id(saved): (saved.changes, tuple((s["id"], s["status"]) for s in saved.suggestions))
+                for _, saved in table.team_plans()}
+
+    def partner_llm(colors, person) -> object:
+        """The LLM partner of a person on this team, if it has one (then the person suggests, not edits)."""
+        mate = next(c for c in colors if c != person)
+        return mate if mate in table.llm else None
+
+    def start_suggestion(saved, person):
+        local["suggesting"] = {"saved": saved, "person": person, "text": ""}
+        plan_panel.refresh()
+
+    def cancel_suggestion():
+        local["suggesting"] = None
+        plan_panel.refresh()
+
+    def send_suggestion():
+        suggesting, local["suggesting"] = local["suggesting"], None
+        error = table.suggest(suggesting["person"], suggesting["text"]) if suggesting else "Nothing to send."
+        local["plans"] = plan_state()  # this tab draws the suggestion now
+        plan_panel.refresh()
+        ui.notify(error or "Suggestion sent: your partner answers it at its next decision.",
+                  type="warning" if error else "positive")
+
+    def start_edit(saved, person):
+        base = saved.snapshot()
+        local["editing"] = {"saved": saved, "person": person, "base": base, "drafts": dict(base),
+                            "changes": saved.changes}
+        plan_panel.refresh()
+
+    def cancel_edit():
+        local["editing"] = None
+        plan_panel.refresh()
+
+    def save_edit():
+        editing = local["editing"]
+        local["editing"] = None
+        person = table.people.get(editing["person"]) if editing else None
+        if person is None or person.saved is not editing["saved"]:
+            ui.notify("This plan belongs to a game that has ended.", type="warning")
+            plan_panel.refresh()
+            return
+        changed = table.edit_plan(editing["person"], editing["drafts"], editing["base"])
+        local["plans"] = plan_state()  # this tab draws the change now; no announcement for it
+        plan_panel.refresh()
+        if changed:
+            ui.notify("Team plan saved: " + ", ".join(field_name(k) for k in changed), type="positive")
+        else:
+            ui.notify("Nothing in the plan changed.")
+
+    @ui.refreshable
+    def plan_body(saved, colors):
+        with saved.lock:
+            fields, history, changes = dict(saved.fields), list(saved.history), saved.changes
+        key = id(saved)
+        fresh = changes > local["drawn"].setdefault(key, changes)
+        local["drawn"][key] = changes
+        last = history[-1] if history else None
+        person = next((c for c in colors if c in table.people), None)
+        if last is None:
+            if person is None:
+                hint = "Either partner can write one at any of its decisions."
+            elif partner_llm(colors, person):
+                hint = "Suggest a change, or wait for your partner to write one."
+            else:
+                hint = "Write one with Edit."
+            ui.label(f"No plan yet. {hint}").classes("cv-muted")
+        else:
+            text = f"Change {changes}: {who(last['by'])}, turn {last['turn']}"
+            if last["kept"]:
+                other = next(c for c in colors if c != last["by"])
+                text += f" · kept {who(other)}'s newer " + " and ".join(field_name(k) for k in last["kept"])
+            ui.label(text).classes("cv-muted")
+            for k in fields:
+                changed = k in last["changed"]
+                classes = "cv-field" + (" cv-changed" if changed else "") + (" cv-fresh" if changed and fresh else "")
+                with ui.element("div").classes(classes):
+                    ui.label(field_name(k)).classes("cv-field-name")
+                    ui.label(fields[k] or "—").classes("cv-field-text")
+        editing = local["editing"]
+        if editing and editing["saved"] is saved and changes > editing["changes"]:
+            ui.label(f"{who(saved.by)} changed the plan while you were editing. Saving writes only the fields "
+                     "you edited.").classes("cv-warn")
+        with saved.lock:
+            suggestions = [dict(s) for s in saved.suggestions]
+        if suggestions:
+            ui.label("Suggestions").classes("cv-field-name mt-1")
+            for s in reversed(suggestions[-5:]):
+                with ui.element("div").classes("cv-suggestion w-full"):
+                    ui.label(f"Turn {s['turn']} · {who(s['by'])}: “{s['text']}”")
+                    if s["status"] == "pending":
+                        mate = next(c for c in colors if c != s["by"])
+                        ui.label(f"Waiting for {name(mate)}'s next decision").classes("cv-muted")
+                    else:
+                        tone = {"adopted": "adopted", "partly adopted": "partly"}.get(s["status"], "declined")
+                        reply = f": “{s['reply']}”" if s["reply"] else ""
+                        ui.label(f"{name(s['answered_by'])} {s['status']} it on turn {s['answered_turn']}{reply}") \
+                            .classes(f"cv-answer-{tone}")
+        if history:
+            label = f"History · {len(history)} change" + ("s" if len(history) != 1 else "")
+            with ui.expansion(label, value=local["history_open"].get(key, False),
+                              on_value_change=lambda e: local["history_open"].__setitem__(key, e.value)) \
+                    .props("dense").classes("w-full cv-small"):
+                for n in range(len(history), max(0, len(history) - 30), -1):
+                    entry, before = history[n - 1], history[n - 2]["fields"] if n > 1 else {}
+                    ui.label(f"#{n} · {who(entry['by'])} · turn {entry['turn']}").classes("cv-small font-bold mt-1")
+                    for k in entry["changed"]:
+                        ui.label(f"{field_name(k)}: {entry['fields'][k] or '(cleared)'}").classes("cv-small")
+                        if before.get(k):
+                            ui.label(f"was: {before[k]}").classes("cv-was")
+
+    def plan_editor(editing):
+        """The fields a person can rewrite: all of a free-text plan; of a structured one, the team parts and
+        their own part (their partner's part shows above)."""
+        drafts, mine = editing["drafts"], f":{editing['person'].value}"
+        for k in [k for k in drafts if ":" not in k or k.endswith(mine)]:
+            ui.textarea(field_name(k), value=drafts[k],
+                        on_change=lambda e, k=k: drafts.__setitem__(k, e.value or "")) \
+                .props("outlined dense autogrow maxlength=400").classes("w-full")
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Cancel", on_click=cancel_edit).props("flat dense no-caps color=grey")
+            ui.button("Save plan", on_click=save_edit).props("unelevated dense no-caps color=amber-8")
+
+    def suggestion_form(suggesting, mate):
+        ui.textarea(f"Your suggestion for {name(mate)}", value=suggesting["text"],
+                    on_change=lambda e: suggesting.__setitem__("text", e.value or "")) \
+            .props("outlined dense autogrow maxlength=400").classes("w-full")
+        ui.label(f"{name(mate)} answers it at its next decision, and changes the plan if it agrees.").classes("cv-muted")
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Cancel", on_click=cancel_suggestion).props("flat dense no-caps color=grey")
+            ui.button("Send suggestion", on_click=send_suggestion).props("unelevated dense no-caps color=amber-8")
+
+    @ui.refreshable
+    def plan_panel():
+        for colors, saved in table.team_plans():
+            person = next((c for c in colors if c in table.people), None)
+            mate = partner_llm(colors, person) if person is not None else None
+            editing = local["editing"] is not None and local["editing"]["saved"] is saved
+            suggesting = local["suggesting"] is not None and local["suggesting"]["saved"] is saved
+            with ui.element("div").classes("cv-card cv-plan"):
+                with ui.row().classes("w-full items-center justify-between no-wrap"):
+                    with ui.row().classes("items-center gap-2 no-wrap"):
+                        ui.label("TEAM PLAN").classes("cv-section")
+                        for c in colors:
+                            dot(c)
+                            ui.label(who(c)).classes("cv-small")
+                    if person is not None and mate is not None and not suggesting:
+                        ui.button("Suggest a change", icon="lightbulb",
+                                  on_click=lambda saved=saved, person=person: start_suggestion(saved, person)) \
+                            .props("flat dense no-caps size=sm color=amber")
+                    elif person is not None and mate is None and not editing:
+                        ui.button("Edit", icon="edit", on_click=lambda saved=saved, person=person: start_edit(saved, person)) \
+                            .props("flat dense no-caps size=sm color=amber")
+                plan_body(saved, colors)
+                if editing:
+                    plan_editor(local["editing"])
+                if suggesting:
+                    suggestion_form(local["suggesting"], mate)
 
     # ---- panels ----
     @ui.refreshable
@@ -198,19 +561,20 @@ def main() -> None:
             ui.label("PLAYERS").classes("cv-section")
             for color in state.colors:
                 key, ps = player_key(state, color), state.player_state
-                vp = get_actual_victory_points(state, color) if local["reveal"] else get_visible_victory_points(state, color)
+                shown = local["reveal"] or color in table.people  # a person always sees their own cards
+                vp = get_actual_victory_points(state, color) if shown else get_visible_victory_points(state, color)
                 with ui.element("div").classes("cv-player w-full" + (" cv-current" if color == to_move else "")):
                     with ui.row().classes("w-full items-center justify-between no-wrap"):
                         with ui.row().classes("items-center gap-2 no-wrap"):
                             dot(color)
-                            ui.label(color.value.title()).classes("font-bold")
+                            ui.label(name(color)).classes("font-bold")
                             ui.label(table.labels[color]).classes("cv-muted")
                             if table.teams:
                                 partner = next(c for c in table.team(color) if c != color)
-                                ui.label(f"with {partner.value.title()}").classes("cv-badge")
+                                ui.label(f"with {name(partner)}").classes("cv-badge")
                         ui.label(f"{vp} VP").classes("cv-vp")
                     with ui.row().classes("items-center gap-1 cv-small"):
-                        if local["reveal"]:
+                        if shown:
                             for r in RESOURCES:
                                 n = ps[f"{key}_{r}_IN_HAND"]
                                 ink = "#fff" if r in ("WOOD", "BRICK", "ORE") else "#111"
@@ -226,7 +590,7 @@ def main() -> None:
                             ui.label("largest army").classes("cv-badge")
                     devs = [f"{d.lower().replace('_', ' ')} ×{ps[f'{key}_{d}_IN_HAND']}"
                             for d in DEVELOPMENT_CARDS if ps[f"{key}_{d}_IN_HAND"]]
-                    if local["reveal"] and devs:
+                    if shown and devs:
                         ui.label("Development cards: " + ", ".join(devs)).classes("cv-muted")
 
     @ui.refreshable
@@ -237,7 +601,7 @@ def main() -> None:
                 with ui.row().classes("w-full items-center justify-between no-wrap"):
                     with ui.row().classes("items-center gap-2 no-wrap"):
                         dot(color)
-                        ui.label(f"{color.value.title()} · {table.labels[color]}").classes("font-bold")
+                        ui.label(f"{name(color)} · {table.labels[color]}").classes("font-bold")
                     ui.label(player.model).classes("cv-muted")
                 ui.label(f"{usage['calls']} model calls · {usage['input_tokens']:,} tokens in, "
                          f"{usage['output_tokens']:,} out · {player.stats['fallbacks']} fallbacks").classes("cv-muted")
@@ -247,14 +611,17 @@ def main() -> None:
                         ui.spinner("dots", size="1.4rem", color="amber")
                         ui.label(f"Thinking about the {current['point'][0].replace('_', ' ')} decision, "
                                  f"{time.time() - current['started']:.0f}s").classes("cv-small")
-                    for step in list(current["steps"]):
-                        ui.label("· " + step_text(step)).classes("cv-muted")
+                    for step_ in list(current["steps"]):
+                        ui.label("· " + step_text(step_)).classes("cv-muted")
                 elif player.trace:
                     last = player.trace[-1]
                     plan = last.get("plan") or []
                     remaining = len(player.queue) if player.point == tuple(last["point"]) else 0
-                    ui.label(f"Last decision: {last['point'][0].replace('_', ' ')}, {last['seconds']}s") \
-                        .classes("cv-small")
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label(f"Last decision: {last['point'][0].replace('_', ' ')}, {last['seconds']}s") \
+                            .classes("cv-small")
+                        if player.shares_plan and last.get("plan_change"):
+                            ui.label("rewrote the team plan").classes("cv-tag")
                     if plan:
                         with ui.row().classes("gap-1"):
                             for i, aid in enumerate(plan):
@@ -268,11 +635,8 @@ def main() -> None:
                     if last.get("explanation"):
                         ui.label(last["explanation"]).classes("cv-expl")
                 memory = {k: v for k, v in player.memory.items() if v}
-                if memory:
+                if memory and not player.shares_plan:  # a team plan has its own card
                     with ui.element("div").classes("cv-memory w-full"):
-                        if player.shares_plan:
-                            ui.label(f"Team plan, shared with {player.partner.value.title()} · last changed by "
-                                     f"{player.saved.by.value.title()} on turn {player.saved.turn}").classes("font-bold")
                         for k, v in memory.items():
                             ui.label(f"{k.replace('_', ' ').capitalize()}: {v}")
 
@@ -280,9 +644,10 @@ def main() -> None:
     def log_panel():
         state = table.view.state
         land_tiles = state.board.map.land_tiles
+        viewer = next(iter(table.people)) if len(table.people) == 1 else None  # "you" in the log
         lines = []
         for record in reversed(state.action_records):
-            text = event_text(record, land_tiles, reveal=local["reveal"], colors=state.colors)
+            text = event_text(record, land_tiles, viewer=viewer, reveal=local["reveal"], colors=state.colors)
             if text:
                 lines.append((record.action.color, text))
             if len(lines) == 40:
@@ -299,6 +664,8 @@ def main() -> None:
         board = ui.html("", sanitize=False).classes("cv-board")  # our own SVG of game data; no model text
         with ui.column().classes("w-full gap-3"):
             players_panel()
+            move_panel()
+            plan_panel()
             agents_panel()
             log_panel()
 
@@ -306,14 +673,41 @@ def main() -> None:
         thinking = any(p.current is not None for p in table.llm.values())
         if table.version != local["version"]:
             local["version"] = table.version
-            board.content = render_board(table.view, highlight=table.last_action, show_ids=local["ids"])
+            choices = None
+            if table.waiting_for_person():
+                color = table.person_to_move()
+                partner = table.people[color].partner
+                choices = {aid: describe(table.view, color, action, partner)
+                           for aid, action in table.person_choices().items()}
+            board.content = render_board(table.view, highlight=table.last_action, show_ids=local["ids"],
+                                         choices=choices)
             players_panel.refresh()
+            move_panel.refresh()
             log_panel.refresh()
             agents_panel.refresh()
             local["thinking_drawn"] = time.time()
         elif thinking and time.time() - local["thinking_drawn"] > 1:
             agents_panel.refresh()  # the elapsed time and the analyses as they happen
             local["thinking_drawn"] = time.time()
+        plans = plan_state()
+        if table.generation != local["generation"]:  # a new game: new plans, and any edit in progress is dropped
+            local.update(generation=table.generation, plans=plans, drawn={}, editing=None, suggesting=None,
+                         history_open={})
+            plan_panel.refresh()
+        elif plans != local["plans"]:
+            for colors, saved in table.team_plans():  # tell a person what their LLM partner did
+                before, now = local["plans"].get(id(saved)), plans[id(saved)]
+                if before is None or not any(c in table.people for c in colors):
+                    continue
+                if now[0] > before[0] and saved.by not in table.people:
+                    ui.notify(f"{name(saved.by)} updated the team plan", position="top-right")
+                answered = {i for i, status in now[1] if status != "pending"} - \
+                    {i for i, status in before[1] if status != "pending"}
+                for s in [s for s in saved.suggestions if s["id"] in answered]:
+                    ui.notify(f"{name(s['answered_by'])} {s['status']} your suggestion"
+                              + (f": {s['reply']}" if s["reply"] else ""), position="top-right", multi_line=True)
+            local["plans"] = plans
+            plan_body.refresh()  # the plan, live; an edit in progress stays as it is
         if table.error:
             status.set_text(f"Stopped: {table.error}")
             status.classes(replace="cv-error")
@@ -323,7 +717,8 @@ def main() -> None:
         play_button.set_text("Pause" if table.running else "Play")
         play_button.set_icon("pause" if table.running else "play_arrow")
         play_button.set_enabled(not table.finished and not table.error)
-        step_button.set_enabled(not table.running and not table.busy and not table.finished and not table.error)
+        step_button.set_enabled(not table.running and not table.busy and not table.finished and not table.error
+                                and not table.waiting_for_person())
         api_note.set_visibility(table.uses_api())
 
     update()
@@ -335,7 +730,7 @@ def run(host: str = "127.0.0.1", port: int = 8502, show: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Watch Catan games live in the browser.")
+    parser = argparse.ArgumentParser(description="Watch Catan games live in the browser, or play in them.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8502)
     parser.add_argument("--open", action="store_true", help="open a browser tab")

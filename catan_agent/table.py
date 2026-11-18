@@ -1,8 +1,11 @@
-"""A live game for the viewer: any mix of LLM players and bots, played one move at a time.
+"""A live game for the viewer: any mix of LLM players, bots and people, played one move at a time.
 
 Moves run in a worker thread so the page stays responsive while an LLM thinks. After each move the
 table keeps a frozen copy of the game (`view`) for drawing, so the page never reads the engine's
-state while a move is being applied. No NiceGUI here, so tests can drive it with plain asyncio.
+state while a move is being applied. A person's moves come from the page (person_move, person_offer);
+the game waits for them, except for steps with no real choice, which the table takes for them. A person
+with an LLM partner suggests changes to the team plan (suggest); two people edit it directly (edit_plan).
+No NiceGUI here, so tests can drive it with plain asyncio.
 """
 
 from __future__ import annotations
@@ -11,19 +14,24 @@ import asyncio
 from dataclasses import dataclass
 
 from catanatron import Color, Game, RandomPlayer
+from catanatron.models.enums import ActionType
 from catanatron.players.mcts import MCTSPlayer
 from catanatron.players.minimax import AlphaBetaPlayer
 from catanatron.players.playouts import GreedyPlayoutsPlayer
 from catanatron.players.search import VictoryPointPlayer
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
+from catanatron.state_functions import get_player_freqdeck
 
+from .actions import action_id, offer_action
 from .fake_llm import FakeModel
 from .llm import MODELS
-from .players import AgentPlayer, BaselinePlayer, LLMPlayer
+from .players import AgentPlayer, BaselinePlayer, LLMPlayer, PersonPlayer, SavedPlan, TeamMember
 from .run import seat_in_order
 
+HUMAN = "You (human)"
 SEAT_TYPES = {
+    HUMAN: lambda color, *_: PersonPlayer(color),
     "Agent (LLM)": lambda color, model, effort: AgentPlayer(color, model=model, effort=effort),
     "Baseline (LLM)": lambda color, model, effort: BaselinePlayer(color, model=model, effort=effort),
     "Agent (offline stand-in)": lambda color, *_: AgentPlayer(color, model="offline", responder=FakeModel()),
@@ -56,6 +64,7 @@ class Table:
         self.game = self.view = None
         self.labels: dict[Color, str] = {}
         self.llm: dict[Color, LLMPlayer] = {}
+        self.people: dict[Color, PersonPlayer] = {}
         self.running = False
         self.version = 0  # bumped whenever there is something new to draw
         self.generation = 0  # bumped by new_game, so a move still running for an old game is discarded
@@ -69,13 +78,14 @@ class Table:
         self.generation += 1
         players = [SEAT_TYPES[s.kind](s.color, self.model, self.effort) for s in self.seats]
         for player in players:
-            if isinstance(player, LLMPlayer):
+            if isinstance(player, TeamMember):
                 player.teams = self.teams  # read when the game starts, to find the partner
         self.game = Game(seat_in_order(self.seed, players), seed=self.seed, vps_to_win=self.vps_to_win)
         if list(self.game.state.colors) != [s.color for s in self.seats]:
             raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")
         self.labels = {s.color: s.kind for s in self.seats}
         self.llm = {p.color: p for p in players if isinstance(p, LLMPlayer)}
+        self.people = {p.color: p for p in players if isinstance(p, PersonPlayer)}
         self.last_action, self.error = None, None
         self.view = self.game.copy()
         self.version += 1
@@ -86,6 +96,17 @@ class Table:
         i = colors.index(color)
         return [colors[i % 2], colors[i % 2 + 2]]
 
+    def team_plans(self) -> list[tuple[list[Color], SavedPlan]]:
+        """Each team that shares a plan (2 vs 2, both partners LLM players or people): its colors, in
+        seat order, and the plan."""
+        members = {**self.llm, **self.people}
+        plans = {}
+        for seat in self.seats:
+            member = members.get(seat.color)
+            if member is not None and member.shares_plan and id(member.saved) not in plans:
+                plans[id(member.saved)] = (self.team(seat.color), member.saved)
+        return list(plans.values())
+
     @property
     def finished(self) -> bool:
         return self.view is not None and (self.view.winning_color() is not None
@@ -95,10 +116,122 @@ class Table:
     def busy(self) -> bool:
         return self._ticking is not None and self._ticking is self.game
 
+    # ---- people ----
+
+    def person_to_move(self) -> Color | None:
+        """The person the game is waiting on, if any. Reads the frozen view, so it is safe at any time."""
+        if self.view is None or self.finished or self.error:
+            return None
+        color = self.view.state.current_color()
+        return color if color in self.people else None
+
+    def automatic_move(self, color, game=None):
+        """The move the table makes for a person without asking: a trade step taken by rule, or the only
+        legal move (unless that ends the turn while an offer to the partner is still possible). None if
+        the person has a choice to make."""
+        game = game or self.view
+        person, playable = self.people[color], game.playable_actions
+        ruled = person.team_trade_rule(game, playable)
+        if ruled is not None:
+            return ruled
+        if len(playable) == 1:
+            only = playable[0]
+            if only.action_type == ActionType.END_TURN and self.can_offer(color, game):
+                return None
+            return only
+        return None
+
+    def waiting_for_person(self) -> bool:
+        color = self.person_to_move()
+        return color is not None and not self.busy and self.automatic_move(color) is None
+
+    def person_choices(self) -> dict:
+        """The legal moves of the person the game is waiting on, by id (empty if it isn't waiting on one)."""
+        if not self.waiting_for_person():
+            return {}
+        return {action_id(self.view, a): a for a in self.view.playable_actions}
+
+    def can_offer(self, color, game=None) -> bool:
+        """Whether a person could offer their partner a trade right now: on their turn, after the roll,
+        with offers left and cards in hand."""
+        game = game or self.view
+        person = self.people.get(color)
+        return (person is not None and not person.offer_closed(game)
+                and any(get_player_freqdeck(game.state, color)))
+
+    def person_move(self, color, aid: str) -> str:
+        """Play one of a person's legal moves, by id. Returns what went wrong, or "" if it was played."""
+        if self.busy or self.person_to_move() != color:
+            return "It isn't your move."
+        legal = {action_id(self.game, a): a for a in self.game.playable_actions}
+        if aid not in legal:
+            return f"{aid} isn't legal right now."
+        self._apply(legal[aid])
+        return ""
+
+    def person_offer(self, color, give, get) -> str:
+        """A person offers their partner a trade: give these cards (counts per resource), get those.
+        Returns what went wrong, or "" if the offer was made."""
+        if self.busy or self.person_to_move() != color:
+            return "It isn't your move."
+        person, give, get = self.people[color], tuple(int(n) for n in give), tuple(int(n) for n in get)
+        if len(give) != 5 or len(get) != 5 or min(give + get) < 0:
+            return "Give a card count (0 or more) for each of the five resources."
+        problem = person.offer_problem(self.game, give, get)
+        if problem:
+            return problem
+        person.offers[self.game.state.num_turns] += 1
+        self._apply(offer_action(color, give, get))
+        return ""
+
+    def suggest(self, color, text: str) -> str:
+        """A person suggests a change to the team plan they share with an LLM partner, who answers it (and
+        changes the plan if it agrees) at its next decision. Returns what went wrong, or "" if it was sent."""
+        person = self.people.get(color)
+        if person is None or not person.shares_plan or person.partner not in self.llm or self.view is None:
+            return "Suggestions go to an LLM partner, in 2 vs 2 games."
+        text = " ".join(str(text or "").split())[:400]
+        if not text:
+            return "Write a suggestion first."
+        person.saved.suggest(color, self.view.state.num_turns + 1, text)
+        return ""
+
+    def edit_plan(self, color, values: dict, base: dict) -> list[str]:
+        """Two people partnered together edit their team plan directly (with an LLM partner, a person
+        suggests changes instead). Only the fields they edited (those that differ from `base`, the plan
+        when they started editing) are written, so a field the partner changed in the meantime keeps the
+        partner's version. Returns the fields changed."""
+        person = self.people.get(color)
+        if person is None or not person.shares_plan or person.partner in self.llm or self.view is None:
+            return []
+        edits = {}
+        for key in person.saved.snapshot():
+            value = str(values.get(key) or "").strip()[:400]
+            if value != base.get(key, ""):
+                edits[key] = value
+        changed, _ = person.saved.rewrite(color, self.view.state.num_turns + 1, edits)
+        return changed
+
+    def _apply(self, action) -> None:
+        """Play a person's move, or a step the table takes for them. Only when no move is running."""
+        record = self.game.execute(action)
+        self.last_action = record.action if record is not None else action
+        self.view = self.game.copy()
+        self.version += 1
+
+    # ---- the loop ----
+
     async def tick(self) -> bool:
-        """Play one move. False if nothing was played or the game is over."""
+        """Play one move. False if nothing was played (the game is waiting on a person) or the game is over."""
         if self.game is None or self.finished or self.busy or self.error:
             return False
+        person = self.person_to_move()
+        if person is not None:
+            action = self.automatic_move(person, self.game)
+            if action is None:
+                return False  # the person decides, on the page
+            self._apply(action)
+            return not self.finished
         game, generation = self.game, self.generation
         self._ticking = game
         try:
@@ -121,13 +254,13 @@ class Table:
 
     async def play(self) -> None:
         generation = self.generation
-        while self.running and generation == self.generation:
-            if self.busy:  # a single step is still being decided
+        while self.running and generation == self.generation and not self.finished and not self.error:
+            if self.busy or self.waiting_for_person():  # a single step still being decided, or a person's turn
                 await asyncio.sleep(0.05)
                 continue
-            if not await self.tick():
-                break
-            await asyncio.sleep(self.delay)
+            for_person = self.person_to_move() is not None
+            if await self.tick() and not for_person:  # a person's automatic steps (a roll, a trade step) don't wait
+                await asyncio.sleep(self.delay)
         if generation == self.generation:
             self.running = False
             self.version += 1
