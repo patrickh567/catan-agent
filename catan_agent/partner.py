@@ -9,8 +9,9 @@ It runs in one of two modes:
   and sees what the person sees: view.py's public state plus the person's own cards.
 - teammate (2 vs 2 with an LLM player as the person's partner): it speaks as that partner, who plays
   its own seat at its own decisions outside the chat, shares the team plan with the person and edits it
-  from the chat. It sees what the partner sees, plus the person's cards and legal moves: while chat is
-  on, the person shares them with their partner (one way: the person still can't see the partner's).
+  from the chat. It sees what the partner sees, plus, if the person shares them (the viewer's "Teammate
+  sees my cards", on by default), the person's cards and legal moves. Without them it only advises: no
+  hand, no legal moves, no propose_moves. Separately, the person may see the partner's cards.
 Both are leak-tested. Each message also carries the events since the last one and game notes (a
 proposal was played or rejected), so the partner can notice when its plan stops making sense.
 """
@@ -40,6 +41,10 @@ COACH_SEES = {"seen": "the player's own cards only", "hidden": "every other play
 TEAMMATE_SEES = {
     "seen": "your own cards, plus {partner}'s cards and legal moves (they share them with you while you chat)",
     "hidden": "the opponents' hands",
+}
+TEAMMATE_HIDDEN_SEES = {  # the person keeps their cards hidden from the teammate (a setting in the viewer)
+    "seen": "your own cards only",
+    "hidden": "the other players' hands ({partner}'s included: they keep their cards to themselves)",
 }
 
 
@@ -75,7 +80,7 @@ COACH_PROMPT = """You are the strategy partner of {setting} "We" means the playe
 
 How you help:
 - Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots and roads by id and tiles by their letter (spot 12, road 12-13, tile E) and give the reason in pips, resources, ports or threats.
-- Point at the board with show_on_board whenever a location matters; the player sees your marks on a small board under your message.
+- Point at the board with show_on_board whenever a location matters; the player sees your marks on the main board, next to the chat.
 - You never move pieces yourself. When the player asks you to act, or it's their decision and you recommend a concrete move, call propose_moves with the ordered action ids. The player sees the moves drawn on the board with Confirm and Reject buttons, and nothing happens until they confirm. Only propose_moves puts a Confirm card in front of the player: never write that moves are set up or ready unless you called it in this message, and never say a move was made unless a game note says it was played.
 - Check a proposal with several builds or trades using analyze_actions first. A proposal ends at a roll or a development-card purchase, because what follows depends on the result. Include end_turn only if the player asked you to finish the turn.
 - Keep our shared plan current with update_plan. Each message lists what happened since we last talked: if that breaks the plan (a target spot was taken, the robber sits on our best tile, an opponent nears longest road or the win), say so plainly and update the plan.
@@ -93,13 +98,13 @@ TEAMMATE_PROMPT = """You are {mate}, playing Settlers of Catan 2 vs 2. Your part
 
 You have two jobs:
 - You play your own seat, {mate}, yourself: at your own decisions, outside this chat, you choose your moves and answer {person}'s trade offers. The game state lists your recent decisions. In chat you can explain them and say what you'll do next, but nothing you write here plays a move for {mate}, so never promise one.
-- You are also {person}'s agent. When they ask you to act, or it's their decision and you recommend a concrete move, call propose_moves with ordered action ids for {person}'s seat (never yours). {person} sees the moves drawn on the board in their color, with Confirm and Reject buttons, and nothing happens until they confirm. Only propose_moves puts a Confirm card in front of them: never write that moves are set up or ready unless you called it in this message, and never say a move was made unless a game note says it was played.
+- {agent_job}
 
 How you help:
-- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots and roads by id and tiles by their letter (spot 12, road 12-13, tile E) and give the reason in pips, resources, ports or threats.
-- Point at the board with show_on_board whenever a location matters: style suggest for {person}'s options, warn for threats or spots to avoid, mine for where you yourself ({mate}) mean to build. {person} sees your marks on a small board under your message.
-- The analysis tools look at {person}'s seat (their hand, production and reach), since that's the seat you propose for; your own cards are in the game state. Check a proposal with several builds or trades using analyze_actions first. A proposal ends at a roll or a development-card purchase, because what follows depends on the result. Include end_turn only if {person} asked you to finish the turn.
-- Trades happen only between you two. On {person}'s turn, after the roll, you can propose an offer for them to make you (offer:<give>><get>, at most {max_offers} per turn; analyze_actions checks it against your hand). You answer an offer at your own decision, outside chat, so say whether you'd take it but don't promise. To get cards from {person}, ask them to offer you a trade, or offer one on your own turn.
+- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). This chat is with {person}: call them "you", never "they" or "{person}". Name spots and roads by id and tiles by their letter (spot 12, road 12-13, tile E) and give the reason in pips, resources, ports or threats.
+- Point at the board with show_on_board whenever a location matters: style suggest for {person}'s options, warn for threats or spots to avoid, mine for where you yourself ({mate}) mean to build. {person} sees your marks on the main board, next to the chat.
+- {analysis_line}
+- Trades happen only between you two. {trades_line} You answer an offer at your own decision, outside chat, so say whether you'd take it but don't promise. To get cards from {person}, ask them to offer you a trade, or offer one on your own turn.
 - Keep the team plan current with update_plan. You both see it, and you follow it at your own decisions: your part (my_next, my_needs, my_spares) is what you commit to; record {person}'s part as they tell you. Each message lists what happened since you last talked: if that breaks the plan (a target spot was taken, the robber sits on our best tile, an opponent nears longest road or the win), say so plainly and update the plan.
 - {person} decides for their seat. If they want something you think is weak, say why once, then help them do it.
 - {sharing} Opponents' hands and development cards, the deck order and future dice are hidden: say you don't know rather than guessing, though you may reason from public events.
@@ -109,8 +114,44 @@ How you help:
 
 {action_ids}"""
 TEAMMATE_SHARING = "While chat is on, {person} shares their cards and legal moves with you; they can't see your cards."
-OPEN_HANDS_SHARING = ("While chat is on, {person} shares their cards and legal moves with you; with open hands they "
-                      "also see your resource cards.")
+SHARING = {  # (you see the person's cards, the person sees yours)
+    (True, False): TEAMMATE_SHARING,
+    (True, True): "While chat is on, {person} shares their cards and legal moves with you, and sees your cards.",
+    (False, False): "{person} keeps their cards and legal moves hidden from you, and can't see yours.",
+    (False, True): "{person} keeps their cards and legal moves hidden from you, but sees your cards.",
+}
+TEAMMATE_JOBS = {  # by whether the person shares their cards and legal moves with the teammate
+    True: {
+        "agent_job": "You are also {person}'s agent. When they ask you to act, or it's their decision and you "
+                     "recommend a concrete move, call propose_moves with ordered action ids for {person}'s seat (never "
+                     "yours). {person} sees the moves drawn on the board in their color, with Confirm and Reject "
+                     "buttons, and nothing happens until they confirm. Only propose_moves puts a Confirm card in "
+                     "front of them: never write that moves are set up or ready unless you called it in this message, "
+                     "and never say a move was made unless a game note says it was played.",
+        "analysis_line": "The analysis tools look at {person}'s seat (their hand, production and reach), since that's "
+                         "the seat you propose for; your own cards are in the game state. Check a proposal with "
+                         "several builds or trades using analyze_actions first. A proposal ends at a roll or a "
+                         "development-card purchase, because what follows depends on the result. Include end_turn "
+                         "only if {person} asked you to finish the turn.",
+        "trades_line": "On {person}'s turn, after the roll, you can propose an offer for them to make you "
+                       "(offer:<give>><get>, at most {max_offers} per turn; analyze_actions checks it against your "
+                       "hand).",
+    },
+    False: {
+        "agent_job": "You are also {person}'s adviser. They keep their cards and legal moves hidden from you (the "
+                     "switch \"{mate_name} sees my cards\" at the top of the chat is off), so you can't see their hand "
+                     "or propose moves for their seat: say what you'd do and why, and they make the moves themselves. "
+                     "If they ask what's in their hand, or ask you to make a move for them, say you can't see their "
+                     "cards, and that they can tell you their cards or turn that switch on so you can set moves up "
+                     "for them to confirm. They may tell you about their cards in the chat; work with what they say, "
+                     "and never say a move was made unless the events show it.",
+        "analysis_line": "The analysis tools look at {person}'s seat (their production, trade rates and reach, not "
+                         "their hand), since that's the seat you advise; your own cards are in the game state. When "
+                         "you suggest a build, name what it costs, since you can't see whether they can pay.",
+        "trades_line": "On {person}'s turn, after the roll, they can offer you a trade (at most {max_offers} per "
+                       "turn): suggest one that suits you both.",
+    },
+}
 
 STRATEGY = """Strategy basics (use them, but take the facts from the tools):
 - Production first: pips say how often a spot pays. A resource we don't produce yet is worth about 4 extra pips; a scarce resource (low board supply) a little more.
@@ -118,6 +159,7 @@ STRATEGY = """Strategy basics (use them, but take the facts from the tools):
 - Distance rule: a settlement makes every neighbouring spot unbuildable for everyone, for the rest of the game. So a road is worth the open spots one step past the spot it ends on, never that spot itself.
 - Setup: the second settlement should cover what the first lacks; a 2:1 port only pays if we produce that resource well.
 - Main game: take contested open spots before an opponent does; keep 7 cards or fewer when we can; put the robber on the leader's best tile, not on ours{robber_team}.
+- Development cards (buy_dev_card: 1 sheep, 1 wheat, 1 ore) are good when ore and wheat come in but settlement spots are scarce. Knights move the robber off our tiles and onto the leader's and count toward largest army (2 VP at 3+ knights played); a card can't be played the turn it was bought, only one per turn, and a knight may be played before rolling. Recommend buying or playing one when it beats the builds on offer.
 - Before you recommend a settlement spot or a road direction, call analyze_expansion in this message, and take pips, resources and which spots are open from its output or from show_on_board's results, not from memory of the board text. Code checks your reply against the game state before {player} sees it."""
 
 ACTION_IDS = ("Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, "
@@ -131,7 +173,9 @@ TEAM_ACTION_IDS = (" An offer to the partner: offer:<give>><get> (e.g. offer:1wo
 CHECK_IN = ("AUTOMATIC CHECK-IN ({player} didn't type anything): it's now {player}'s decision. Compare what "
             "changed since you last talked with the plan. If the decision is about where to build, call "
             "analyze_expansion first. Then in 2-4 sentences say whether the plan still holds (update it if not) and "
-            "what to do now; if one move is clearly right, propose it.")
+            "what to do now{propose}.")
+PROPOSE_NOW = {True: "; if one move is clearly right, propose it",  # by whether the partner sees the person's cards
+               False: " (their cards are hidden from you, so say what you'd do and what it costs)"}
 
 # A reply that says moves are waiting for confirmation, when no proposal was made (checked in code).
 CLAIMS_PROPOSAL = re.compile(
@@ -141,6 +185,38 @@ CLAIMS_PROPOSAL = re.compile(
 UNBACKED_CLAIM = ("Check: your reply says moves are ready to confirm, but you didn't call propose_moves, so the "
                   "player sees no Confirm button. Call propose_moves now, then reply; or, if you shouldn't propose, "
                   "rewrite the reply without that claim.")
+
+# The person asks the partner to make their move ("do it for me", "do what you recommend"), checked in code:
+# the partner can only answer with a proposal they confirm, or, with their cards hidden, by saying how to share.
+ACT_REQUEST = re.compile(
+    r"\b(?:do|play|make|take|place|build|handle|set)\b[^.?!\n]{0,40}?\b(?:for me|on my behalf)\b|\bon my behalf\b"
+    r"|\bdo (?:it|that|this|so|the (?:move|moves|action|thing)|my (?:turn|move|moves)"
+    r"|what you (?:recommend|recommended|suggest|suggested|said|proposed|think|would))\b"
+    r"|\bgo ahead\b|\bjust do\b|\byou do it\b"
+    r"|\bset (?:it|that|this|them|those|everything|my moves?|the moves?) up\b|\bset up (?:my|the|that|this|those|it)\b"
+    r"|\b(?:make|play) (?:it|that|those|them|the move|my move|my moves|the moves)\s*(?:for me|now|please)?\s*[.!]?$"
+    r"|\btake my turn\b|\bpropose (?:it|that|the move|my moves?)\b",
+    re.IGNORECASE)
+# The person asks about their own cards.
+OWN_HAND = re.compile(r"\b(?:my (?:cards|hand|resources|dev(?:elopment)? cards)|do i (?:have|hold)|i'?ve got|can i "
+                      r"(?:afford|pay|build))\b", re.IGNORECASE)
+ACT_NOTE = ("NOTE FROM THE APP: {person} is asking you to make the move for them. Call propose_moves with the move "
+            "you recommend: they see it on the board with Confirm and Reject, and nothing plays until they confirm. "
+            "Don't tell them to make it themselves.")
+ACT_UNANSWERED = ("Check: {person} asked you to make the move for them, but you didn't call propose_moves, so they "
+                  "see no Confirm button. Call propose_moves now with the move you recommend, then reply in a "
+                  "sentence; if no move should be made, say why.")
+SHARE_NOTE = ("NOTE FROM THE APP: {person} is asking {what}, but their cards and legal moves are hidden from you. "
+              "Don't guess their hand or claim to act. Tell them, as \"you\", that you can't see their cards, and "
+              "that if they turn on \"{mate_name} sees my cards\" at the top of the chat you can {then}; or they can "
+              "{instead}. Then say {advice}.")
+SHARE_ASKS = {
+    "act": {"what": "you to make a move for them", "then": "set the move up for them to confirm",
+            "instead": "make it themselves", "advice": "which move you'd make and what it costs"},
+    "hand": {"what": "about their own cards", "then": "read their hand directly",
+             "instead": "tell you what they hold", "advice": "what you'd do with the cards they might have"},
+}
+SWITCH_MENTION = re.compile(r"sees? my cards|share (?:your|their) cards|turn (?:on|that) (?:the )?switch", re.IGNORECASE)
 
 # A reply that points the player at a spot nobody can ever settle (checked in code against the game state,
 # counting the settlements in our own proposal).
@@ -173,7 +249,7 @@ STYLES = {
 def show_on_board_tool(styles=("suggest", "warn")) -> dict:
     return _tool(
         "show_on_board",
-        "Draw marks on a small copy of the board under your message. Use it whenever a location matters. "
+        "Draw marks on the main board, next to the chat. Use it whenever a location matters. "
         "No effect on the game. Call it again to add marks in another style.",
         {
             "spots": {"type": "array", "items": {"type": "integer"}, "description": "Spot ids to circle."},
@@ -201,7 +277,8 @@ UPDATE_PLAN = _tool(
     "update_plan",
     "Save our shared plan, shown to the player above the chat. Pass \"\" for a field to keep it.",
     {
-        "objective": {"type": "string", "description": "What we're working toward over the next few turns."},
+        "objective": {"type": "string", "description": "What we're working toward over the next few turns, in 10 "
+                                                       "words or fewer: the headline shown above the chat."},
         "why": {"type": "string", "description": "The facts behind it."},
         "reconsider_if": {"type": "string", "description": "What would make us change it."},
     },
@@ -214,7 +291,8 @@ TEAM_UPDATE_PLAN = _tool(  # teammate mode, structured team plan: the same parts
     "fields whose content has changed, in a few words each; \"\" keeps a field.",
     {
         "strategy": {"type": "string", "description": "Team part: which of you goes for the win, and how the other "
-                                                      "helps."},
+                                                      "helps, in 10 words or fewer: the headline shown above the "
+                                                      "chat."},
         "threats": {"type": "string", "description": "Team part: the opponent closest to winning, and how you slow "
                                                      "them."},
         **{f"my_{part}": {"type": "string", "description": f"Your part: your {text}."}
@@ -226,9 +304,23 @@ TEAM_UPDATE_PLAN = _tool(  # teammate mode, structured team plan: the same parts
 FREE_TEAM_UPDATE_PLAN = _tool(  # teammate mode, a free-text team plan
     "update_plan",
     "Rewrite the team plan you and your partner both see (and you follow at your own decisions). \"\" keeps a field.",
-    {key: {"type": "string", "description": key.replace("_", " ")} for key in PLAN_FIELDS},
+    {key: {"type": "string", "description": key.replace("_", " ") + (", in 10 words or fewer: the headline shown "
+                                                                     "above the chat" if key == "objective" else "")}
+     for key in PLAN_FIELDS},
 )
 TOOLS = [ANALYZE_RESOURCES, ANALYZE_EXPANSION, ANALYZE_ACTIONS, SHOW_ON_BOARD, PROPOSE_MOVES, UPDATE_PLAN]
+ANALYZE_PRODUCTION = _tool(  # teammate mode, when the person keeps their cards hidden from it
+    "analyze_resources",
+    "Expected production per resource and the bank trade rates (from ports). The hand itself is hidden from you. "
+    "No side effects.",
+)
+
+
+def public_resources(game, color) -> dict:
+    """analyze_resources without the hand or anything worked out from it."""
+    full = analyze_resources(game, color)
+    return {"hand": "hidden from you (they may tell you about it in the chat)",
+            **{k: full[k] for k in ("production_per_roll", "production_per_round_of_4_rolls", "trade_rates")}}
 
 
 @dataclass(frozen=True)
@@ -257,6 +349,7 @@ class Reply:
     marks: list[dict] = field(default_factory=list)
     proposal: Proposal | None = None
     plan_changed: bool = False
+    ask_share: bool = False  # cards hidden, and the reply asks the person to share them: the page offers a button
     tools: list[str] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
     seconds: float = 0.0
@@ -368,26 +461,32 @@ POINT_NAMES = {"setup": "setup", "discard": "discard", "pre_roll": "before rolli
                "off_turn": "answering an offer"}
 
 
-def for_person(tool: dict) -> dict:
+def for_person(tool: dict, proposes: bool = True) -> dict:
     """An analysis tool as the teammate sees it: it looks at the person's seat, not the teammate's."""
-    return {**tool, "description": "About your partner's seat (the one you propose moves for), not yours. "
-                                   + tool["description"]}
+    job = "the one you propose moves for" if proposes else "the one you advise"
+    return {**tool, "description": f"About your partner's seat ({job}), not yours. " + tool["description"]}
 
 
 class PartnerAgent:
     """One chat partner per game, for the person in seat `color`. respond() runs in a worker thread on a
     frozen copy of the game. In 2 vs 2 games `partner` is the other seat of the person's team and `member`
     the person's PersonPlayer (their trade offers and team plan). With `teammate`, the LLM player in that
-    seat, the chat speaks as that player (teammate mode); otherwise it coaches the person's side."""
+    seat, the chat speaks as that player (teammate mode); otherwise it coaches the person's side.
+
+    Teammate mode only: `sees_person_hand` says whether the person shares their cards and legal moves
+    with the teammate (if not, it advises and can't propose moves); `person_sees_partner` whether the
+    person sees the teammate's cards. Both can change during a game (PartnerChat.set_sharing)."""
 
     def __init__(self, color, model: str | None = None, effort: str = "low", responder=respond,
                  budget: PartnerBudget | None = None, vps_to_win: int = 10, partner=None, member=None,
-                 teammate=None):
+                 teammate=None, sees_person_hand: bool = True, person_sees_partner: bool = False):
         self.color = color
         self.partner = partner
         self.member = member
         self.teammate = teammate
         self.teammate_mode = teammate is not None and member is not None and member.shares_plan
+        self.sees_person_hand = sees_person_hand or not self.teammate_mode  # a coach is on the person's side
+        self.person_sees_partner = person_sees_partner and self.teammate_mode
         self.speaker = partner if self.teammate_mode else color  # who "you" is in what the model reads
         self.model = model or MODELS[0]
         self.effort = effort
@@ -408,12 +507,23 @@ class PartnerAgent:
         self.stats = Counter()
         self.current: list[str] | None = None  # tools used by the message being answered (read by the page)
         self.board_text = ""
-        if self.teammate_mode:
-            self.tools = [*map(for_person, (ANALYZE_RESOURCES, ANALYZE_EXPANSION, ANALYZE_ACTIONS)),
-                          ANALYZE_THREATS, show_on_board_tool(("suggest", "warn", "mine")), PROPOSE_MOVES,
-                          TEAM_UPDATE_PLAN if member.structured else FREE_TEAM_UPDATE_PLAN]
-        else:
-            self.tools = [*TOOLS[:3], *([ANALYZE_THREATS] if partner is not None else []), *TOOLS[3:]]
+
+    @property
+    def tools(self) -> list[dict]:
+        if not self.teammate_mode:
+            return [*TOOLS[:3], *([ANALYZE_THREATS] if self.partner is not None else []), *TOOLS[3:]]
+        board = show_on_board_tool(("suggest", "warn", "mine"))
+        plan = TEAM_UPDATE_PLAN if self.member.structured else FREE_TEAM_UPDATE_PLAN
+        if self.sees_person_hand:
+            return [*map(for_person, (ANALYZE_RESOURCES, ANALYZE_EXPANSION, ANALYZE_ACTIONS)), ANALYZE_THREATS,
+                    board, PROPOSE_MOVES, plan]
+        return [*(for_person(t, proposes=False) for t in (ANALYZE_PRODUCTION, ANALYZE_EXPANSION)), ANALYZE_THREATS,
+                board, plan]
+
+    @property
+    def advises_only(self) -> bool:
+        """Teammate mode with the person's cards hidden: it can't see their hand or propose their moves."""
+        return self.teammate_mode and not self.sees_person_hand
 
     # ---- what the model sees ----
     def system(self, game) -> str:
@@ -423,11 +533,14 @@ class PartnerAgent:
         ids = ACTION_IDS + (TEAM_ACTION_IDS if mate is not None else "")
         if self.teammate_mode:
             others = " and ".join(c.value for c in game.state.colors if c not in (person, mate))
-            sharing = OPEN_HANDS_SHARING if self.teammate.open_hands else TEAMMATE_SHARING
+            sees, shown = self.sees_person_hand, self.person_sees_partner or self.teammate.open_hands
+            values = {"person": person.value, "mate": mate.value, "max_offers": MAX_OFFERS,
+                      "mate_name": mate.value.title()}
             text = TEAMMATE_PROMPT.format(
                 mate=mate.value, person=person.value, opponents=others, vps=game.vps_to_win,
-                rules=rules_text(game, mate, person, TEAMMATE_SEES), max_offers=MAX_OFFERS,
-                sharing=sharing.format(person=person.value),
+                rules=rules_text(game, mate, person, TEAMMATE_SEES if sees else TEAMMATE_HIDDEN_SEES),
+                max_offers=MAX_OFFERS, sharing=SHARING[sees, shown].format(**values),
+                **{slot: line.format(**values) for slot, line in TEAMMATE_JOBS[sees].items()},
                 strategy=STRATEGY.format(robber_team=f", nor on {person.value}'s", player=person.value),
                 action_ids=ids)
         else:
@@ -481,10 +594,11 @@ class PartnerAgent:
                 label = self.plan_label()
                 self.plan_base = dict(self.saved.fields)
             block = structured_plan_text(label, self.plan_base, mate, person) if self.member.structured else None
-            view = player_view(game, mate, self.plan_base, person, label, partner_hand=hand(game, person),
-                               plan_block=block)
-            parts = [view + f"\nYour partner {person.value}'s development cards: "
-                     + (", ".join(dev_cards(game, person)) or "none")]
+            sees = self.sees_person_hand
+            view = player_view(game, mate, self.plan_base, person, label, plan_block=block,
+                               partner_hand=hand(game, person) if sees else None)
+            parts = [view + (f"\nYour partner {person.value}'s development cards: "
+                             + (", ".join(dev_cards(game, person)) or "none") if sees else "")]
             mine = self.own_decisions()
             parts.append("YOUR OWN RECENT DECISIONS (as " + mate.value + "):\n"
                          + ("\n".join(f"- {line}" for line in mine) if mine else "- none yet"))
@@ -496,7 +610,11 @@ class PartnerAgent:
             parts.append("GAME NOTES:\n" + "\n".join(f"- {n}" for n in self.notes))
         if self.proposal and self.proposal.status == "pending":
             parts.append(f"Your proposal #{self.proposal.id} is still waiting for {self.whom}: {self.proposal.steps}")
-        if my_decision(game, person):
+        if my_decision(game, person) and self.advises_only:
+            kind = decision_point(game, person)[0]
+            parts.append(f"{person.value}'s DECISION ({POINT_NAMES.get(kind, kind)}): they keep their cards and "
+                         "legal moves hidden from you, so advise them; you can't propose moves for their seat.")
+        elif my_decision(game, person):
             text = decision_text(game, person, game.playable_actions, partner=mate, offers_left=offers)
             if self.teammate_mode:
                 text = (f"{person.value}'s DECISION (in this block \"you\" means {person.value}; propose moves only "
@@ -575,8 +693,10 @@ class PartnerAgent:
         return result
 
     def _legal(self, game) -> dict:
-        """The person's legal moves by id; empty when it isn't their decision."""
-        return {action_id(game, a): a for a in game.playable_actions} if my_decision(game, self.color) else {}
+        """The person's legal moves by id; empty when it isn't their decision, or they keep them hidden."""
+        if self.advises_only or not my_decision(game, self.color):
+            return {}
+        return {action_id(game, a): a for a in game.playable_actions}
 
     def _makeable_offer(self, game, aid: str) -> bool:
         """Whether `aid` is a trade offer the person could make their partner right now."""
@@ -595,6 +715,11 @@ class PartnerAgent:
     def _propose(self, game, args: dict, reply: Reply) -> dict:
         if reply.proposal is not None:
             return {"error": "You already proposed moves in this message."}
+        if self.advises_only:
+            return {"error": f"{self.whom} keeps their cards and legal moves hidden from you, so you can't propose "
+                             f"moves for their seat. Say what you'd do instead, and that if they turn on "
+                             f"\"{self.partner.value.title()} sees my cards\" at the top of the chat you can set "
+                             "moves up for them to confirm."}
         if not my_decision(game, self.color):
             mover = game.state.current_color()
             if self.teammate_mode and mover == self.partner:
@@ -704,25 +829,39 @@ class PartnerAgent:
             reply.error = "game budget"
             self.current = None
             return reply
+        propose = PROPOSE_NOW[self.sees_person_hand]
         if self.teammate_mode:
-            ask = CHECK_IN.format(player=self.whom) if auto else f"{self.whom} (your partner): {message.strip()[:2000]}"
+            ask = (CHECK_IN.format(player=self.whom, propose=propose) if auto
+                   else f"{self.whom} (your partner): {message.strip()[:2000]}")
         else:
-            ask = CHECK_IN.format(player="the player") if auto else f"PLAYER: {message.strip()[:2000]}"
-        items = [{"role": "system", "content": self.system(game)}, *self.history[-12:],
-                 {"role": "user", "content": self.context(game) + "\n\n" + ask}]
+            ask = CHECK_IN.format(player="the player", propose=propose) if auto else f"PLAYER: {message.strip()[:2000]}"
         legal = self._legal(game)
         person, mate = self.color, self.partner
+        acting = not auto and bool(ACT_REQUEST.search(message))
+        hand_question = not auto and bool(OWN_HAND.search(message))
+        note = ""
+        if self.advises_only and (acting or hand_question):
+            reply.ask_share = True
+            note = SHARE_NOTE.format(person=self.whom, mate_name=mate.value.title(),
+                                     **SHARE_ASKS["act" if acting else "hand"])
+        elif acting and legal:
+            note = ACT_NOTE.format(person=self.whom)
+        items = [{"role": "system", "content": self.system(game)}, *self.history[-12:],
+                 {"role": "user", "content": self.context(game) + "\n\n" + ask + (f"\n\n{note}" if note else "")}]
         analyses = {
             "analyze_resources": lambda args: analyze_resources(game, person),
             "analyze_expansion": lambda args: (analyze_setup(game, person) if game.state.is_initial_build_phase
                                                else analyze_expansion(game, person, partner=mate)),
             "analyze_actions": lambda args: self._check(game, args.get("actions") or [], legal),
         }
+        if self.advises_only:  # nothing that reads the person's hand or legal moves
+            analyses["analyze_resources"] = lambda args: public_resources(game, person)
+            del analyses["analyze_actions"]
         if mate is not None:
             analyses["analyze_threats"] = lambda args: analyze_threats(game, person, partner=mate)
         own = "your" if self.teammate_mode else "our"
         calls = analysis_calls = 0
-        checked = fact_checked = False
+        checked = fact_checked = act_checked = False
         try:
             while calls < self.budget.model_calls:
                 last = calls == self.budget.model_calls - 1
@@ -743,6 +882,11 @@ class PartnerAgent:
                         checked = True  # the reply promises a Confirm card that doesn't exist: one retry
                         self.stats["unbacked_claims"] += 1
                         items.append({"role": "user", "content": UNBACKED_CLAIM})
+                        continue
+                    if reply.proposal is None and acting and legal and not act_checked and not last:
+                        act_checked = True  # asked to make the move, answered without a Confirm card: one retry
+                        self.stats["unanswered_acts"] += 1
+                        items.append({"role": "user", "content": ACT_UNANSWERED.format(person=self.whom)})
                         continue
                     problems, keep = check_reply(game, self.speaker, text, reply.marks,
                                                  planned_settlements(reply.proposal, self.proposal), own)
@@ -782,6 +926,8 @@ class PartnerAgent:
             reply.text = (f"Sorry, I couldn't reach the model ({reply.error})." if reply.error else
                           "I ran out of steps before writing a reply; the board marks and any proposal above "
                           "still stand. Ask me again if you want the reasoning.")
+        if self.advises_only and SWITCH_MENTION.search(reply.text):
+            reply.ask_share = True
         # The conversation as later messages see it: plain text, plus what this message did.
         did = []
         if reply.proposal:

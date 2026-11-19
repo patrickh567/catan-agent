@@ -19,7 +19,8 @@ from catan_agent.analysis import VARIETY_PIPS, analyze_setup, hand
 from catan_agent.boardinfo import node_pips, node_tiles
 from catan_agent.boardsvg import PICK_EVENT, PLAYER_FILL, render_board
 from catan_agent.fake_llm import FakePartner, FakeResponse
-from catan_agent.partner import TEAMMATE_SHARING, UNBACKED_CLAIM, PartnerAgent, proposal_marks
+from catan_agent.partner import (ACT_NOTE, ACT_REQUEST, ACT_UNANSWERED, TEAMMATE_SHARING, UNBACKED_CLAIM,
+                                 PartnerAgent, proposal_marks)
 from catan_agent.play import preset
 from catan_agent.table import HUMAN, Seat, Table
 
@@ -137,7 +138,9 @@ def test_nothing_is_played_until_the_person_confirms():
         before = len(table.game.state.action_records)
         entry = await chat.ask("Place my settlement for me")
         proposal = entry["proposal"]
-        assert proposal.status == "pending" and entry["proposal_svg"].count('class="mark ghost"') == 1
+        board = render_board(table.view, marks=proposal.marks, show_ids=True, me=RED)
+        assert proposal.status == "pending" and board.count('class="mark ghost"') == 1
+        assert "svg" not in entry and "proposal_svg" not in entry  # drawn on the main board, not in the chat
         assert len(table.game.state.action_records) == before  # proposing changed nothing
         chat.reject(proposal.id)
         assert proposal.status == "rejected" and len(table.game.state.action_records) == before
@@ -221,6 +224,75 @@ def test_a_reply_that_promises_a_confirm_card_must_make_one():
     honest = Scripted("Spot 8 looks best; want me to propose it?")
     reply = PartnerAgent(game.state.current_color(), model="offline", responder=honest).respond(game, "where?")
     assert len(honest.seen) == 1 and reply.proposal is None
+
+
+def user_text(seen: dict) -> str:
+    return next(i["content"] for i in reversed(seen["input"]) if isinstance(i, dict) and i.get("role") == "user")
+
+
+@pytest.mark.parametrize("message, acting", [
+    ("do what you recommend", True), ("ok, do it", True), ("can you do it for me?", True), ("go ahead", True),
+    ("set up my moves", True), ("place it for me please", True), ("make the move", True), ("Do my turn", True),
+    ("what should I do?", False), ("where should I settle?", False), ("how do I play a knight?", False),
+    ("is that good for me?", False), ("what are you building next?", False),
+])
+def test_requests_to_make_the_move_are_recognised(message, acting):
+    assert bool(ACT_REQUEST.search(message)) == acting
+
+
+def test_asked_to_make_the_move_the_partner_answers_with_a_confirm_card():
+    """The bug in the screenshot: "do what you recommend" got "you'll have to place it yourself". Asked to act
+    on the person's decision, the partner is told to propose, and asked once more if it doesn't."""
+    game = setup_game()
+    me = game.state.current_color()
+    legal = sorted(action_id(game, a) for a in game.playable_actions)
+    responder = Scripted("Spot 8 is best; you'll need to place it from your seat.",
+                         [("propose_moves", {"actions": [legal[0]], "summary": ""})],
+                         "Set up spot 8 for you: confirm it.")
+    partner = PartnerAgent(me, model="offline", responder=responder)
+    before = len(game.state.action_records)
+    reply = partner.respond(game, "do what you recommend")
+    assert ACT_NOTE.format(person="the player") in user_text(responder.seen[0])
+    assert user_text(responder.seen[1]) == ACT_UNANSWERED.format(person="the player")
+    assert reply.proposal.steps == [legal[0]] and partner.stats["unanswered_acts"] == 1
+    assert reply.proposal.status == "pending" and len(game.state.action_records) == before  # nothing played
+
+    other = Scripted("Spot 8: 11 pips and the only brick.")
+    reply = PartnerAgent(me, model="offline", responder=other).respond(game, "where should I settle?")
+    assert len(other.seen) == 1 and "NOTE FROM THE APP" not in user_text(other.seen[0]) and reply.proposal is None
+
+
+def test_with_cards_hidden_asked_to_act_or_about_their_hand_the_teammate_asks_the_person_to_share():
+    table = teammate_table()
+    chat, mate = table.chat, mate_of(table, RED)
+    switch = f'"{mate.value.title()} sees my cards"'
+    table.set_hand_sharing(share_hand=False)
+    asyncio.run(until_person(table))
+    agent = chat.agent
+    for message, asked in (("do it for me", "you to make a move for them"),
+                           ("how many brick do I have?", "about their own cards")):
+        agent.responder = responder = Scripted("I can't see your cards.")
+        reply = agent.respond(table.view, message)
+        text = user_text(responder.seen[0])
+        assert f"{RED.value} is asking {asked}" in text and switch in text
+        assert reply.ask_share and reply.proposal is None and len(responder.seen) == 1  # no proposal to retry for
+    agent.responder = Scripted("Blue is two roads from spot 30.")
+    assert not agent.respond(table.view, "what is Blue up to?").ask_share
+    agent.responder = Scripted(f"Turn on {switch} and I'll set it up.")
+    assert agent.respond(table.view, "thoughts?").ask_share  # it brought the switch up itself
+
+    async def scenario():
+        entry = await chat.ask("set up my moves")
+        assert entry["ask_share"] and entry.get("proposal") is None
+
+    agent.responder = FakePartner()
+    asyncio.run(scenario())
+    table.set_hand_sharing(share_hand=True)
+    agent.responder = responder = Scripted([("propose_moves", {"actions": [sorted(table.person_choices())[0]],
+                                                               "summary": ""})], "Confirm it.")
+    reply = agent.respond(table.view, "do it for me")
+    assert not reply.ask_share and reply.proposal is not None
+    assert ACT_NOTE.format(person=RED.value) in user_text(responder.seen[0])
 
 
 def blocked_pair(game):
@@ -459,7 +531,8 @@ def test_the_teammate_proposes_for_the_persons_seat_and_plays_its_own_seat_outsi
         entry = await chat.ask("Set up my moves for this turn")
         proposal = entry["proposal"]
         assert proposal.status == "pending" and proposal.steps[0] in table.person_choices()
-        assert f'fill="{PLAYER_FILL[RED.value]}" fill-opacity="0.55"' in entry["proposal_svg"]
+        board = render_board(table.view, marks=proposal.marks, me=RED, mate=mate)
+        assert f'fill="{PLAYER_FILL[RED.value]}" fill-opacity="0.55"' in board
         assert not table.view.state.action_records  # nothing played yet
         assert entry["plan_changed"] and (saved.history[-1]["by"], saved.history[-1]["via"]) == (mate, "chat")
 
@@ -575,6 +648,99 @@ def test_hidden_information_never_changes_what_the_teammate_sees():
             teammate.messages(game, game.playable_actions, "")
 
 
+def collect_views(table: Table, count: int, every: int = 7) -> list:
+    """Every `every`-th position of the game, played on with simple_policy, until there are `count`."""
+    snaps, last = [], {"view": None, "moves": 0}
+
+    def collect(t) -> bool:
+        if t.view is not last["view"]:
+            last["view"], last["moves"] = t.view, last["moves"] + 1
+            if last["moves"] % every == 0:
+                snaps.append(t.view)
+        return len(snaps) >= count
+
+    asyncio.run(play_until(table, collect))
+    return snaps
+
+
+EVERY_TOOL = [("analyze_resources", {}), ("analyze_expansion", {}), ("analyze_threats", {}),
+              ("analyze_actions", {"actions": ["end_turn"]}), ("propose_moves", {"actions": ["end_turn"], "summary": ""}),
+              ("show_on_board", {"tiles": ["A"]})]
+
+
+def test_with_the_persons_cards_hidden_the_teammate_sees_only_public_information_and_advises():
+    """Card sharing off: everything the teammate reads, in the chat (prompt, context, every tool's result) and
+    at its own seat, stays the same when the person's cards, development cards and private events change."""
+    random.seed(3)  # the offline opponents draw from the shared random, so earlier tests would change this game
+    table = teammate_table(seed=3)
+    chat, mate = table.chat, mate_of(table, RED)
+    agent, teammate = chat.agent, chat.teammate
+    table.set_hand_sharing(share_hand=False)
+    assert agent.advises_only and not teammate.sees_partner_hand and not table.shown_partner(mate)
+    assert {"propose_moves", "analyze_actions"}.isdisjoint(t["name"] for t in agent.tools)
+    assert TEAMMATE_SHARING.format(person=RED.value) not in agent.system(table.view)
+    assert "your own cards only" in teammate.system_prompt and "shares them with you" not in teammate.system_prompt
+    assert f"Your cards are hidden from {mate.value.title()}, so it advises" in chat.feed[-1]["text"]
+    for text in (agent.system(table.view), agent.context(table.view), teammate.system_prompt):
+        assert not PLACEHOLDER.search(text)
+
+    def heard(game) -> tuple[str, list]:
+        """All the model reads during one chat message that calls every tool; the chat is left as it was."""
+        saved = agent.history[:], agent.notes[:], agent.seen, agent.stats.copy()
+        agent.responder = responder = Scripted(EVERY_TOOL, "ok")
+        reply = agent.respond(game, "What should I do?")
+        agent.history, agent.notes, agent.seen, agent.stats = saved
+        assert reply.proposal is None
+        return json.dumps(responder.seen[-1]["input"], default=str), tool_outputs(responder)
+
+    rng = random.Random(4)
+    decisions = 0
+    for game in collect_views(table, 20):
+        agent.seen = max(0, len(game.state.action_records) - 20)
+        twin = hide_differently(game, mate, rng)  # the person's hidden information changes too
+        text, outputs = heard(game)
+        assert heard(twin)[0] == text
+        assert "Legal actions right now" not in text and f"Your partner {RED.value}'s hand" not in text
+        assert outputs[3]["error"] == "Unknown tool analyze_actions."
+        assert "keeps their cards and legal moves hidden from you" in outputs[4]["error"]
+        assert teammate.messages(twin, twin.playable_actions, "") == teammate.messages(game, game.playable_actions, "")
+        decisions += game.state.current_color() == RED
+    assert decisions >= 3  # some positions were the person's decisions, where proposing is refused
+
+    table.set_hand_sharing(share_hand=True)  # back on: the check above would notice the person's cards
+    assert not agent.advises_only and teammate.sees_partner_hand and "propose_moves" in [t["name"] for t in agent.tools]
+    assert TEAMMATE_SHARING.format(person=RED.value) in agent.system(table.view)
+    assert any(agent.context(hide_differently(g, mate, rng)) != agent.context(g) for g in collect_views(table, 5))
+
+
+def test_card_sharing_can_change_mid_game_and_carries_over_to_new_games():
+    table = teammate_table()
+    chat, mate = table.chat, mate_of(table, RED)
+    Mate = mate.value.title()
+
+    async def scenario():
+        await until_person(table)
+        proposal = (await chat.ask("Place my settlement for me"))["proposal"]
+        assert proposal.status == "pending"
+        table.set_hand_sharing(share_hand=False, see_partner_hand=True)
+        assert proposal.status == "expired"  # a proposal made with the person's cards can't be confirmed
+        assert await chat.confirm(proposal.id) == "That proposal is no longer pending."
+        assert chat.agent.notes[-2].startswith(f"{RED.value} now keeps their cards and legal moves hidden")
+        assert chat.agent.notes[-1] == f"{RED.value} now sees your cards."
+        assert chat.feed[-1]["text"].startswith("Card sharing changed.") and "you see its cards" in chat.feed[-1]["text"]
+        assert table.shown_partner(mate) and not table.shown_partner(RED)
+        assert f"and {RED.value} sees yours on their screen" in chat.teammate.system_prompt
+        assert "sees your cards" in chat.agent.system(table.view)
+
+    asyncio.run(scenario())
+    table.new_game()
+    agent = table.chat.agent
+    assert (agent.sees_person_hand, agent.person_sees_partner) == (False, True)
+    assert f"Your cards are hidden from {Mate}" in table.chat.feed[0]["text"]
+    table.set_hand_sharing(see_partner_hand=False)
+    assert "its cards are hidden from you too" in table.chat.feed[-1]["text"] and not table.shown_partner(mate)
+
+
 def test_the_play_shortcut_seats_the_person_with_the_chat_on():
     table = Table()
     preset(table, teams=True, offline=True)
@@ -590,3 +756,20 @@ def test_the_play_shortcut_seats_the_person_with_the_chat_on():
     live = Table()
     preset(live, teams=True)
     assert live.labels[mate_of(live, you)] == "Agent (LLM)" and not live.chat_offline() and live.uses_api()
+
+
+def test_a_person_seated_alone_gets_the_chat_without_turning_it_on():
+    table = Table()
+    table.seats[0].kind, table.seats[2].kind, table.teams = HUMAN, "Agent (LLM)", True
+    table.new_game()
+    assert table.chat is not None and table.chat.mate == table.seats[2].color and not table.chat_offline()
+
+    coach = Table()
+    coach.seats[0].kind = HUMAN
+    coach.new_game()  # only bots besides the person: the free offline coach
+    assert coach.chat is not None and coach.chat.mate is None and not coach.uses_api()
+
+    two = Table()
+    two.seats[0].kind = two.seats[1].kind = HUMAN
+    two.new_game()
+    assert two.chat is None

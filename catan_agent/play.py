@@ -15,7 +15,7 @@ import argparse
 from nicegui import app
 
 from . import viewer
-from .table import HUMAN, Table
+from .table import HUMAN, OFFLINE_CHAT, Table
 
 
 def preset(table: Table, teams: bool = False, offline: bool = False) -> None:
@@ -27,7 +27,7 @@ def preset(table: Table, teams: bool = False, offline: bool = False) -> None:
         mate = next(c for c in table.team(you.color) if c != you.color)
         next(s for s in table.seats if s.color == mate).kind = \
             "Agent (offline stand-in)" if offline else "Agent (LLM)"
-    table.chat_kind = "Offline stand-in (free)" if offline else "LLM"
+    table.chat_kind = OFFLINE_CHAT if offline else "LLM"
     table.new_game()
 
 

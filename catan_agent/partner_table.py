@@ -18,7 +18,6 @@ from catanatron.models.enums import ActionPrompt
 
 from .actions import action_id, parse_id
 from .analysis import hand
-from .boardsvg import render_board
 from .partner import POINT_NAMES, PartnerAgent
 from .view import decision_point
 
@@ -49,11 +48,10 @@ class PartnerChat:
         seat = lambda c: f"{c.value.title()} (seat {colors.index(c) + 1})"  # noqa: E731
         points = f"first to {self.table.vps_to_win} points wins"
         if self.mate is not None:
+            mate = self.mate.value.title()
             text = (f"New game. You are {seat(self.person)}; your partner is {seat(self.mate)}, an LLM agent that "
                     f"plays its own seat. Your team wins when either of you reaches {self.table.vps_to_win} points. "
-                    f"Chat with {self.mate.value.title()} about the plan, or ask it to propose moves for your seat: "
-                    "they're drawn in your color and played only when you press Confirm. While chat is on, "
-                    f"{self.mate.value.title()} sees your cards; you don't see theirs.")
+                    + self._sharing_text())
         elif self.agent.partner is not None:
             text = (f"New game. You are {seat(self.person)}, {points} for your team. Your teammate "
                     f"{seat(self.agent.partner)} plays on its own and can't read this chat; the chat partner here is "
@@ -62,6 +60,41 @@ class PartnerChat:
             text = (f"New game. You are {seat(self.person)}; {points}. Ask your partner anything, or click a "
                     "highlighted spot to move.")
         self.post("system", text)
+
+    def _sharing_text(self) -> str:
+        """Teammate mode: what the person and their teammate see of each other's cards, and what that allows."""
+        mate, agent = self.mate.value.title(), self.agent
+        if agent.sees_person_hand:
+            return (f"Chat with {mate} about the plan, or ask it to propose moves for your seat: they're drawn in "
+                    f"your color and played only when you press Confirm. While chat is on, {mate} sees your cards"
+                    + (", and you see theirs." if agent.person_sees_partner else "; you don't see theirs."))
+        return (f"Chat with {mate} about the plan and your moves. Your cards are hidden from {mate}, so it advises "
+                "and you make the moves; " + ("you see its cards." if agent.person_sees_partner
+                                              else "its cards are hidden from you too."))
+
+    def set_sharing(self, sees_hand: bool, shown_hand: bool) -> None:
+        """Teammate mode: the person changed what they and their teammate see of each other's cards. It holds
+        from the teammate's next message or decision on (one already in progress keeps what it read), and
+        earlier chat lines may still mention cards."""
+        agent = self.agent
+        if not agent.teammate_mode or (sees_hand, shown_hand) == (agent.sees_person_hand, agent.person_sees_partner):
+            return
+        person, mate = self.person.value, self.mate.value.title()
+        if sees_hand != agent.sees_person_hand:
+            if sees_hand:
+                agent.note(f"{person} now shares their cards and legal moves with you, so you can propose moves for "
+                           "their seat again.")
+            else:
+                p = agent.proposal
+                if p is not None and p.status == "pending":
+                    p.status = "expired"
+                agent.note(f"{person} now keeps their cards and legal moves hidden from you: advise them, but you "
+                           "can't propose moves for their seat.")
+        if shown_hand != agent.person_sees_partner:
+            agent.note(f"{person} now {'sees' if shown_hand else 'no longer sees'} your cards.")
+        agent.sees_person_hand, agent.person_sees_partner = sees_hand, shown_hand
+        self.teammate.attach_chat(self.table.view, sees_hand=sees_hand, shown_hand=shown_hand)
+        self.post("system", "Card sharing changed. " + self._sharing_text())
 
     def post(self, role: str, text: str, **extra) -> dict:
         entry = {"id": next(self._ids), "role": role, "text": text, **extra}
@@ -154,16 +187,13 @@ class PartnerChat:
             self.feed_version += 1
         if not self.live():
             return None  # the game was replaced while the partner was thinking
-        board = dict(show_ids=True, me=self.person, mate=self.mate)
-        svg = render_board(snapshot, marks=reply.marks, **board) if reply.marks else None
-        entry = self.post("partner", reply.text, svg=svg, marks=reply.marks, auto=message is None,
+        entry = self.post("partner", reply.text, marks=reply.marks, auto=message is None,
                           point=decision_point(snapshot, self.person), plan_changed=reply.plan_changed,
+                          ask_share=reply.ask_share,
                           tools=reply.tools, usage=reply.usage, seconds=reply.seconds, error=reply.error,
                           person_moves=self.person_moves, turn=snapshot.state.num_turns + 1)
         if reply.proposal:
-            p = reply.proposal
-            entry["proposal"] = p
-            entry["proposal_svg"] = render_board(snapshot, marks=p.marks, **board)
+            entry["proposal"] = reply.proposal  # drawn on the main board (the page's chat_marks)
             self.expire_proposal()  # the person may have moved on while the partner was thinking
         if self.teammate is not None:  # the teammate reads the chat at its own decisions
             if message:

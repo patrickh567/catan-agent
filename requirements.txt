@@ -18,6 +18,7 @@ python-dotenv==1.2.4    # loads OPENAI_API_KEY from a local .env
 
 # Experiment analysis
 pandas==3.1.1
+matplotlib==3.11.2      # the safety test's chart (python -m catan_agent.safety)
 
 # Tests (run them with: pytest)
 pytest==9.2.0
