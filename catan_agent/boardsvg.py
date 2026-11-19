@@ -21,7 +21,8 @@ from catanatron.models.map import PORT_DIRECTION_TO_NODEREFS
 from catanatron.models.tiles import Port, Water
 
 from .actions import parse_id
-from .boardinfo import edge, pips
+from .boardart import RESOURCE_FILL, defs
+from .boardinfo import edge, pips, tile_label, tile_name
 
 SIZE = 52  # hex corner radius in SVG units
 W = math.sqrt(3) * SIZE  # hex width
@@ -30,13 +31,12 @@ NODE_OFFSETS = {
     NodeRef.NORTH: (0, -SIZE), NodeRef.NORTHEAST: (W / 2, -SIZE / 2), NodeRef.SOUTHEAST: (W / 2, SIZE / 2),
     NodeRef.SOUTH: (0, SIZE), NodeRef.SOUTHWEST: (-W / 2, SIZE / 2), NodeRef.NORTHWEST: (-W / 2, -SIZE / 2),
 }
-RESOURCE_FILL = {"WOOD": "#2f7a3b", "BRICK": "#b4552d", "SHEEP": "#8cc15a", "WHEAT": "#e3b53c",
-                 "ORE": "#7b8794", None: "#d9c79f"}
 PLAYER_FILL = {"RED": "#e53935", "BLUE": "#1e88e5", "WHITE": "#f4f4f4", "ORANGE": "#fb8c00"}
 HIGHLIGHT = "#fff59d"
 CHOICE = "#e879f9"  # a person's possible moves
 PICK_EVENT = "cv_pick"  # sent with the action id when a person clicks one of their moves on the board
 FONT = 'font-family="Inter, Segoe UI, system-ui, sans-serif"'
+SERIF = 'font-family="Georgia, Cambria, \'Times New Roman\', serif"'
 
 
 def center(coordinate) -> tuple[float, float]:
@@ -101,7 +101,7 @@ def _choice_marks(catan_map, positions, choices: dict) -> list[str]:
             out.append(mark(*options[0], f'<polygon {hexagon} fill="{CHOICE}" fill-opacity="0.18"/>'))
         else:
             out.append(f'<polygon class="choice-several" {hexagon} fill="none" stroke-dasharray="7 5">'
-                       f"<title>tile{tile_id}: pick whom to rob with the buttons</title></polygon>")
+                       f"<title>tile {tile_name(tile_id)}: pick whom to rob with the buttons</title></polygon>")
     return out
 
 
@@ -183,43 +183,52 @@ def render_board(game, highlight=None, show_ids: bool = True, choices: dict | No
     width, height = max(xs) - min(xs) + W + 12, max(ys) - min(ys) + 2 * SIZE + 12
 
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{_f(left)} {_f(top)} {_f(width)} {_f(height)}" '
-           f'class="catan-board" role="img" aria-label="Catan board">',
-           "<defs>",
-           '<filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">'
-           '<feDropShadow dx="0" dy="1.5" stdDeviation="1.3" flood-color="#000" flood-opacity="0.6"/></filter>']
-    for resource, fill in RESOURCE_FILL.items():
-        out.append(f'<radialGradient id="g-{resource}" cx="50%" cy="40%" r="65%">'
-                   f'<stop offset="0%" stop-color="{fill}" stop-opacity="0.82"/>'
-                   f'<stop offset="100%" stop-color="{fill}"/></radialGradient>')
-    out.append("</defs>")
-    out.append(f'<rect x="{_f(left)}" y="{_f(top)}" width="{_f(width)}" height="{_f(height)}" rx="18" fill="#123c63"/>')
+           f'class="catan-board" role="img" aria-label="Catan board">', defs(_hexagon(0, 0, 0.97))]
+    out.append(f'<rect x="{_f(left)}" y="{_f(top)}" width="{_f(width)}" height="{_f(height)}" rx="18" fill="#1b5688"/>')
 
-    # Sea ring, then land.
+    # Sea ring, then land: each tile is its terrain scene, with paper grain over all of it.
     for coordinate, tile in catan_map.tiles.items():
         if isinstance(tile, (Water, Port)):
             cx, cy = center(coordinate)
-            out.append(f'<polygon class="water" points="{_hexagon(cx, cy, 0.97)}" fill="#1b5a91" '
-                       f'stroke="#174d7c" stroke-width="2"/>')
+            flip = " scale(-1 1)" if (coordinate[0] + coordinate[2]) % 2 else ""
+            out.append(f'<polygon class="water" points="{_hexagon(cx, cy, 1.0)}" fill="#2a6fae" '
+                       f'stroke="#235f97" stroke-width="1.5"/>'
+                       f'<use href="#a-waves" transform="translate({_f(cx)} {_f(cy)}){flip}"/>')
     robber_tile = catan_map.land_tiles[board.robber_coordinate]
+    hexagon = _hexagon(0, 0, 0.97)
+    out.append('<g class="land" filter="url(#grain)">')
     for coordinate, tile in catan_map.land_tiles.items():
         cx, cy = center(coordinate)
-        out.append(f'<polygon class="tile" points="{_hexagon(cx, cy, 0.97)}" fill="url(#g-{tile.resource})" '
-                   f'stroke="#f3e7c9" stroke-width="3" stroke-linejoin="round"/>')
+        flip = ' transform="scale(-1 1)"' if tile.id % 2 else ""
+        out.append(f'<g transform="translate({_f(cx)} {_f(cy)})"><title>tile {tile_name(tile)}: {tile_label(tile)}'
+                   f'</title><polygon class="tile" points="{hexagon}" fill="url(#g-{tile.resource})" '
+                   f'stroke="#f2e4bd" stroke-width="2.4" stroke-linejoin="round"/>'
+                   f'<use href="#s-{tile.resource}"{flip}/>'
+                   + (f'<polygon points="{hexagon}" fill="#000" opacity="0.28"/>' if tile is robber_tile else "")
+                   + "</g>")
+    out.append("</g>")
+    for coordinate, tile in catan_map.land_tiles.items():
+        cx, cy = center(coordinate)
         if tile.number:
-            red = tile.number in (6, 8)
-            out.append(f'<circle cx="{_f(cx)}" cy="{_f(cy)}" r="17" fill="#f6efd9" stroke="#5b4a2f" stroke-width="1.2"/>')
-            out.append(f'<text x="{_f(cx)}" y="{_f(cy + 3)}" text-anchor="middle" font-size="16" font-weight="700" '
-                       f'{FONT} fill="{"#c62828" if red else "#2b2b2b"}">{tile.number}</text>')
             dots = pips(tile.number)
+            ink = "#c62828" if tile.number in (6, 8) else "#2b2116"
+            size = 14 + dots  # likelier numbers are printed bigger, as on the real tokens
+            out.append(f'<g class="token"><circle cx="{_f(cx)}" cy="{_f(cy)}" r="17.5" fill="url(#g-token)" '
+                       f'stroke="#7a6238" stroke-width="1.3" filter="url(#shadow)"/>'
+                       f'<circle cx="{_f(cx)}" cy="{_f(cy)}" r="15.2" fill="none" stroke="#c9b27e" stroke-width="0.7"/>'
+                       f'<text x="{_f(cx)}" y="{_f(cy - 2 + 0.35 * size)}" text-anchor="middle" font-size="{size}" '
+                       f'font-weight="700" {SERIF} fill="{ink}">{tile.number}</text>')
             for i in range(dots):
-                dx = (i - (dots - 1) / 2) * 4.2
-                out.append(f'<circle cx="{_f(cx + dx)}" cy="{_f(cy + 10)}" r="1.5" '
-                           f'fill="{"#c62828" if red else "#2b2b2b"}"/>')
+                dx = (i - (dots - 1) / 2) * 4
+                out.append(f'<circle cx="{_f(cx + dx)}" cy="{_f(cy + 10.5)}" r="1.45" fill="{ink}"/>')
+            out.append("</g>")
         if show_ids:
-            out.append(f'<text x="{_f(cx)}" y="{_f(cy - SIZE * 0.58)}" text-anchor="middle" font-size="10" {FONT} '
-                       f'fill="#fffffff0" stroke="#0009" stroke-width="2.4" paint-order="stroke">tile{tile.id}</text>')
+            out.append(f'<g class="tile-tag"><rect x="{_f(cx - 7.5)}" y="{_f(cy - 41.5)}" width="15" height="14" '
+                       f'rx="3" fill="#fbf3dc" stroke="#4a3b24" stroke-width="1.1"/><text x="{_f(cx)}" '
+                       f'y="{_f(cy - 30.4)}" text-anchor="middle" font-size="11.5" font-weight="700" {SERIF} '
+                       f'fill="#3b2f1e">{tile_name(tile)}</text></g>')
 
-    # Ports: a marker on the water tile with piers to its two spots.
+    # Harbors: a marker on the water with wooden piers to its two spots.
     for coordinate, tile in catan_map.tiles.items():
         if not isinstance(tile, Port):
             continue
@@ -228,16 +237,21 @@ def render_board(game, highlight=None, show_ids: bool = True, choices: dict | No
         mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
         px, py = cx + 0.3 * (mx - cx), cy + 0.3 * (my - cy)
         for x, y in (a, b):
-            out.append(f'<line x1="{_f(px)}" y1="{_f(py)}" x2="{_f(x)}" y2="{_f(y)}" stroke="#e8dcc0" '
-                       f'stroke-width="3" stroke-dasharray="4 3" stroke-linecap="round"/>')
+            line = f'x1="{_f(px)}" y1="{_f(py)}" x2="{_f(x)}" y2="{_f(y)}" stroke-linecap="round"'
+            out.append(f'<line {line} stroke="#5a3d1f" stroke-width="5"/>'
+                       f'<line {line} stroke="#c49a62" stroke-width="3" stroke-dasharray="2.5 1.5"/>')
         ring = RESOURCE_FILL[tile.resource] if tile.resource else "#5b4a2f"
-        label = "3:1" if tile.resource is None else "2:1"
-        out.append(f'<g class="port"><circle cx="{_f(px)}" cy="{_f(py)}" r="15" fill="#f6efd9" stroke="{ring}" '
-                   f'stroke-width="4"/><text x="{_f(px)}" y="{_f(py + (0 if tile.resource else 4))}" text-anchor="middle" '
-                   f'font-size="11" font-weight="700" {FONT} fill="#2b2b2b">{label}</text>')
+        out.append(f'<g class="port"><title>harbor: trade {"2 " + tile.resource.lower() if tile.resource else "3 of a kind"}'
+                   f' for 1</title><circle cx="{_f(px)}" cy="{_f(py)}" r="15.5" fill="url(#g-token)" stroke="{ring}" '
+                   f'stroke-width="3.5" filter="url(#shadow)"/>')
         if tile.resource:
-            out.append(f'<text x="{_f(px)}" y="{_f(py + 10)}" text-anchor="middle" font-size="7.5" {FONT} '
-                       f'fill="#2b2b2b">{tile.resource.lower()}</text>')
+            out.append(f'<use href="#i-{tile.resource}" transform="translate({_f(px)} {_f(py - 4)}) scale(0.6)"/>'
+                       f'<text x="{_f(px)}" y="{_f(py + 11)}" text-anchor="middle" font-size="8.5" font-weight="700" '
+                       f'{FONT} fill="#2b2116">2:1</text>')
+        else:
+            out.append(f'<text x="{_f(px)}" y="{_f(py - 0.5)}" text-anchor="middle" font-size="12" font-weight="700" '
+                       f'{SERIF} fill="#2b2116">?</text><text x="{_f(px)}" y="{_f(py + 10)}" text-anchor="middle" '
+                       f'font-size="8.5" font-weight="700" {FONT} fill="#2b2116">3:1</text>')
         out.append("</g>")
 
     # The last move, highlighted underneath the pieces.
@@ -261,10 +275,12 @@ def render_board(game, highlight=None, show_ids: bool = True, choices: dict | No
                        f'fill="#e2e8f0">{node}</text></g>')
 
     rx, ry = center(board.robber_coordinate)
-    rx -= 24 if robber_tile.number else 0
-    out.append(f'<g class="robber" filter="url(#shadow)"><ellipse cx="{_f(rx)}" cy="{_f(ry + 4)}" rx="8" ry="10" '
-               f'fill="#1f1f1f" stroke="#d6d6d6" stroke-width="1.2"/><circle cx="{_f(rx)}" cy="{_f(ry - 9)}" r="5.5" '
-               f'fill="#1f1f1f" stroke="#d6d6d6" stroke-width="1.2"/></g>')
+    rx -= 25 if robber_tile.number else 0
+    out.append(f'<g class="robber" filter="url(#shadow)" transform="translate({_f(rx)} {_f(ry + 1)})">'
+               f'<title>robber on tile {tile_name(robber_tile)}</title>'
+               '<path d="M-8.5,12 L8.5,12 Q8.5,6 4,4 Q6.5,-1.5 3,-5 A5.6,5.6 0 1 0 -3,-5 Q-6.5,-1.5 -4,4 '
+               'Q-8.5,6 -8.5,12 Z" fill="url(#g-robber)" stroke="#111" stroke-width="1.1" stroke-linejoin="round"/>'
+               '<ellipse cx="-2" cy="-11.5" rx="1.5" ry="2.2" fill="#fff" opacity="0.35"/></g>')
 
     roads = {edge(*e): color for e, color in board.roads.items()}
     for (a, b), color in sorted(roads.items()):

@@ -11,6 +11,7 @@ from catanatron.state_functions import get_player_freqdeck
 
 from catan_agent.actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
 from catan_agent.analysis import analyze_actions, analyze_threats, hand
+from catan_agent.boardinfo import tile_name
 from catan_agent.compare import load, report
 from catan_agent.fake_llm import FakeModel
 from catan_agent.players import AgentPlayer, BaselinePlayer, SavedPlan
@@ -343,7 +344,7 @@ def test_analyze_actions_flags_robbing_the_partner():
     board = game.state.board
     tile = next(t for t in board.map.land_tiles.values() if t.resource is not None
                 and any(board.buildings.get(n, (None,))[0] == partner for n in t.nodes.values()))
-    aid = f"robber@tile{tile.id}:steal_{partner.value.lower()}"
+    aid = f"robber@{tile_name(tile)}:steal_{partner.value.lower()}"
     issues = analyze_actions(game, me, [aid], {aid}, partner=partner)["steps"][0]["issues"]
     assert "this steals from your partner" in issues
     assert "this blocks your partner's production" in issues

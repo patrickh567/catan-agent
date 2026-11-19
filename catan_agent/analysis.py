@@ -25,7 +25,7 @@ from catanatron.state_functions import (
 )
 
 from .actions import normalize, parse_id
-from .boardinfo import edge, node_pips, node_summary, node_tiles, pips, tile_label
+from .boardinfo import edge, node_pips, node_summary, node_tiles, pips, tile_label, tile_name
 
 NAMES = [r.lower() for r in RESOURCES]
 COSTS = {
@@ -387,7 +387,7 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
                 for n in tile.nodes.values():
                     if (b := board.buildings.get(n)) and tile.resource is not None:
                         blocked[b[0].value] += pips(tile.number) * (2 if b[1] == CITY else 1)
-                text = f"blocks tile{tile_id} ({tile_label(tile)}): " + (
+                text = f"blocks tile {tile_name(tile)} ({tile_label(tile)}): " + (
                     ", ".join(f"{who} loses {p}/36 cards per roll" for who, p in blocked.items()) or "nobody")
                 if color.value in blocked:
                     issues.append("this blocks your own production")
@@ -487,11 +487,11 @@ def analyze_threats(game, color, partner=None) -> dict:
             continue  # it blocks nobody, or it blocks your own team
         victims = [c for c in blocked if cards[c]]
         victim = leader if leader in victims else max(victims, key=lambda c: vp[c], default=None)
-        effect = (f"blocks {tile_label(tile)}: " + ", ".join(f"{who(c)} loses {n}/36 cards per roll"
-                                                         for c, n in blocked.most_common()))
+        effect = (f"blocks tile {tile_name(tile)} ({tile_label(tile)}): "
+                  + ", ".join(f"{who(c)} loses {n}/36 cards per roll" for c, n in blocked.most_common()))
         if victim is not None:
             effect += f"; steal from {who(victim)} ({count(cards[victim], 'card')})"
-        action = f"robber@tile{tile.id}" + (f":steal_{victim.value.lower()}" if victim is not None else "")
+        action = f"robber@{tile_name(tile)}" + (f":steal_{victim.value.lower()}" if victim is not None else "")
         targets.append(((-blocked[leader], -sum(blocked.values()), tile.id), {"action": action, "effect": effect}))
     targets.sort(key=lambda t: t[0])  # ties broken by tile id, so the order never depends on how sets iterate
 

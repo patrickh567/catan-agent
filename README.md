@@ -109,7 +109,7 @@ Controls:
 
   Setup also has a **2 vs 2** switch: seats 1 + 3 play against seats 2 + 4, and the **Chat with a partner** controls (see [Play with a partner](#play-with-a-partner)).
 - **Show hidden cards:** turn this off to see only what the players can see. A person always sees their own cards. The switch starts off in a page opened while a person is seated.
-- **Show ids:** shows the tile and spot numbers that action ids like `settlement@12` refer to.
+- **Show ids:** shows the tile letters and spot numbers that action ids like `settlement@12` and `robber@E` refer to. Tiles are lettered A–S row by row from the top (A–C, D–G, H–L, M–P, Q–S), and the agents use the same letters.
 
 All open tabs share and control the same table.
 

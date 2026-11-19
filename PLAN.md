@@ -70,7 +70,7 @@ The observation largely determines whether any condition plays competently, so i
   - `settle@12`: wheat 6, ore 8, brick 3 (12 pips), no port
   - `road@30-31`: leads toward open spot 32 (one more road needed)
   - `trade:wood*4>brick`: bank 4:1
-  - `robber@tile7:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
+  - `robber@E:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
 
 Stable IDs, rather than per-step indices, let a turn plan name actions that only become legal later in the turn. All conditions share the same history budget.
 

@@ -14,7 +14,7 @@ from catan_agent.view import decision_text, player_view, static_board_text
 from conftest import snapshots
 
 MEMORY = {"objective": "city on 12", "observations": "", "reconsider_if": ""}
-PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@tile3:steal_blue", "play_knight", "end_turn"]
+PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@N:steal_blue", "play_knight", "end_turn"]
 
 
 def visible(game, me) -> tuple:

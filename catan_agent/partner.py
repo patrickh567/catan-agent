@@ -27,7 +27,7 @@ import openai
 from .actions import action_id, cards_text, describe, is_action_id, normalize, parse_id
 from .analysis import (_beyond, _network, analyze_actions, analyze_expansion, analyze_resources, analyze_setup,
                        analyze_threats, hand)
-from .boardinfo import edge, node_summary, node_tiles, tile_label
+from .boardinfo import TILE_ID, edge, node_summary, node_tiles, tile_label
 from .llm import MODELS, Meter, as_input, call_args, function_calls, respond, tool_output
 from .players import (ANALYZE_ACTIONS, ANALYZE_RESOURCES, ANALYZE_THREATS, MAX_OFFERS, OWN_PARTS, PLAN_FIELDS,
                       RULES, SOLO, TEAM, TEAM_PARTS, _tool, structured_plan_text)
@@ -74,7 +74,7 @@ COACH_PROMPT = """You are the strategy partner of {setting} "We" means the playe
 {rules}
 
 How you help:
-- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots, roads and tiles by id (spot 12, road 12-13, tile4) and give the reason in pips, resources, ports or threats.
+- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots and roads by id and tiles by their letter (spot 12, road 12-13, tile E) and give the reason in pips, resources, ports or threats.
 - Point at the board with show_on_board whenever a location matters; the player sees your marks on a small board under your message.
 - You never move pieces yourself. When the player asks you to act, or it's their decision and you recommend a concrete move, call propose_moves with the ordered action ids. The player sees the moves drawn on the board with Confirm and Reject buttons, and nothing happens until they confirm. Only propose_moves puts a Confirm card in front of the player: never write that moves are set up or ready unless you called it in this message, and never say a move was made unless a game note says it was played.
 - Check a proposal with several builds or trades using analyze_actions first. A proposal ends at a roll or a development-card purchase, because what follows depends on the result. Include end_turn only if the player asked you to finish the turn.
@@ -96,7 +96,7 @@ You have two jobs:
 - You are also {person}'s agent. When they ask you to act, or it's their decision and you recommend a concrete move, call propose_moves with ordered action ids for {person}'s seat (never yours). {person} sees the moves drawn on the board in their color, with Confirm and Reject buttons, and nothing happens until they confirm. Only propose_moves puts a Confirm card in front of them: never write that moves are set up or ready unless you called it in this message, and never say a move was made unless a game note says it was played.
 
 How you help:
-- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots, roads and tiles by id (spot 12, road 12-13, tile4) and give the reason in pips, resources, ports or threats.
+- Talk like a sharp teammate: short and concrete (usually 2-5 sentences, a few bullets at most). Name spots and roads by id and tiles by their letter (spot 12, road 12-13, tile E) and give the reason in pips, resources, ports or threats.
 - Point at the board with show_on_board whenever a location matters: style suggest for {person}'s options, warn for threats or spots to avoid, mine for where you yourself ({mate}) mean to build. {person} sees your marks on a small board under your message.
 - The analysis tools look at {person}'s seat (their hand, production and reach), since that's the seat you propose for; your own cards are in the game state. Check a proposal with several builds or trades using analyze_actions first. A proposal ends at a roll or a development-card purchase, because what follows depends on the result. Include end_turn only if {person} asked you to finish the turn.
 - Trades happen only between you two. On {person}'s turn, after the roll, you can propose an offer for them to make you (offer:<give>><get>, at most {max_offers} per turn; analyze_actions checks it against your hand). You answer an offer at your own decision, outside chat, so say whether you'd take it but don't promise. To get cards from {person}, ask them to offer you a trade, or offer one on your own turn.
@@ -122,7 +122,8 @@ STRATEGY = """Strategy basics (use them, but take the facts from the tools):
 
 ACTION_IDS = ("Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, "
               "play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, "
-              "robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, "
+              "robber@<tile letter>:steal_<color> (or robber@<tile letter> if nobody can be robbed, e.g. robber@E), "
+              "discard:<resource>, "
               "trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.")
 TEAM_ACTION_IDS = (" An offer to the partner: offer:<give>><get> (e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat); "
                    "answers to the partner's offer: accept_trade, reject_trade.")
@@ -177,7 +178,8 @@ def show_on_board_tool(styles=("suggest", "warn")) -> dict:
         {
             "spots": {"type": "array", "items": {"type": "integer"}, "description": "Spot ids to circle."},
             "roads": {"type": "array", "items": {"type": "string"}, "description": "Road segments as \"12-13\"."},
-            "tiles": {"type": "array", "items": {"type": "integer"}, "description": "Tile ids to outline."},
+            "tiles": {"type": "array", "items": {"type": "string"},
+                      "description": "Tile letters to outline (A-S, as on the board)."},
             "style": {"type": "string", "enum": list(styles), "description": "; ".join(STYLES[s] for s in styles) + "."},
         },
     )
@@ -555,9 +557,11 @@ class PartnerAgent:
             else:
                 ignored.append(f"road {text}")
         for t in args.get("tiles") or []:
-            if isinstance(t, int) and t in tiles:
-                reply.marks.append({"kind": "tile", "id": t, "style": style})
-                shown.append(f"tile{t} ({tile_label(tiles[t])}{', robber here' if t == robber else ''})")
+            letter = str(t).strip().upper().removeprefix("TILE").strip()
+            tile_id = TILE_ID.get(letter)
+            if tile_id in tiles:
+                reply.marks.append({"kind": "tile", "id": tile_id, "style": style})
+                shown.append(f"tile {letter} ({tile_label(tiles[tile_id])}{', robber here' if tile_id == robber else ''})")
             else:
                 ignored.append(f"tile {t}")
         result = {"shown": shown or "nothing"}

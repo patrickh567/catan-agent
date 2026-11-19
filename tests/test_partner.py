@@ -316,8 +316,8 @@ def test_no_proposals_when_its_not_the_players_decision():
 
 def test_marks_from_the_model_are_validated():
     game = setup_game()
-    responder = Scripted([("show_on_board", {"spots": [3, 999], "roads": ["0-1", "0-40", "x"], "tiles": [4, 77],
-                                             "style": "warn"})])
+    responder = Scripted([("show_on_board", {"spots": [3, 999], "roads": ["0-1", "0-40", "x"],
+                                             "tiles": ["tile i", "Z", 4], "style": "warn"})])
     reply = PartnerAgent(game.state.current_color(), model="offline", responder=responder).respond(game, "show")
     assert [(m["kind"], m["id"]) for m in reply.marks] == [("spot", 3), ("road", (0, 1)), ("tile", 4)]
     assert all(m["style"] == "warn" for m in reply.marks)
@@ -385,7 +385,7 @@ def test_the_board_draws_proposals_in_the_persons_color_and_the_teammates_plan_i
     me = game.state.current_color()
     mate = colors[(colors.index(me) + 2) % 4]
     choices = {action_id(game, a): "" for a in game.playable_actions}
-    marks = proposal_marks(["road@0-1", "settlement@1", "city@3", "robber@tile4", "trade:4wood>brick"])
+    marks = proposal_marks(["road@0-1", "settlement@1", "city@3", "robber@I", "trade:4wood>brick"])
     svg = render_board(game, marks=marks, choices=choices, me=me, mate=mate)
     assert svg.count('class="choice"') == len(choices)
     first = next(iter(choices))

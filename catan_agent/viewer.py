@@ -32,7 +32,8 @@ from catanatron.state_functions import (
 from nicegui import ui
 
 from .actions import cards_text, describe, parse_id
-from .boardinfo import node_pips
+from .boardart import icon_svg
+from .boardinfo import node_pips, tile_name
 from .boardsvg import PICK_EVENT, PLAYER_FILL, RESOURCE_FILL, render_board
 from .llm import MODELS, backend
 from .table import CHAT_KINDS, HUMAN, SEAT_TYPES, Table
@@ -91,7 +92,11 @@ body.body--dark { background: radial-gradient(1200px 700px at 50% -10%, #1f3150 
 .cv-player { padding: 6px 8px; border-radius: 8px; border-left: 3px solid transparent; }
 .cv-current { background: rgba(252, 211, 77, .08); border-left-color: #fcd34d; }
 .cv-vp { font-weight: 800; font-size: 16px; color: #fde68a; }
-.cv-res { min-width: 22px; text-align: center; border-radius: 5px; color: #111; font-weight: 700; font-size: 12px; padding: 0 4px; }
+.cv-rcard { display: inline-flex; align-items: center; gap: 3px; background: #fbf3dc; color: #2b2116; border-radius: 4px;
+            border-left: 4px solid; padding: 1px 5px 1px 3px; font-weight: 800; font-size: 12px; line-height: 16px;
+            box-shadow: 0 1px 2px #0007; white-space: nowrap; }
+.cv-rcard svg { flex: none; }
+.cv-rname { font-weight: 600; font-size: 10.5px; }
 .cv-badge { background: #334155; color: #fde68a; border-radius: 6px; padding: 0 6px; font-size: 11px; }
 .cv-tag { background: #713f12; color: #fde68a; border-radius: 6px; padding: 0 6px; font-size: 11px; }
 .cv-step { background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 1px 6px;
@@ -137,6 +142,13 @@ body.body--dark { background: radial-gradient(1200px 700px at 50% -10%, #1f3150 
 
 def dot(color) -> None:
     ui.element("span").classes("cv-dot").style(f"background:{PLAYER_FILL[color.value]}")
+
+
+def resource_card(resource, text="", dim=False) -> None:
+    """A small resource card like the game's: its picture, then a count or name."""
+    style = f"border-left-color:{RESOURCE_FILL[resource]}" + (";opacity:.35" if dim else "")
+    ui.html(f'<span class="cv-rcard" style="{style}">{icon_svg(resource, 16)}<span>{text}</span></span>',
+            sanitize=False).tooltip(resource.lower())
 
 
 def name(color) -> str:
@@ -231,7 +243,7 @@ def choice_label(game, kind, arg) -> str:
     if kind == "road":
         return f"{arg[0]}–{arg[1]}"
     if kind == "robber":
-        return f"tile{arg[0]}" + (f" · rob {arg[1].title()}" if arg[1] else "")
+        return f"tile {tile_name(arg[0])}" + (f" · rob {arg[1].title()}" if arg[1] else "")
     if kind == "trade":
         count, give, get = arg
         return f"{count} {give.lower()} → 1 {get.lower()}"
@@ -428,11 +440,10 @@ def main() -> None:
         counts = {"give": [0] * 5, "get": [0] * 5}
         ui.label(f"Offer {name(partner)} a trade · {left} offer{'s' if left != 1 else ''} left this turn") \
             .classes("cv-group")
-        with ui.grid(columns="auto repeat(5, 56px)").classes("items-center gap-1"):
+        with ui.grid(columns="auto repeat(5, 62px)").classes("items-center gap-1"):
             ui.label("")
             for r in RESOURCES:
-                ink = "#fff" if r in ("WOOD", "BRICK", "ORE") else "#111"
-                ui.label(r.lower()).classes("cv-res").style(f"background:{RESOURCE_FILL[r]};color:{ink}")
+                resource_card(r, f'<span class="cv-rname">{r.lower()}</span>')
             for side, text in (("give", "You give"), ("get", "You get")):
                 ui.label(text).classes("cv-muted")
                 for i in range(5):
@@ -877,9 +888,7 @@ def main() -> None:
                         if shown:
                             for r in RESOURCES:
                                 n = ps[f"{key}_{r}_IN_HAND"]
-                                ink = "#fff" if r in ("WOOD", "BRICK", "ORE") else "#111"
-                                ui.label(str(n)).classes("cv-res").tooltip(r.lower()) \
-                                    .style(f"background:{RESOURCE_FILL[r]};color:{ink}" + ("" if n else ";opacity:.35"))
+                                resource_card(r, str(n), dim=not n)
                         else:
                             ui.label(f"{player_num_resource_cards(state, color)} cards")
                         ui.label(f"· {player_num_dev_cards(state, color)} dev · {ps[f'{key}_PLAYED_KNIGHT']} knights "
