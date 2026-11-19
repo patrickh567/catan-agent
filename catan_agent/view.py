@@ -66,6 +66,21 @@ def _tag(c, color, partner) -> str:
     return " (you)" if c == color else " (your partner)" if c == partner else ""
 
 
+def dev_cards(game, color) -> list[str]:
+    """`color`'s development cards in hand, e.g. "knight 1 (playable now)". Hidden from the other players."""
+    state = game.state
+    key = player_key(state, color)
+    cards = []
+    for card in DEVELOPMENT_CARDS:
+        n = state.player_state[f"{key}_{card}_IN_HAND"]
+        if n and card == "VICTORY_POINT":
+            cards.append(f"victory_point {n} (counted automatically)")
+        elif n:
+            playable = "playable now" if player_can_play_dev(state, color, card) else "not playable this turn"
+            cards.append(f"{card.lower()} {n} ({playable})")
+    return cards
+
+
 def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan",
                 partner_hand: dict | None = None, plan_block: str | None = None) -> str:
     """The game as `color` sees it. With open hands (2 vs 2), `partner_hand` is the partner's resource
@@ -105,16 +120,8 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
             f"cities: {_ids(get_player_buildings(state, c, CITY))}; "
             f"roads: {' '.join(f'{a}-{b}' for a, b in roads) or 'none'}")
 
-    me = player_key(state, color)
     h = hand(game, color)
-    cards = []
-    for card in DEVELOPMENT_CARDS:
-        n = state.player_state[f"{me}_{card}_IN_HAND"]
-        if n and card == "VICTORY_POINT":
-            cards.append(f"victory_point {n} (counted automatically)")
-        elif n:
-            playable = "playable now" if player_can_play_dev(state, color, card) else "not playable this turn"
-            cards.append(f"{card.lower()} {n} ({playable})")
+    cards = dev_cards(game, color)
     lines += [
         "",
         "Your hand: " + ", ".join(f"{r} {n}" for r, n in h.items()) + f" ({sum(h.values())} cards)",

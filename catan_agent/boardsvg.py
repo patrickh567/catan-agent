@@ -4,6 +4,11 @@ Catanatron places tiles on cube coordinates and names each tile's corners (spots
 so pointy-top hexes line up exactly. The SVG only ever contains game data (numbers, resource and
 color names, action ids and their descriptions), never model-written text, so the viewer can insert
 it without sanitizing.
+
+Optional overlays: `choices` (a person's legal moves, clickable) and `marks` from a chat partner:
+spots, roads and tiles it points at, the numbered ghost pieces of a proposal for the person's seat
+(filled in the person's color), and the partner's own plans (outlined in the partner's color, with
+its initial). Marks carry only ids validated by our own code.
 """
 
 from __future__ import annotations
@@ -100,10 +105,75 @@ def _choice_marks(catan_map, positions, choices: dict) -> list[str]:
     return out
 
 
-def render_board(game, highlight=None, show_ids: bool = True, choices: dict | None = None) -> str:
+MARK_COLOR = {"suggest": "#22d3ee", "proposal": "#a3e635", "warn": "#f87171", "selected": "#ffffff"}
+# proposal: lime, unlike every seat color (red, blue, white, orange), so a proposal for the person
+# never looks like a piece. "mine" marks use the partner's own seat color instead.
+
+
+def _badge(x, y, label, color) -> str:
+    return (f'<g class="mark-badge"><circle cx="{_f(x)}" cy="{_f(y)}" r="7.5" fill="{color}" stroke="#111" '
+            f'stroke-width="1.2"/><text x="{_f(x)}" y="{_f(y + 3.2)}" text-anchor="middle" font-size="9.5" '
+            f'font-weight="800" {FONT} fill="#111">{escape(str(label))}</text></g>')
+
+
+def _marks_svg(catan_map, positions, marks, me, mate) -> list[str]:
+    """Chat partner overlays. Each mark: {"kind": "spot"|"road"|"tile"|"settlement"|"city", "id": ...,
+    "style": "suggest"|"proposal"|"warn"|"selected"|"mine", "label": short text or ""}.
+    A proposal's settlement/city/road is a ghost piece filled in `me` (the person's color), with a lime
+    outline and its step number. A "mine" mark is the partner's own plan: an outline-only ghost in
+    `mate`'s color, badged with its initial, never a step number."""
+    tiles_by_id = {t.id: (coord, t) for coord, t in catan_map.land_tiles.items()}
+    ghost = PLAYER_FILL.get(me.value, "#fff") if me is not None else "#fff"
+    mate_fill = PLAYER_FILL.get(mate.value, "#fff") if mate is not None else "#fff"
+    out, badges = [], []
+    for mark in marks or []:
+        kind, ident, style = mark.get("kind"), mark.get("id"), mark.get("style")
+        mine = style == "mine"
+        color = mate_fill if mine else MARK_COLOR.get(style, MARK_COLOR["suggest"])
+        label = (mate.value[0] if mate is not None else "P") if mine else mark.get("label", "")
+        css = "mark mine" if mine else "mark"
+        if kind == "tile" and ident in tiles_by_id:
+            cx, cy = center(tiles_by_id[ident][0])
+            out.append(f'<polygon class="{css}" points="{_hexagon(cx, cy, 0.86)}" fill="{color}" fill-opacity="0.16" '
+                       f'stroke="{color}" stroke-width="4" stroke-dasharray="9 5"/>')
+            if label:
+                badges.append(_badge(cx + 22, cy - 22, label, color))
+        elif kind == "road" and isinstance(ident, (tuple, list)) and len(ident) == 2 \
+                and all(n in positions for n in ident):
+            (x1, y1), (x2, y2) = positions[ident[0]], positions[ident[1]]
+            line = f'x1="{_f(x1)}" y1="{_f(y1)}" x2="{_f(x2)}" y2="{_f(y2)}" stroke-linecap="round"'
+            if mine:
+                out.append(f'<g class="{css}"><line {line} stroke="{color}" stroke-width="7" opacity="0.9" '
+                           f'stroke-dasharray="3 6"/></g>')
+            else:
+                out.append(f'<g class="{css}"><line {line} stroke="{color}" stroke-width="15" opacity="0.35"/>'
+                           + (f'<line class="ghost" {line} stroke="{ghost}" stroke-width="6" opacity="0.8" '
+                              f'stroke-dasharray="7 5"/>' if style == "proposal" else "")
+                           + "</g>")
+            if label:
+                badges.append(_badge((x1 + x2) / 2, (y1 + y2) / 2, label, color))
+        elif kind in ("spot", "settlement", "city") and ident in positions:
+            x, y = positions[ident]
+            if not mine:
+                out.append(f'<circle class="{css}" cx="{_f(x)}" cy="{_f(y)}" r="15" fill="{color}" fill-opacity="0.22" '
+                           f'stroke="{color}" stroke-width="3"><animate attributeName="r" values="13;18;13" dur="1.8s" '
+                           f'repeatCount="indefinite"/></circle>')
+            if kind in ("settlement", "city") or mine:
+                shape = CITY_SHAPE if kind == "city" else SETTLEMENT_SHAPE
+                fill = 'fill="none"' if mine else f'fill="{ghost}" fill-opacity="0.55"'
+                out.append(f'<polygon class="{css} ghost" points="{_polygon(shape, x, y)}" {fill} '
+                           f'stroke="{color}" stroke-width="2" stroke-dasharray="3 2"/>')
+            if label:
+                badges.append(_badge(x + 13, y - 13, label, color))
+    return out + badges
+
+
+def render_board(game, highlight=None, show_ids: bool = True, choices: dict | None = None, marks=None,
+                 me=None, mate=None) -> str:
     """The board as an SVG string. `highlight` is the last Action, drawn with a glow. `choices` maps a
     person's legal action ids to descriptions: the spots, roads and robber tiles among them are drawn on
-    top, and can be clicked."""
+    top, and can be clicked. `marks` are a chat partner's overlays (see _marks_svg); `me` is the person's
+    color and `mate` the partner's."""
     board = game.state.board
     catan_map = board.map
     positions = node_positions(catan_map)
@@ -209,6 +279,7 @@ def render_board(game, highlight=None, show_ids: bool = True, choices: dict | No
         shape = CITY_SHAPE if building == CITY else SETTLEMENT_SHAPE
         out.append(f'<polygon class="building" points="{_polygon(shape, x, y)}" fill="{PLAYER_FILL[color.value]}" '
                    f'stroke="#111" stroke-width="1.6" stroke-linejoin="round" filter="url(#shadow)"/>')
+    out += _marks_svg(catan_map, positions, marks, me, mate)
     if choices:
         out += _choice_marks(catan_map, positions, choices)
     out.append("</svg>")

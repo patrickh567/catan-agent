@@ -92,3 +92,60 @@ def test_a_person_suggests_and_plays_in_the_page(monkeypatch):
         asyncio.run(scenario(table))
     finally:
         sys.modules.update(modules)
+
+
+def board_svg(user) -> str:
+    with user.client:
+        return next(e for e in user.find(kind=ui.html).elements if "cv-board" in e.classes).content
+
+
+async def chat_scenario(table: Table) -> None:
+    chat = table.chat
+    mate = next(c for c in table.team(RED) if c != RED)
+    mate_name = mate.value.title()
+    async with user_simulation(root=viewer.main) as user:
+        await user.open("/")
+        await user.should_see("YOUR MOVE · RED", retries=30)
+        await user.should_see(f"{mate_name} · your partner", retries=30)
+        await user.should_see(f"{mate_name} sees your cards", retries=30)
+        await user.should_see(f"{mate_name} updates it from your chat", retries=30)
+        await user.should_not_see(kind=ui.button, content="Suggest a change")  # the chat replaces suggestions
+
+        # Asked to, the teammate proposes moves for the person's seat: drawn as numbered pieces, not played
+        user.find(kind=ui.button, content="Set up my moves for this turn").click()
+        await wait_for(lambda: chat.proposal is not None and not chat.thinking)
+        await user.should_see("PROPOSED MOVES #1", retries=30)
+        await user.should_see("For your seat (Red)", retries=30)
+        await user.should_see("proposed for your seat (Red), played only when you press Confirm", retries=30)
+        assert "mark ghost" in board_svg(user) and not table.view.state.action_records
+        assert table.people[RED].saved.history[-1]["via"] == "chat"
+        await user.should_see("from your chat", retries=30)
+
+        user.find(kind=ui.button, content="Confirm").click()
+        await wait_for(lambda: chat.proposal.status == "played")
+        await user.should_see("Played", retries=30)
+        assert [r.action.color for r in table.view.state.action_records] == [RED]
+        assert "mark ghost" not in board_svg(user)
+
+        # A typed message, answered right away
+        user.find(kind=ui.input).type("What are you building next?").trigger("keydown.enter")
+        await wait_for(lambda: sum(e["role"] == "you" for e in chat.feed) == 2 and not chat.thinking)
+        await user.should_see("What are you building next?", retries=30)
+        assert chat.feed[-1]["role"] == "partner"
+
+
+def test_a_person_chats_with_their_teammate_in_the_page(monkeypatch):
+    table = Table()
+    table.seats = [Seat(RED, HUMAN), Seat(BLUE, "Random bot"), Seat(WHITE, "Agent (offline stand-in)"),
+                   Seat(ORANGE, "Random bot")]
+    table.seed, table.teams, table.delay, table.max_turns = 5, True, 0, 150
+    table.chat_kind, table.check_ins = "Offline stand-in (free)", False
+    table.new_game()
+    mate = next(c for c in table.team(RED) if c != RED)
+    assert table.chat.mate == mate == table.people[RED].partner and table.labels[mate].startswith("Agent")
+    monkeypatch.setattr(viewer, "table", table)
+    modules = dict(sys.modules)
+    try:
+        asyncio.run(chat_scenario(table))
+    finally:
+        sys.modules.update(modules)

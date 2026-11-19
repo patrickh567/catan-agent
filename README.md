@@ -71,7 +71,7 @@ python -m catan_agent.run --player agent --partner same --open-hands both --thre
 - **What the LLM players know:** who their partner is, and that the partner's win counts as theirs. `analyze_actions` flags moves that rob or block the partner. Partners can't see each other's cards.
 - **Trading:** on its turn, after rolling, an LLM player can offer its partner a trade, such as `offer:1wood>2ore`. It can make at most 2 offers per turn. The partner answers with `accept_trade` or `reject_trade`, and an accepted offer is carried out at once. Nobody trades with opponents.
 - **Team plan:** when both partners can read a plan (LLM players, or you playing in the viewer), they share one saved plan (objective, observations, reconsider-if) instead of keeping one each. An LLM player can rewrite it at any of its decisions, including those off its own turn (answering an offer, discarding after a 7). The prompt says who changed the plan last and on which turn, and points out a change the partner made since the player's last decision. With a bot partner, the plan stays private.
-- **A person and an LLM partner:** the person doesn't edit the plan; they suggest changes from the viewer. The LLM player is told its partner is a person, sees their unanswered suggestions in its prompt, and answers them at its next decision: adopted, partly adopted or declined (`suggestion_decision`), with a sentence for the person (`suggestion_reply`). It adopts a suggestion unless it would clearly cost the team the game, changes the plan to match, and records the person's own part (`partner_next`, `partner_needs`, `partner_spares`) from what they tell it. A suggestion sent while the LLM player is deciding waits for its next decision. Two people partnered together edit the plan directly.
+- **A person and an LLM partner:** the person doesn't edit the plan; they suggest changes from the viewer. The LLM player is told its partner is a person, sees their unanswered suggestions in its prompt, and answers them at its next decision: adopted, partly adopted or declined (`suggestion_decision`), with a sentence for the person (`suggestion_reply`). It adopts a suggestion unless it would clearly cost the team the game, changes the plan to match, and records the person's own part (`partner_next`, `partner_needs`, `partner_spares`) from what they tell it. A suggestion sent while the LLM player is deciding waits for its next decision. Two people partnered together edit the plan directly. With the viewer's chat on, the person chats with the LLM partner instead of suggesting changes (see [Play with a partner](#play-with-a-partner)).
 - **Structured team plan (default):** the team plan has fixed parts. Two belong to the team: strategy (which partner goes for the win, and how the other helps) and threats (the opponent closest to winning, and how to slow them). Each partner also has its own part: next (its next build or goal), needs (the cards it lacks for that) and spares (cards it could give away). An LLM player fills only the fields that changed, in a few words each, and writes only its own part (`my_next`, `my_needs`, `my_spares`). The prompt shows the plan one part per line. Before offering a trade, a player is told to read its partner's needs and spares. `--structured-plan off` gives the free-text team plan (objective, observations, reconsider-if) instead.
 - **Open hands (off by default):** with `--open-hands on`, each partner's prompt also shows the other's resource cards (not development cards), and `analyze_actions` flags an offer that asks the partner for cards they don't hold. This changes the rules of the 2 vs 2 variant, so it's a setting to compare rather than the default.
 - **Turning features on and off:** `--team-plan off` gives each partner its own private plan, and `--trades off` stops trading between partners; the prompts then say nothing about the feature that is off. `--structured-plan`, `--open-hands` and `--threats` work the same way. With `both`, every game is played each way, on the same boards and seats, and the comparison at the end shows what each feature adds: every setting minus the one with the fewest features on. Each `both` doubles the games (combinations that play the same are skipped: without a team plan its form doesn't matter, and the baseline has no threats tool), so cost grows quickly.
@@ -107,7 +107,7 @@ Controls:
   - any Catanatron bot: WeightedRandom, ValueFunction, AlphaBeta, VictoryPoint, GreedyPlayouts, MCTS or Random
   - you, as **You (human)** (see below)
 
-  Setup also has a **2 vs 2** switch: seats 1 + 3 play against seats 2 + 4.
+  Setup also has a **2 vs 2** switch: seats 1 + 3 play against seats 2 + 4, and the **Chat with a partner** controls (see [Play with a partner](#play-with-a-partner)).
 - **Show hidden cards:** turn this off to see only what the players can see. A person always sees their own cards. The switch starts off in a page opened while a person is seated.
 - **Show ids:** shows the tile and spot numbers that action ids like `settlement@12` refer to.
 
@@ -118,7 +118,60 @@ All open tabs share and control the same table.
 - **Moving:** the YOUR MOVE panel says what to do and lists your legal moves as buttons (hover for what each does). Spots, roads and robber tiles are also marked on the board; click one to play it. During setup the panel lists the best spots by pips and the board marks all of them.
 - **Taken for you:** steps with no real choice, such as a roll when you have no development card to play, a single legal move, and the trade steps decided by rule. Ending your turn is only taken for you once you can't offer your partner a trade.
 - **Trading (2 vs 2):** after rolling, offer your partner cards with the form in YOUR MOVE (at most 2 offers per turn). Their answer and the trade follow at once. When your partner offers you a trade, YOUR MOVE shows Accept and Decline.
-- **Team plan (2 vs 2):** with an LLM partner you share the team plan, but your partner keeps it: click **Suggest a change** on the TEAM PLAN card at any time, even mid-turn, and write what you'd change, in your own words. The plan doesn't change yet. At its next decision your partner reads the suggestion, adopts it, partly adopts it or declines it, changes the plan if it agrees (including your part: your next build, needs and spares, from what you tell it), and replies in a sentence. The card lists your suggestions with their status (waiting, adopted, partly adopted, declined) and the replies, and you get a notification when one is answered or the plan changes. Two people playing as partners edit the plan directly instead, with **Edit**.
+- **Team plan (2 vs 2):** with an LLM partner you share the team plan, but your partner keeps it: click **Suggest a change** on the TEAM PLAN card at any time, even mid-turn, and write what you'd change, in your own words. The plan doesn't change yet. At its next decision your partner reads the suggestion, adopts it, partly adopts it or declines it, changes the plan if it agrees (including your part: your next build, needs and spares, from what you tell it), and replies in a sentence. The card lists your suggestions with their status (waiting, adopted, partly adopted, declined) and the replies, and you get a notification when one is answered or the plan changes. Two people playing as partners edit the plan directly instead, with **Edit**. With the chat on, you talk the plan over with your partner in the chat instead, and it changes the plan right away (see below).
+
+## Play with a partner
+
+```bash
+python -m catan_agent.play --teams             # 2 vs 2 with an LLM teammate; then open http://127.0.0.1:8503
+python -m catan_agent.play                     # you against three bots, with an LLM coach in the chat
+python -m catan_agent.play --teams --offline   # the free offline stand-ins: no model calls  (--port, --open)
+```
+
+`play` is a shortcut into the viewer (see above): it puts you in seat 1, turns the chat on and starts the game. With `--teams` it's 2 vs 2, and an agent plays your partner's seat. All of this also works from the viewer's **Setup**: seat yourself as **You (human)** in exactly one seat, then pick **Chat with a partner**:
+
+- **LLM:** the model, which costs money.
+- **Offline stand-in (free):** no model calls, for trying out the UI.
+- **Auto:** the LLM if any seat already uses the API, otherwise the stand-in.
+- **Off:** no chat.
+
+**Check in at my decisions** sets whether the chat speaks up on its own.
+
+**Your teammate is also your agent.** In 2 vs 2 with an LLM player (agent or baseline, or a stand-in) in your partner's seat, you chat with that player. It's whoever sits opposite you (seats 1 + 3, or 2 + 4): with you in seat 1 (Red), it's White in seat 3. It does two jobs:
+
+- **Your partner:** it plays its own seat on its own, keeps the team plan with you, and trades with you. Ask it anything ("What are you building next?", "What cards do you need?"). It answers right away, even when it isn't its turn. At its own decisions, its prompt has your latest chat lines, and it follows what you agreed unless the board has changed. Its moves appear in the chat as they're played.
+- **Your agent:** ask it to act ("Set up my moves for this turn") and it proposes moves for your seat (`propose_moves`), never for its own. Nothing is played until you press **Confirm** (see Proposals below).
+  - A proposal can include a trade offer to the teammate, such as `offer:1wood>1ore`. After you confirm, it answers the offer at once, as with any offer.
+  - While it's deciding its own move, it can't propose for you, and it says so.
+- **Team plan:** the chat changes the team plan right away (`update_plan`), including your part (next, needs, spares) from what you tell it. The TEAM PLAN card marks these changes "from your chat" and "in the chat". The chat replaces **Suggest a change**: with chat off, suggestions work as before.
+- **Hidden information, one way:** while chat is on, you share your hand with your teammate, so that it can propose your moves.
+  - The chat sees your resource cards, development cards and legal moves. At its own decisions it sees your resource cards, not your development cards.
+  - You don't see its cards, though it can tell you in the chat, as a partner at a table could.
+  - Both prompts say this, and the chat header shows "sees your cards".
+  - With chat off, partners see none of each other's cards, as in the 2 vs 2 rules above. `--open-hands` is a `run.py` setting for two LLM partners; the viewer doesn't use it.
+- **Whose move is whose:** proposals for your seat are ghost pieces in your color, numbered in order with lime badges. Your teammate's plan for its own seat (`show_on_board`, style `mine`) is outlines in its color, marked with its initial. A legend under the board says which is which. In the chat, a proposal card has a chip "For your seat (Red)" in your color. Your teammate's messages and moves carry its own color.
+
+**A coach.** With no LLM teammate (you against three bots, or 2 vs 2 with a bot partner), the chat is a coach on your side:
+
+- It doesn't play a seat, and it keeps its own plan, shown as OUR PLAN in the chat card.
+- It proposes moves for your seat in the same way.
+- With a bot partner, it knows the partner plays on its own and can't read the chat, and it can call `analyze_threats`.
+
+With either kind of chat:
+
+- **Your moves:** use the YOUR MOVE panel or click the board, as anywhere in the viewer, or confirm a proposal.
+- **Chat:** ask anything, or tell it what you want to do. The quick-question buttons send common questions.
+- **Check-ins:** at each of your decisions (each setup placement, before a roll, your turn, a discard) the chat says something on its own. The **Check-ins** switch in the chat card turns this off.
+- **Board drawings:** the chat circles spots, roads and tiles on the main board and on a small board under its message (`show_on_board`). Cyan points out an option, red warns.
+- **Proposals:** a proposal is drawn as numbered ghost pieces. Nothing is played until you press **Confirm**.
+  - **Reject** discards it, and the chat hears about it in its next message.
+  - Code checks every proposal before you see it: it must be your decision, the first move must be legal, and `analyze_actions` problems block it.
+  - A proposal expires if you move on without it.
+  - Confirmed moves are played one at a time, and stop at the first one that is no longer legal.
+- **Hidden information:** the chat's prompt is built from `player_view`. A coach sees what you see. A teammate sees what its own seat sees, plus your cards (above). The leak tests check both.
+- **Setup advice:** during setup, the chat's `analyze_expansion` returns `analyze_setup`. Spots are scored the way Catanatron's value function scores them: pips plus 4 for each resource you don't produce yet. Each spot also says where its roads lead. A road's first step ends next to the new settlement, so that spot is blocked forever. A road is judged by the open spots one step further. Over 40 seeds, this ranking's top spot matched Catanatron's AlphaBeta bot's pick 84% of the time, and its top 3 always included it. Ranking by pips alone gave 27% and 64%. The agreement is partly by construction, because both use the same weighting.
+- **Facts in tool results and a fact check:** proposals and drawings come back with facts, for example "ends at spot 17, which can never be settled once we settle spot 18". A suggestion circle on a spot that can never be settled is refused. Code also reads the reply: if it says to settle, expand toward or contest a spot that can never be settled, the chat is asked once to fix it before you see the reply.
+- **Cost:** with the LLM, a chat message or check-in typically takes 2–3 model calls; the chat card shows the tokens used. Your LLM teammate's own decisions cost what any agent's do. `--offline` (or **Offline stand-in (free)** in Setup) makes no model calls: the chat is a scripted stand-in that analyses, draws, updates the plan and proposes moves, and with `--teams` the teammate's seat is the offline agent too.
 
 ## Compare players
 
@@ -167,6 +220,10 @@ How many games you need depends on the measure:
 | `catan_agent/run.py` | Plays games against bots, logs results |
 | `catan_agent/table.py` | The viewer's live game: seats, the move loop, a person's moves, offers and plan edits |
 | `catan_agent/viewer.py` | The viewer page (NiceGUI) |
+| `catan_agent/boardsvg.py` | The board as SVG, with clickable moves for a person and the chat's marks |
+| `catan_agent/partner.py` | The chat's model side: a teammate or a coach that answers, draws on the board, updates the plan and proposes moves for the person's seat |
+| `catan_agent/partner_table.py` | The chat at the viewer's table: messages, check-ins, Confirm and Reject |
+| `catan_agent/play.py` | A shortcut into the viewer, with you seated and the chat on |
 | `catan_agent/calls.py` | The page that shows a run's tool calls, turn by turn |
 
 ## Tests
@@ -186,4 +243,21 @@ The tests run offline. They cover:
 - **Threats:** `analyze_threats` names the leading opponent, and its robber suggestions never block the player's own team. The leak test covers it too.
 - **People:** the game waits for a person and takes the steps with no real choice for them. A person can offer their partner trades, within the limit. A person with an LLM partner can't edit the plan: they suggest changes, and the partner answers each one at its next decision (one sent while it decides waits for the next) and records the person's part.
 - **Tool-call page:** it shows every call of a run, read from the tool-call file or from the traces of an older run, and escapes the model's text.
-- **Viewer page:** a simulated user (NiceGUI's test client, no browser) suggests a change to the team plan, places a settlement by clicking the board and a road with a button, presses Play, sees the partner adopt the suggestion, and then sees the partner's own plan change arrive.
+- **Viewer page:** a simulated user (NiceGUI's test client, no browser) suggests a change to the team plan, places a settlement by clicking the board and a road with a button, presses Play, sees the partner adopt the suggestion, and then sees the partner's own plan change arrive. In a second page, with the chat on, the user asks their teammate (taken from the table's team) to set up their moves, sees the proposal, confirms it, and sees only their own seat move.
+- **Partner chat:**
+  - The game waits for the person and accepts only legal moves.
+  - Nothing runs until Confirm. Reject and expiry work.
+  - Proposals are checked before the person sees them, and a reply that promises a confirm card must actually make one.
+  - Check-ins happen once per decision.
+  - Setup scores and road targets are right, and the ranking agrees with Catanatron's value function.
+  - Replies pointing at spots that can never be settled get a fact check.
+- **Teammate chat:**
+  - The chat speaks as the person's 2 vs 2 partner, taken from the table's team.
+  - It shares the team plan, and its changes are marked as made in the chat.
+  - Its proposals are only for the person's seat, never while it's deciding its own move. They are drawn in the person's color and kept apart from its own `mine` marks.
+  - A confirmed offer goes to it and is answered at once.
+  - Its own decisions see the chat and the person's resource cards, but only while chat is on.
+  - **Suggest a change** is refused while the chat is on.
+- **Chat leak tests:**
+  - Changing hidden information leaves the coach's prompts unchanged.
+  - The teammate's prompts (chat and own seat) are unchanged when anything other than its own and the person's cards changes, and they do change when the person's cards change.

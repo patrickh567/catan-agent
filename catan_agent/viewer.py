@@ -6,6 +6,10 @@ API and cost money; the offline stand-ins and the bots are free. A person moves 
 panel or by clicking the marked spots, roads and tiles on the board. In 2 vs 2 games, partners who can
 read a plan (LLM players and people) share a team plan, which the page shows live. A person with an
 LLM partner suggests changes, which the partner answers at its next decision; two people edit it directly.
+With chat on (Setup) and one person at the table, the person also chats with a partner: their LLM
+teammate in 2 vs 2 (it answers at once, can update the team plan, and sees the person's cards while chat
+is on), else a coach on their side. Either one can propose moves for the person's seat, drawn as numbered
+pieces in the person's color, which are played only when the person presses Confirm.
 """
 
 from __future__ import annotations
@@ -30,8 +34,8 @@ from nicegui import ui
 from .actions import cards_text, describe, parse_id
 from .boardinfo import node_pips
 from .boardsvg import PICK_EVENT, PLAYER_FILL, RESOURCE_FILL, render_board
-from .llm import MODELS
-from .table import HUMAN, SEAT_TYPES, Table
+from .llm import MODELS, backend
+from .table import CHAT_KINDS, HUMAN, SEAT_TYPES, Table
 from .view import decision_point, event_text
 
 EFFORTS = ["low", "medium", "high", "none"]
@@ -51,6 +55,14 @@ GROUPS = [  # how a person's moves are grouped in the YOUR MOVE panel, in order
     ("", ("end_turn",)),
 ]
 MANY = 14  # spots listed as buttons in a setup placement; the board marks all of them
+QUICK = {  # quick questions in the chat: with an LLM teammate, and with a coach
+    "teammate": ["What should I do now?", "Set up my moves for this turn", "What are you building next?",
+                 "What cards do you need?", "Who's the biggest threat?"],
+    "coach": ["What should I do now?", "Where should I expand next?", "Who's the biggest threat?",
+              "Set up my moves for this turn", "Why did the plan change?"],
+}
+PROPOSAL_STATUS = {"running": "Playing…", "rejected": "Rejected", "replaced": "Replaced by a newer proposal",
+                   "expired": "Expired: that decision is over"}
 
 table = Table()
 table.new_game()
@@ -102,6 +114,24 @@ body.body--dark { background: radial-gradient(1200px 700px at 50% -10%, #1f3150 
 .cv-warn { color: #fca5a5; font-size: 12.5px; }
 .cv-log { font-size: 12.5px; line-height: 1.5; max-height: 300px; overflow-y: auto; color: #cbd5e1; width: 100%; }
 .cv-dialog { min-width: 540px; max-width: 100%; }
+.cv-chatcard { border-color: rgba(34, 211, 238, .45); }
+.cv-chat { height: 46vh; min-height: 300px; width: 100%; }
+.cv-you { align-self: flex-end; max-width: 85%; }
+.cv-you-text { background: #1d4ed8; color: #fff; border-radius: 12px 12px 2px 12px; padding: 6px 10px; font-size: 13.5px; }
+.cv-partner { background: rgba(30, 41, 59, .95); border: 1px solid #334155; border-radius: 12px 12px 12px 2px;
+              padding: 8px 10px; width: 96%; font-size: 13.5px; color: #e2e8f0; }
+.cv-partner .nicegui-markdown p { margin: 0 0 4px 0; }
+.cv-partner .nicegui-markdown ul { margin: 2px 0 4px 18px; padding: 0; }
+.cv-mate-line { font-size: 12px; color: #94a3b8; width: 96%; }
+.cv-system { align-self: center; color: #94a3b8; font-size: 12px; text-align: center; }
+.cv-mini svg { width: 100%; height: auto; border-radius: 8px; margin-top: 6px; display: block; }
+.cv-proposal { border: 1px solid #a3e635; background: rgba(163, 230, 53, .07); border-radius: 10px; padding: 8px 10px;
+               width: 96%; }
+.cv-pstep { font-size: 12.5px; color: #e2e8f0; }
+.cv-pstep b { color: #a3e635; font-family: ui-monospace, monospace; }
+.cv-chip { border-radius: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; color: #111; }
+.cv-share { background: #0e7490; color: #ecfeff; border-radius: 6px; padding: 0 6px; font-size: 11px; }
+.cv-legend { font-size: 12px; color: #cbd5e1; text-align: center; }
 """
 
 
@@ -145,6 +175,8 @@ def status_text() -> str:
     dice = f" · last roll {DICE[roll[0] - 1]}{DICE[roll[1] - 1]} {sum(roll)}" if roll else ""
     mover = state.current_color()
     text = f"Turn {state.num_turns + 1} · first to {game.vps_to_win} VP · "
+    if table.chat is not None and table.chat.executing:
+        return text + f"playing the moves you confirmed for {name(table.chat.person)}{dice}"
     if table.waiting_for_person():
         return text + f"your move, {name(mover)}{dice}"
     paused = " · paused: press Play" if table.people and not table.running else ""
@@ -229,11 +261,47 @@ def choice_groups(game, color, partner, choices: dict) -> list:
     return groups
 
 
+def chip(color, text: str) -> None:
+    """A label in a player's color: whose message, or whose seat a proposal is for."""
+    ink = "#111" if color.value in ("WHITE", "ORANGE") else "#fff"
+    ui.label(text).classes("cv-chip").style(f"background:{PLAYER_FILL[color.value]};color:{ink}")
+
+
+def chat_marks(chat) -> list:
+    """What the chat draws on the main board: the latest reply's marks until the person moves, plus the
+    numbered pieces of a proposal that is still pending (or being played)."""
+    if chat is None:
+        return []
+    latest = next((e for e in reversed(chat.feed) if e["role"] == "partner"), None)
+    marks = list(latest.get("marks") or []) if latest and latest.get("person_moves") == chat.person_moves else []
+    p = chat.proposal
+    if p is not None and p.status in ("pending", "running"):
+        marks += p.marks
+    return marks
+
+
+def legend_text(chat, marks) -> str:
+    """What the chat's marks on the board mean, so the person's proposal and the teammate's own plan can't
+    be mixed up."""
+    styles = {m.get("style") for m in marks}
+    parts = []
+    if "proposal" in styles:
+        parts.append(f"1 2 3 = proposed for your seat ({name(chat.person)}), played only when you press Confirm")
+    if "mine" in styles and chat.mate is not None:
+        parts.append(f"{chat.mate.value[0]} = {name(chat.mate)}'s own plan for its seat")
+    if "suggest" in styles:
+        parts.append("cyan = pointed out")
+    if "warn" in styles:
+        parts.append("red = warning")
+    return " · ".join(parts)
+
+
 def main() -> None:
     ui.add_css(CSS)
     ui.page_title("Catan viewer")
     local = {"version": None, "reveal": not table.people, "ids": True, "thinking_drawn": 0.0,
-             "generation": None, "plans": {}, "drawn": {}, "editing": None, "suggesting": None, "history_open": {}}
+             "generation": None, "plans": {}, "drawn": {}, "editing": None, "suggesting": None, "history_open": {},
+             "board_key": None, "move_key": None, "chat_ui": None}
 
     # ---- setup dialog ----
     with ui.dialog() as setup, ui.card().classes("cv-dialog"):
@@ -241,7 +309,8 @@ def main() -> None:
         ui.label("Seat 1 plays first. LLM seats call the OpenAI API; the offline stand-ins and the bots are free.") \
             .classes("cv-muted")
         ui.label(f"Pick “{HUMAN}” to play a seat yourself. In 2 vs 2 with an LLM partner you share a team plan: "
-                 "you suggest changes, and your partner answers them.").classes("cv-muted")
+                 "you suggest changes, and your partner answers them, or with chat on you talk it over in the "
+                 "chat.").classes("cv-muted")
         kinds = []
         for i, seat in enumerate(table.seats):
             with ui.row().classes("items-center no-wrap gap-3 w-full"):
@@ -261,12 +330,22 @@ def main() -> None:
         teams = ui.switch("2 vs 2: seats 1 + 3 against seats 2 + 4", value=table.teams) \
             .tooltip("A team wins when either partner reaches the points to win. Partners can trade with each "
                      "other; the bots never offer trades, and the ValueFunction bot never accepts them.")
+        with ui.row().classes("w-full gap-3 no-wrap items-center"):
+            chat_kind = ui.select(list(CHAT_KINDS), value=table.chat_kind, label="Chat with a partner") \
+                .props("outlined dense").classes("w-60") \
+                .tooltip("For a game with exactly one person. In 2 vs 2 with an LLM partner the chat is with that "
+                         "partner, which then sees your cards; otherwise it's a coach on your side. Auto: the LLM if "
+                         "any seat already uses the API, else the free offline stand-in.")
+            check_ins = ui.switch("Check in at my decisions", value=table.check_ins) \
+                .tooltip("The chat partner speaks up at the start of each of your decisions (one model message each)")
+        ui.label(f"The LLM chat calls the model through the {backend()}.").classes("cv-muted")
 
         def open_setup():
             for select, seat in zip(kinds, table.seats):
                 select.value = seat.kind
             seed.value, turns.value, model.value, effort.value = table.seed, table.max_turns, table.model, table.effort
             vps.value, teams.value = table.vps_to_win, table.teams
+            chat_kind.value, check_ins.value = table.chat_kind, table.check_ins
             setup.open()
 
         def apply_setup():
@@ -275,6 +354,9 @@ def main() -> None:
             table.seed, table.max_turns = int(seed.value or 0), int(turns.value or 250)
             table.vps_to_win, table.teams = int(vps.value or 10), bool(teams.value)
             table.model, table.effort = model.value, effort.value
+            table.chat_kind, table.check_ins = chat_kind.value, bool(check_ins.value)
+            if table.chat_kind != "Off" and not table.chat_on():
+                ui.notify("Chat needs exactly one seat for you; this game has no chat.", type="warning")
             table.new_game()
             setup.close()
 
@@ -362,6 +444,13 @@ def main() -> None:
 
     @ui.refreshable
     def move_panel():
+        chat = table.chat
+        if chat is not None and chat.executing:
+            with ui.element("div").classes("cv-card cv-move"):
+                with ui.row().classes("items-center gap-2 no-wrap"):
+                    ui.spinner("dots", size="1.2rem", color="lime")
+                    ui.label(f"Playing the moves you confirmed for {name(chat.person)}…").classes("cv-task")
+            return
         color = table.person_to_move() if table.waiting_for_person() else None
         if color is None:
             return
@@ -398,6 +487,10 @@ def main() -> None:
         """The LLM partner of a person on this team, if it has one (then the person suggests, not edits)."""
         mate = next(c for c in colors if c != person)
         return mate if mate in table.llm else None
+
+    def chatting_with(mate) -> bool:
+        """Whether the person talks to this LLM partner in the chat (then there's no Suggest button)."""
+        return mate is not None and table.chat is not None and table.chat.mate == mate
 
     def start_suggestion(saved, person):
         local["suggesting"] = {"saved": saved, "person": person, "text": ""}
@@ -453,13 +546,16 @@ def main() -> None:
         if last is None:
             if person is None:
                 hint = "Either partner can write one at any of its decisions."
+            elif chatting_with(partner_llm(colors, person)):
+                hint = f"Ask {name(partner_llm(colors, person))} in the chat, or wait for it to write one."
             elif partner_llm(colors, person):
                 hint = "Suggest a change, or wait for your partner to write one."
             else:
                 hint = "Write one with Edit."
             ui.label(f"No plan yet. {hint}").classes("cv-muted")
         else:
-            text = f"Change {changes}: {who(last['by'])}, turn {last['turn']}"
+            text = f"Change {changes}: {who(last['by'])}, turn {last['turn']}" + \
+                (" · from your chat" if last.get("via") == "chat" else "")
             if last["kept"]:
                 other = next(c for c in colors if c != last["by"])
                 text += f" · kept {who(other)}'s newer " + " and ".join(field_name(k) for k in last["kept"])
@@ -496,7 +592,8 @@ def main() -> None:
                     .props("dense").classes("w-full cv-small"):
                 for n in range(len(history), max(0, len(history) - 30), -1):
                     entry, before = history[n - 1], history[n - 2]["fields"] if n > 1 else {}
-                    ui.label(f"#{n} · {who(entry['by'])} · turn {entry['turn']}").classes("cv-small font-bold mt-1")
+                    ui.label(f"#{n} · {who(entry['by'])} · turn {entry['turn']}"
+                             + (" · in the chat" if entry.get("via") == "chat" else "")).classes("cv-small font-bold mt-1")
                     for k in entry["changed"]:
                         ui.label(f"{field_name(k)}: {entry['fields'][k] or '(cleared)'}").classes("cv-small")
                         if before.get(k):
@@ -537,7 +634,9 @@ def main() -> None:
                         for c in colors:
                             dot(c)
                             ui.label(who(c)).classes("cv-small")
-                    if person is not None and mate is not None and not suggesting:
+                    if person is not None and chatting_with(mate):
+                        ui.label(f"{name(mate)} updates it from your chat").classes("cv-muted")
+                    elif person is not None and mate is not None and not suggesting:
                         ui.button("Suggest a change", icon="lightbulb",
                                   on_click=lambda saved=saved, person=person: start_suggestion(saved, person)) \
                             .props("flat dense no-caps size=sm color=amber")
@@ -549,6 +648,203 @@ def main() -> None:
                     plan_editor(local["editing"])
                 if suggesting:
                     suggestion_form(local["suggesting"], mate)
+
+    # ---- the chat with a partner (table.chat) ----
+    def partner_name(chat) -> str:
+        return name(chat.mate) if chat.mate is not None else "Your coach"
+
+    async def send(text: str | None = None):
+        chat, parts = table.chat, local["chat_ui"]
+        if chat is None or parts is None:
+            return
+        text = (text if text is not None else parts["box"].value or "").strip()
+        if not text:
+            return
+        if chat.thinking:
+            ui.notify(f"{partner_name(chat)} is still answering.", type="info")
+            return
+        parts["box"].value = ""
+        await chat.ask(text)
+
+    async def confirm(pid: int):
+        if table.chat is None:
+            return
+        result = await table.chat.confirm(pid)
+        if not result.startswith("Played") or ";" in result:
+            ui.notify(result, type="warning")
+        update()
+
+    def reject(pid: int):
+        if table.chat is not None:
+            table.chat.reject(pid)
+        update()
+
+    def set_check_ins(value: bool):
+        table.check_ins = value
+        if table.chat is not None:
+            table.chat.check_ins = value
+
+    def proposal_status(box, p):
+        box.clear()
+        with box:
+            if p.status == "pending":
+                ui.button("Confirm", icon="check", on_click=lambda: confirm(p.id)).props("unelevated dense color=green-8")
+                ui.button("Reject", icon="close", on_click=lambda: reject(p.id)).props("outline dense color=grey-4")
+                ui.label("Nothing is played until you confirm.").classes("cv-muted")
+            else:
+                ui.label(PROPOSAL_STATUS.get(p.status, p.result)).classes("cv-small")
+
+    def render_entry(entry: dict, chat, parts: dict):
+        role, person, mate = entry["role"], chat.person, chat.mate
+        if role == "you":
+            with ui.column().classes("cv-you gap-0 items-end"):
+                chip(person, f"You ({name(person)})")
+                ui.label(entry["text"]).classes("cv-you-text")
+            return
+        if role == "system":
+            ui.label(entry["text"]).classes("cv-system")
+            return
+        if role == "mate":  # the teammate's own decision at its seat, outside the chat
+            with ui.row().classes("cv-mate-line items-center gap-2 no-wrap"):
+                dot(mate)
+                ui.label(entry["text"]).tooltip(f"{name(mate)} played this at its own seat")
+            return
+        with ui.element("div").classes("cv-partner"):
+            with ui.row().classes("items-center gap-2 no-wrap"):
+                if mate is not None:
+                    chip(mate, f"{name(mate)} · your partner")
+                else:
+                    ui.label("Coach").classes("font-bold text-cyan-300")
+                if entry.get("auto"):
+                    ui.label("check-in").classes("cv-share")
+                if entry.get("plan_changed"):
+                    ui.label("plan updated").classes("cv-tag")
+                ui.label(f"turn {entry['turn']}").classes("cv-muted")
+            ui.markdown(entry["text"])  # sanitized: model text
+            if entry.get("svg"):
+                ui.html(entry["svg"], sanitize=False).classes("cv-mini")  # our SVG; marks are validated ids
+            if entry.get("error"):
+                ui.label(entry["error"]).classes("cv-warn")
+            tools = [t.removeprefix("analyze_") for t in entry.get("tools", [])]
+            usage = entry.get("usage") or {}
+            ui.label(" · ".join(filter(None, [
+                ", ".join(tools) if tools else "no tools",
+                f"{entry.get('seconds', 0)}s",
+                f"{int(usage.get('input_tokens', 0)):,} in / {int(usage.get('output_tokens', 0)):,} out tokens"
+                if usage.get("calls") else "",
+            ]))).classes("cv-muted")
+        p = entry.get("proposal")
+        if p:
+            with ui.element("div").classes("cv-proposal"):
+                with ui.row().classes("items-center gap-2 no-wrap"):
+                    ui.label(f"PROPOSED MOVES #{p.id}").classes("cv-section").style("color:#a3e635")
+                    chip(person, f"For your seat ({name(person)})")
+                    ui.label("needs your Confirm").classes("cv-muted")
+                if p.summary:
+                    ui.label(p.summary).classes("cv-small")
+                for i, (aid, line) in enumerate(zip(p.steps, p.lines), 1):
+                    ui.html(f"<span class='cv-pstep'>{i}. <b>{aid}</b></span>", sanitize=True)
+                    ui.label(line).classes("cv-muted").style("margin:-2px 0 2px 18px")
+                ui.html(entry["proposal_svg"], sanitize=False).classes("cv-mini")
+                box = ui.row().classes("items-center gap-2 mt-1")
+                proposal_status(box, p)
+                parts["cards"][p.id] = (box, p, p.status)
+
+    def coach_plan(agent):
+        """A coach's own plan (in teammate mode the chat keeps the team plan, which has its own card)."""
+        log = agent.plan_log
+        with ui.row().classes("items-center justify-between w-full no-wrap"):
+            ui.label("OUR PLAN").classes("cv-field-name")
+            if log:
+                ui.label(f"version {len(log)} · turn {log[-1]['turn']}").classes("cv-muted")
+        if not agent.plan["objective"]:
+            ui.label("No plan yet. Ask your coach what to aim for.").classes("cv-muted")
+            return
+        ui.label(agent.plan["objective"]).classes("cv-field-text font-bold")
+        if agent.plan["why"]:
+            ui.label("Why: " + agent.plan["why"]).classes("cv-small")
+        if agent.plan["reconsider_if"]:
+            ui.label("Rethink if: " + agent.plan["reconsider_if"]).classes("cv-small")
+
+    @ui.refreshable
+    def chat_panel():
+        chat = table.chat
+        local["chat_ui"] = None
+        if chat is None:
+            return
+        mate = chat.mate
+        with ui.element("div").classes("cv-card cv-chatcard"):
+            with ui.row().classes("w-full items-center justify-between no-wrap"):
+                with ui.row().classes("items-center gap-2 no-wrap"):
+                    ui.label("CHAT").classes("cv-section")
+                    if mate is not None:
+                        chip(mate, f"{name(mate)} · your partner")
+                        ui.label("sees your cards").classes("cv-share") \
+                            .tooltip(f"While chat is on, {name(mate)} sees your cards and legal moves; you don't "
+                                     "see its cards.")
+                    else:
+                        ui.label("a coach on your side").classes("cv-small")
+                ui.switch("Check-ins", value=chat.check_ins, on_change=lambda e: set_check_ins(e.value)) \
+                    .props("dense").tooltip(f"{partner_name(chat)} speaks up at the start of each of your decisions "
+                                            "(one model message each)")
+            usage = ui.label().classes("cv-muted")
+            plan = ui.column().classes("w-full gap-0 cv-memory")
+            plan.set_visibility(mate is None)
+            with ui.scroll_area().classes("cv-chat") as scroller:
+                column = ui.column().classes("w-full gap-2")
+            thinking = ui.row().classes("items-center gap-2 no-wrap")
+            with ui.row().classes("gap-1 w-full"):
+                for q in QUICK["teammate" if mate is not None else "coach"]:
+                    ui.button(q, on_click=lambda q=q: send(q)) \
+                        .props("outline dense rounded no-caps size=sm color=cyan-4")
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                hint = (f"Message {name(mate)}, or ask it to set up your moves…" if mate is not None
+                        else "Ask your coach, or tell it what you want to do…")
+                box = ui.input(placeholder=hint).props("outlined dense").classes("grow")
+                box.on("keydown.enter", lambda: send())
+                ui.button(icon="send", on_click=lambda: send()).props("unelevated color=cyan-8")
+        local["chat_ui"] = {"chat": chat, "column": column, "scroller": scroller, "thinking": thinking, "usage": usage,
+                            "plan": plan, "box": box, "rendered": set(), "cards": {}, "thinking_key": None,
+                            "plan_n": None}
+
+    def sync_chat():
+        """Draw the chat's new entries, proposal states, thinking line and coach plan."""
+        parts = local["chat_ui"]
+        if (parts["chat"] if parts else None) is not table.chat:  # a new game: a new chat, or none
+            chat_panel.refresh()
+            parts = local["chat_ui"]
+        if parts is None:
+            return
+        chat = parts["chat"]
+        new = False
+        for entry in list(chat.feed):
+            if entry["id"] not in parts["rendered"]:
+                with parts["column"]:
+                    render_entry(entry, chat, parts)
+                parts["rendered"].add(entry["id"])
+                new = True
+        for pid, (box, p, drawn) in list(parts["cards"].items()):
+            if p.status != drawn:
+                proposal_status(box, p)
+                parts["cards"][pid] = (box, p, p.status)
+        if new:
+            ui.timer(0.15, lambda: parts["scroller"].scroll_to(percent=1.0), once=True)
+        thinking = (chat.thinking, tuple(chat.agent.current or ()))
+        if thinking != parts["thinking_key"]:
+            parts["thinking_key"] = thinking
+            parts["thinking"].clear()
+            if chat.thinking:
+                with parts["thinking"]:
+                    ui.spinner("dots", size="1.4rem", color="cyan")
+                    steps = ", ".join(t.removeprefix("analyze_") for t in thinking[1])
+                    ui.label(f"{partner_name(chat)} is thinking" + (f": {steps}" if steps else "…")).classes("cv-small")
+        if chat.mate is None and len(chat.agent.plan_log) != parts["plan_n"]:
+            parts["plan_n"] = len(chat.agent.plan_log)
+            parts["plan"].clear()
+            with parts["plan"]:
+                coach_plan(chat.agent)
+        u = chat.agent.meter
+        parts["usage"].set_text(f"{chat.agent.model} · {u.calls} calls · {u.input_tokens + u.output_tokens:,} tokens")
 
     # ---- panels ----
     @ui.refreshable
@@ -572,6 +868,10 @@ def main() -> None:
                             if table.teams:
                                 partner = next(c for c in table.team(color) if c != color)
                                 ui.label(f"with {name(partner)}").classes("cv-badge")
+                            if table.chat is not None and table.chat.mate is not None and color == table.chat.person:
+                                ui.label(f"{name(table.chat.mate)} sees your cards").classes("cv-share") \
+                                    .tooltip("While chat is on, your teammate sees your cards and legal moves, to plan "
+                                             "with you and propose moves for your seat; you don't see its cards.")
                         ui.label(f"{vp} VP").classes("cv-vp")
                     with ui.row().classes("items-center gap-1 cv-small"):
                         if shown:
@@ -661,34 +961,50 @@ def main() -> None:
                         ui.label(text)
 
     with ui.element("div").classes("cv-layout"):
-        board = ui.html("", sanitize=False).classes("cv-board")  # our own SVG of game data; no model text
+        with ui.column().classes("w-full gap-1"):
+            board = ui.html("", sanitize=False).classes("cv-board w-full")  # our own SVG of game data; no model text
+            legend = ui.label().classes("cv-legend w-full")
         with ui.column().classes("w-full gap-3"):
             players_panel()
             move_panel()
+            chat_panel()
             plan_panel()
             agents_panel()
             log_panel()
 
     def update():
         thinking = any(p.current is not None for p in table.llm.values())
-        if table.version != local["version"]:
-            local["version"] = table.version
+        chat = table.chat
+        executing = chat is not None and chat.executing
+        board_key = (table.version, local["ids"], id(chat), chat.feed_version if chat else 0, executing)
+        if board_key != local["board_key"]:
+            local["board_key"] = board_key
             choices = None
-            if table.waiting_for_person():
+            if table.waiting_for_person() and not executing:
                 color = table.person_to_move()
                 partner = table.people[color].partner
                 choices = {aid: describe(table.view, color, action, partner)
                            for aid, action in table.person_choices().items()}
+            marks = chat_marks(chat)
             board.content = render_board(table.view, highlight=table.last_action, show_ids=local["ids"],
-                                         choices=choices)
-            players_panel.refresh()
+                                         choices=choices, marks=marks, me=chat.person if chat else None,
+                                         mate=chat.mate if chat else None)
+            text = legend_text(chat, marks) if chat else ""
+            legend.set_text(text)
+            legend.set_visibility(bool(text))
+        if (table.version, executing) != local["move_key"]:
+            local["move_key"] = (table.version, executing)
             move_panel.refresh()
+        if table.version != local["version"]:
+            local["version"] = table.version
+            players_panel.refresh()
             log_panel.refresh()
             agents_panel.refresh()
             local["thinking_drawn"] = time.time()
         elif thinking and time.time() - local["thinking_drawn"] > 1:
             agents_panel.refresh()  # the elapsed time and the analyses as they happen
             local["thinking_drawn"] = time.time()
+        sync_chat()
         plans = plan_state()
         if table.generation != local["generation"]:  # a new game: new plans, and any edit in progress is dropped
             local.update(generation=table.generation, plans=plans, drawn={}, editing=None, suggesting=None,

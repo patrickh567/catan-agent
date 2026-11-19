@@ -30,12 +30,14 @@ def visible(game, me) -> tuple:
     )
 
 
-def hide_differently(game, me, rng):
-    """A copy that differs from `game` only in what `me` can't see."""
+def hide_differently(game, me, rng, keep=()):
+    """A copy that differs from `game` only in what `me` can't see. `keep`: other colors whose hidden
+    information `me` is shown as well (a person shares their cards with their chat partner), left as is."""
+    known = {me, *keep}
     copy = game.copy()
     state = copy.state
     for color in state.colors:
-        if color == me:
+        if color in known:
             continue
         key = player_key(state, color)
         cards = [rng.choice(RESOURCES) for _ in range(player_num_resource_cards(state, color))]
@@ -49,10 +51,10 @@ def hide_differently(game, me, rng):
     rng.shuffle(state.development_listdeck)
     for i, record in enumerate(state.action_records):
         action = record.action
-        if action.action_type == ActionType.BUY_DEVELOPMENT_CARD and action.color != me:
+        if action.action_type == ActionType.BUY_DEVELOPMENT_CARD and action.color not in known:
             state.action_records[i] = ActionRecord(action, rng.choice(DEVELOPMENT_CARDS))
         if (action.action_type == ActionType.MOVE_ROBBER and action.value[1] is not None
-                and me not in (action.color, action.value[1])):
+                and not known & {action.color, action.value[1]}):
             state.action_records[i] = ActionRecord(action, rng.choice(RESOURCES))
     copy.random = state.random = random.Random(rng.random())
     return copy

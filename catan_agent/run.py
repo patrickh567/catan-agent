@@ -360,7 +360,7 @@ def main(argv=None) -> None:
                                 "decisions": partner.trace}
         llms = [p for p in (player, partner) if isinstance(p, LLMPlayer)]
         rows = sorted((row for p in llms for row in tool_calls(p.trace, p.color.value)),
-                      key=lambda row: row["started"])
+                      key=lambda row: (row["started"], row["turn"] or 0))  # the clock can tie on Windows
         with calls_path.open("a") as f:  # both partners, in the order they decided
             for row in rows:
                 del row["started"]
