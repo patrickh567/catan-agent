@@ -264,8 +264,9 @@ def main(argv=None) -> None:
     parser.add_argument("--model", nargs="+", default=[MODELS[0]],
                         help=f"one or more (default {MODELS[0]}); with several, each game is played with each. "
                              "python -m catan_agent.models lists them and the API keys they need")
-    parser.add_argument("--effort", default="low",
-                        help="reasoning effort; pass '' to omit. Claude and Kimi use their own")
+    parser.add_argument("--effort", nargs="+", default=["low"],
+                        help="reasoning effort, one or more (default low); with several, each game is played at "
+                             "each. Pass '' to omit. Claude and Kimi use their own")
     parser.add_argument("--max-turns", type=int, default=250, help="end a game after this many turns (all players)")
     parser.add_argument("--model-calls", type=int, help="agent's model calls per decision point (default 4)")
     parser.add_argument("--analysis-calls", type=int, help="agent's analyses per decision point (default 6)")
@@ -288,6 +289,7 @@ def main(argv=None) -> None:
                      else "--opponents needs three of W, F, R, e.g. W,W,F")
     kinds = list(dict.fromkeys(args.player))
     models = list(dict.fromkeys(args.model))
+    efforts = list(dict.fromkeys(args.effort))
     if not args.fake:
         missing = []
         for model in models:
@@ -318,29 +320,34 @@ def main(argv=None) -> None:
               f"{args.open_hands}" if team else f"vs {','.join(opponents)}")
     versus += f"; threats tool {args.threats}; trade builds {args.trade_builds}"
     via = "the offline fake model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
-    print(f"{who} with {via} (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
+    print(f"{who} with {via} (effort {', '.join(e or 'default' for e in efforts)}) {versus}; "
+          f"first to {args.vps_to_win} VP; "
           f"{args.games} game(s) each{f' in {n} variants' if (n := max(map(len, variants.values()))) > 1 else ''}, "
           f"{args.workers} at a time")
-    own_effort = [m for m in models if args.effort and not effort_for(m, args.effort)]
+    asked = next((e for e in efforts if e), "")
+    own_effort = [m for m in models if asked and not effort_for(m, asked)]
     if own_effort:
         print(f"{', '.join(own_effort)} set their own reasoning effort; --effort applies to the other models.")
 
-    def llm_player(kind, color, variant, model):
-        return PLAYERS[kind](color, model=model, effort=args.effort, budget=budgets[kind], teams=team,
+    def llm_player(kind, color, variant, model, effort):
+        return PLAYERS[kind](color, model=model, effort=effort, budget=budgets[kind], teams=team,
                              **variant, **({"responder": FakeModel()} if args.fake else {}))
 
     def model_suffix(model):  # in arm names, when the run has several models
         return f", {model}" if len(models) > 1 else ""
 
+    def effort_suffix(effort):  # in arm names, when the run has several efforts
+        return f", {effort or 'default'} effort" if len(efforts) > 1 else ""
+
     def play(job):
-        seed, seat, kind, variant, model = job
-        player = llm_player(kind, Color.RED, variant, model)
+        seed, seat, kind, variant, model, effort = job
+        player = llm_player(kind, Color.RED, variant, model, effort)
         partner = None
         if args.partner == "same":
-            partner = llm_player(kind, PARTNER_COLOR, variant, model)
+            partner = llm_player(kind, PARTNER_COLOR, variant, model, effort)
         elif team:
             partner = BOTS[args.partner](PARTNER_COLOR)
-        suffix = variant_suffix(variant) + model_suffix(model)
+        suffix = variant_suffix(variant) + model_suffix(model) + effort_suffix(effort)
         record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
@@ -350,13 +357,14 @@ def main(argv=None) -> None:
         record["provider"] = "offline" if args.fake else route(model).provider.name
         return record, player, partner
 
-    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind, variant, model)
-            for i in range(args.games) for model in models for kind in kinds for variant in variants[kind]]
-    arms = list(dict.fromkeys(kind + variant_suffix(variant) + model_suffix(model)
-                              for _, _, kind, variant, model in jobs))
+    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind, variant, model, effort)
+            for i in range(args.games) for model in models for effort in efforts for kind in kinds
+            for variant in variants[kind]]
+    arms = list(dict.fromkeys(kind + variant_suffix(variant) + model_suffix(model) + effort_suffix(effort)
+                              for _, _, kind, variant, model, effort in jobs))
     started = time.perf_counter()
     records = []
-    for done, ((seed, seat, kind, variant, model), (record, player, partner)) in enumerate(
+    for done, ((seed, seat, kind, variant, model, effort), (record, player, partner)) in enumerate(
             in_parallel(jobs, args.workers, play), start=1):
         records.append(record)
         with results_path.open("a") as f:
@@ -372,7 +380,8 @@ def main(argv=None) -> None:
             for row in rows:
                 del row["started"]
                 f.write(json.dumps({"seed": seed, "seat": seat, "arm": record["arm"]} | row) + "\n")
-        slug = (variant_suffix(variant) + model_suffix(model)).replace(", ", "_").replace(" ", "-").replace("/", "-")
+        slug = ((variant_suffix(variant) + model_suffix(model) + effort_suffix(effort))
+                .replace(", ", "_").replace(" ", "-").replace("/", "-"))
         (out / "traces" / f"{stamp}_{kind}{slug}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
         if record["won"]:
             outcome = "WON" if record["winner"] == player.color.value else f"WON (partner {record['winner']})"

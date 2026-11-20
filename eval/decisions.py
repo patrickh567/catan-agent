@@ -46,7 +46,7 @@ from catan_agent.players import PersonPlayer
 from catan_agent.seating import seat_players
 from catan_agent.view import decision_point
 
-from .compare import SETTINGS, bootstrap_difference
+from .compare import SETTINGS, bootstrap_difference, effort_rank
 from .run import (BOTS, FLAGS, PARTNER_COLOR, PLAYERS, SWITCH, TEAM_OPPONENT_COLORS, in_parallel, variant_suffix,
                   variants_for)
 from .situations import CATEGORIES, SITUATIONS, partner_of
@@ -391,13 +391,6 @@ def judge_cost(record: dict) -> float | None:
     price_in, price_cached, price_out = prices
     return ((verdict["input_tokens"] - verdict["cached_input_tokens"]) * price_in
             + verdict["cached_input_tokens"] * price_cached + verdict["output_tokens"] * price_out) / 1e6
-
-
-EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # reasoning efforts, least first
-
-
-def effort_rank(effort) -> int:
-    return EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS)
 
 
 def report(records: list[dict], k: int | None = None) -> str:

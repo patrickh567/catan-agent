@@ -46,7 +46,7 @@ Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (s
 - `--threats on|off|both`: the agent's `analyze_threats` tool (default on)
 - `--trade-builds on|off|both`: whether the prompt lists the settlements and cities one bank trade away, as the trade and the build to submit (default on)
 - `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`); with several names, every game is played with each model (see [Models](#models))
-- `--effort low`
+- `--effort low`; with several, such as `--effort low medium high`, every game is played at each
 - `--max-turns 250`
 - per-decision budgets: `--model-calls`, `--analysis-calls`, `--output-tokens`
 

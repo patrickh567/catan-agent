@@ -2,7 +2,7 @@
 
 import json
 
-from eval.compare import SETTINGS, load, task
+from eval.compare import SETTINGS, load, report, task
 from eval.run import main, variant_suffix, variants_for
 
 
@@ -43,3 +43,13 @@ def test_trade_builds_can_be_switched_off_in_solo_games_too():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"trade_builds": [True, False]}
     variants = variants_for("baseline", choices, team=False)
     assert [variant_suffix(v) for v in variants] == ["", ", no trade builds"]
+
+
+def test_a_run_plays_each_game_at_each_effort(tmp_path):
+    main(["--player", "agent", "--fake", "--games", "1", "--vps-to-win", "4", "--effort", "high", "low",
+          "--out", str(tmp_path)])
+    records = load(list(tmp_path.glob("*_agent.jsonl")))
+    assert {(r["arm"], r["effort"]) for r in records} == {("agent, high effort", "high"), ("agent, low effort", "low")}
+    assert len(list((tmp_path / "traces").glob("*.json"))) == 2  # one trace per effort: neither overwrites the other
+    text = report(records)
+    assert "high effort minus" in text and "low effort, over 1 paired games" in text  # low is the reference

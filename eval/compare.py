@@ -27,6 +27,7 @@ from collections import defaultdict
 from catan_agent.models import price
 
 REFERENCE = "baseline"  # among players with the same features, the others are compared with this one
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # reasoning efforts, least first
 SETTINGS = {  # a player setting the runner can vary: (default, how an arm's name marks the other value, 2 vs 2 only)
     "team_plan": (True, "no team plan", True),
     "trading": (True, "no trades", True),
@@ -38,6 +39,10 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
           "trade_builds": False}
 # ^ what games recorded before a setting existed were played with
+
+
+def effort_rank(effort) -> int:
+    return EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS)
 
 
 def load(paths) -> list[dict]:
@@ -120,7 +125,7 @@ def report(records: list[dict], prices=None) -> str:
     arms: dict[tuple, list[dict]] = defaultdict(list)
     for r in records:
         arms[arm(r)].append(r)
-    names = list(arms)
+    names = sorted(arms, key=lambda n: effort_rank(n[3]))  # the same player from the least effort to the most
     # Each player's label marks the settings that differ between the players compared, and the model and effort
     # when those differ.
     varies = [i for i, name in enumerate(SETTINGS) if len({n[1][i] for n in names if n[1][i] is not None}) > 1]
