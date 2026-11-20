@@ -427,4 +427,4 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 | Dedicated API key with spend limit, per-session and daily caps | The public URL spends the project's API budget |
 | Static board image in the demo | A text-only board summary is hard for users to follow |
 | 2 vs 2 team games, and decision tasks with pass^k (§15) | Games alone rarely show edge cases or impossible requests, and repeated games mix luck with consistency |
-| Builds one bank trade away listed after the legal actions (§5.2), as a setting (`--trade-builds`) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (RESULTS.md) |
+| Builds one bank trade away listed after the legal actions (§5.2), as a setting (`--trade-builds`) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (eval/RESULTS.md) |

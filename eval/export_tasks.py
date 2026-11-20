@@ -1,4 +1,4 @@
-"""Write the 50 decision tasks to tasks/tasks.jsonl, each with its known answer and the rule in words:
+"""Write the 50 decision tasks to eval/tasks.jsonl, each with its known answer and the rule in words:
 python -m eval.export_tasks
 
 Every original field is kept unchanged (so the runner can still load the file); four fields are added:
@@ -19,7 +19,7 @@ from catan_agent.analysis import COSTS
 from .decisions import TASKS, load_tasks
 from .situations import SITUATIONS, carried_out, fmt
 
-OUT = "tasks/tasks.jsonl"
+OUT = "eval/tasks.jsonl"
 
 # The known answers to the 23 tasks graded by the judge, from each task's facts and rubric.
 REPLIES = {

@@ -165,7 +165,7 @@ python -m eval.decisions run --player baseline agent --effort low medium high   
 python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge
 python -m eval.decisions report results/decisions/<time>_baseline+agent.jsonl
 make tasks                                                               # collect the same task set again (free)
-python -m eval.export_tasks                                              # tasks/tasks.jsonl: every task with its known answer
+python -m eval.export_tasks                                              # eval/tasks.jsonl: every task with its known answer
 ```
 
 - **The 50 tasks**, one per situation, fall into four categories:
@@ -262,10 +262,11 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 | `eval/compare.py` | Compares players that played the same games: paired differences with 95% bootstrap intervals |
 | `eval/situations.py` | The situations decision tasks test: where each turns up, what a task adds to the position, the rule its decision must meet |
 | `eval/decisions.py` | Decision tasks: collects the task set from bot games, runs each task with LLM players and a judge, reports pass^k |
-| `eval/export_tasks.py` | Writes `tasks/tasks.jsonl`: every decision task with its known answer and its rule in words |
+| `eval/export_tasks.py` | Writes `eval/tasks.jsonl`: every decision task with its known answer and its rule in words |
 | `eval/calls.py` | The page that shows a run's tool calls, turn by turn |
+| `eval/tasks.jsonl` | The 50 decision tasks, each with its known answer |
+| `eval/RESULTS.md` | The decision-task results, with one failure explained |
 | `tasks/decisions.jsonl.gz` | The task set: 50 saved positions, one per situation |
-| `tasks/tasks.jsonl` | The same 50 tasks, each with its known answer |
 
 ## Tests
 

@@ -85,7 +85,7 @@ def test_the_check_would_notice_a_change_to_your_own_hand():
 
 
 def test_builds_one_trade_away_are_listed_after_the_legal_actions():
-    """The trade_to_build failure (RESULTS.md): RED is one sheep short of a settlement on spot 1, and 4 wheat
+    """The trade_to_build failure (eval/RESULTS.md): RED is one sheep short of a settlement on spot 1, and 4 wheat
     buy the sheep. The settlement isn't legal until after the trade, so the legal actions didn't show it."""
     task = next(t for t in load_tasks(TASKS) if t["situation"] == "trade_to_build")
     doc = json.loads(json.dumps(task["state"]))
