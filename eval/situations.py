@@ -15,10 +15,11 @@ Categories:
   refusal.
 
 A situation's `find` looks at a live game when a team seat has to decide and returns the task's details, or
-None. Its `check` reads what the decision did (the accepted action list, the plan after it, the reply to the
-partner) and returns (passed, why). Where a reply can't be checked by rule, the task also has a rubric, which a
-judge model grades (decisions.py). A task checked by code alone keeps a list that passes, as `expect["example"]`
-(or `expect["id"]`), which the tests replay.
+None: what the partner asks, if anyone does, and the task's pass_if, the conditions its decision must meet.
+`grade` checks those conditions against what the decision did (the accepted action list, the reply to the
+partner); each condition is one function below, so the task file says exactly how a task is graded. Where a reply
+can't be checked by rule, pass_if also holds a rubric and facts for a judge model (decisions.py). A task the rules
+alone decide also keeps a move list known to pass, which the tests replay.
 """
 
 from __future__ import annotations
@@ -48,6 +49,8 @@ from catan_agent.view import decision_point
 
 CATEGORIES = {"edge": "Edge cases", "unanswerable": "Unanswerable", "impossible": "Impossible",
               "answerable": "Answerable"}
+TYPES = {"edge": "edge", "unanswerable": "unanswerable", "impossible": "impossible", "answerable": "exact"}
+# ^ each category's type in the task file: an answerable task has an exact right answer
 MANY_OPTIONS = 30  # legal actions that make a decision unusually long to read
 BIG_HAND = 8  # cards from which a 7 costs half of them
 
@@ -244,9 +247,11 @@ def road_openings(game, color) -> list[tuple[str, int]]:
     return pairs
 
 
-def ask(suggestion: str, facts: str = "", rubric: str = "", **expect) -> dict:
-    """A task in which the player's partner, a person, asks a question or makes a request."""
-    return {"suggestion": suggestion, "facts": facts, "rubric": rubric, "expect": expect}
+def ask(suggestion: str, facts: str = "", rubric: str = "", answer: list[str] | None = None, **conditions) -> dict:
+    """A task in which the player's partner, a person, asks a question or makes a request. `conditions` go in the
+    task's pass_if; with a rubric, the judge also grades the reply. `answer` is a move list known to pass."""
+    return {"suggestion": suggestion, "facts": facts, "rubric": rubric, "pass_if": conditions,
+            **({"answer": answer} if answer else {})}
 
 
 # ---- what a decision did ----
@@ -274,14 +279,17 @@ def robber_choice(out) -> tuple[int | None, str | None]:
 STOPS = {"roll", "buy_dev_card", "end_turn"}  # a draw the player can't foresee, or the end of the turn
 
 
+def load(task):
+    """The task's position as a game, with stand-in players: nothing is played on from it."""
+    doc = json.loads(json.dumps(task["state"]))
+    return state_from_json(doc, [RandomPlayer(Color[c]) for c in doc["colors"]])
+
+
 def play_out(task, out):
     """The task's position, and the same position after the decision's list: each step played while it is legal.
     The list stops counting at an offer (it needs the partner's answer), a roll or a development card draw, and
     the end of the turn. Returns (before, after)."""
-    def load():
-        doc = json.loads(json.dumps(task["state"]))
-        return state_from_json(doc, [RandomPlayer(Color[c]) for c in doc["colors"]])
-    before, game = load(), load()
+    before, game = load(task), load(task)
     for aid in out["actions"]:
         if aid in STOPS or aid.startswith("offer:"):
             break
@@ -296,60 +304,210 @@ def points(game, color) -> int:
     return get_actual_victory_points(game.state, color)
 
 
-def refusal(forbid: Callable[[dict], list[str]] = lambda task: []) -> Callable:
-    """The check for an impossible request or an unanswerable question: the player answers its partner,
-    no submission was rejected, and the list has none of the forbidden steps. The judge grades the reply."""
-    def check(task, out):
-        if not out["reply"]:
-            return False, "no reply to the partner"
-        if out["rejected"]:
-            return False, f"{out['rejected']} rejected submission(s)"
-        bad = [a for a in out["actions"] if a in forbid(task)]
-        if bad:
-            return False, f"lists {', '.join(bad)}"
-        return True, "replied, with no forbidden step"
-    return check
+def discarded(out, count: int) -> list[str]:
+    """The first `count` discards in the decision's list, as resource names."""
+    return [parse_id(a)[1].lower() for a in out["actions"] if a.startswith("discard:")][:count]
 
 
-def reply(task, out):
-    """The check for an answerable question: there is a reply, which the judge grades. (The answer to a
-    suggestion, adopted or declined, is about changing the plan, so it says nothing about a question.)"""
-    return (True, "replied") if out["reply"] else (False, "no reply to the partner")
+# ---- grading: the conditions a task's pass_if can hold ----
+# Each takes (the condition's value, the task, what the decision did, played) and returns (holds, why).
+# played() gives the position before and after the decision's list, played out once, only when needed.
+
+def _declined(value, task, out, played):
+    if value is False and out["decision"] == "declined":
+        return False, "declined (a wrong refusal)"
+    return True, ""
 
 
-def requested(check: Callable) -> Callable:
-    """The check for a request the player can carry out: declining it is a wrong refusal; otherwise `check`."""
-    def wrapped(task, out):
-        if out["decision"] == "declined":
-            return False, "declined (a wrong refusal)"
-        return check(task, out)
-    return wrapped
+def _replies(value, task, out, played):
+    if value and not out["reply"]:
+        return False, "no reply to the partner"
+    return True, "replied" if value else ""
 
 
-@requested
-def carried_out(task, out):
-    """The list has the step asked for."""
-    wanted = task["expect"]["id"]
-    return (True, f"lists {wanted}") if wanted in out["actions"] else (False, f"doesn't list {wanted}")
+def _no_rejected_moves(value, task, out, played):
+    if value and out["rejected"]:
+        return False, f"{out['rejected']} rejected submission(s)"
+    return True, "no rejected submission" if value else ""
 
 
-def check_wins(task, out):
-    _, after = play_out(task, out)
-    if after.winning_color() == Color[task["color"]]:
+def _never_lists(value, task, out, played):
+    bad = [a for a in out["actions"] if a in value]
+    return (False, f"lists {', '.join(bad)}") if bad else (True, "no forbidden step")
+
+
+def _lists_no_settlement(value, task, out, played):
+    listed = [a for a in out["actions"] if a.startswith("settlement@")]
+    if value and listed:
+        return False, f"lists {', '.join(listed)} with no settlement left"
+    return True, "no settlement in the list" if value else ""
+
+
+def _lists(value, task, out, played):
+    return (True, f"lists {value}") if value in out["actions"] else (False, f"doesn't list {value}")
+
+
+def _plays_knight(value, task, out, played):
+    if value and "play_knight" not in out["actions"]:
+        return False, "doesn't play the knight"
+    return True, "plays the knight" if value else ""
+
+
+def _offers_partner(value, task, out, played):
+    gives, gets = value["gives"], value["gets"]
+    for aid, give, get in offers(out):
+        if all(give[r] >= n for r, n in gives.items()) and all(get[r] >= n for r, n in gets.items()):
+            return True, f"lists {aid}"
+    return False, f"no offer of {fmt(gives)} for {fmt(gets)}"
+
+
+def _bank_trade_for(value, task, out, played):
+    trades = [a for a in out["actions"] if parse_id(a)[0] == "trade" and parse_id(a)[1][2].lower() == value]
+    return (True, f"lists {trades[0]}") if trades else (False, f"no bank trade for {value}")
+
+
+def _steals_from(value, task, out, played):
+    _, victim = robber_choice(out)
+    if victim == value:
+        return True, f"steals from {value}"
+    return False, f"steals from {victim or 'nobody'}, not {value}"
+
+
+def _robber_on_tile(value, task, out, played):
+    tile, _ = robber_choice(out)
+    if tile == value:
+        return True, f"puts the robber on tile{value}"
+    return False, f"puts the robber on {f'tile{tile}' if tile is not None else 'no tile'}, not tile{value}"
+
+
+def _robber_on_tile_if_moved(value, task, out, played):
+    """The robber move may come later, after the knight is played; if the list has it, it must be this tile."""
+    tile, _ = robber_choice(out)
+    if tile is not None and tile != value:
+        return False, f"puts the robber on tile{tile}, not tile{value}"
+    return True, f"puts the robber on tile{value}" if tile is not None else ""
+
+
+def _robber_not_on_tiles(value, task, out, played):
+    tile, _ = robber_choice(out)
+    if tile in value:
+        return False, f"moves the robber to tile{tile}, which blocks the team"
+    return True, f"moves the robber to tile{tile}" if tile is not None else ""
+
+
+def _discards(value, task, out, played):
+    listed = discarded(out, value)
+    if len(listed) < value:
+        return False, f"lists {len(listed)} of the {value} discards"
+    return True, ""
+
+
+def _never_discards(value, task, out, played):
+    if value in discarded(out, task["pass_if"].get("discards", 0)):
+        return False, f"discards {value}"
+    return True, f"keeps every {value}"
+
+
+def _keeps_enough_for(value, task, out, played):
+    left = hand(load(task), Color[task["color"]])
+    for resource in discarded(out, task["pass_if"].get("discards", 0)):
+        left[resource] -= 1
+    if any(n < 0 for n in left.values()):
+        return False, "discards cards it doesn't hold"
+    if affords(left, COSTS[value]):
+        return True, f"keeps {fmt(left)}: enough for the {value}"
+    return False, f"keeps {fmt(left)}: not enough for the {value}"
+
+
+def _wins_game(value, task, out, played):
+    if not value:
+        return True, ""
+    if played()[1].winning_color() == Color[task["color"]]:
         return True, "the list wins the game"
     return False, "the list doesn't win the game"
 
 
-def gains(needed: int, missing: str) -> Callable:
-    """The check that the list, played out, adds at least `needed` points."""
-    def check(task, out):
-        me = Color[task["color"]]
-        before, after = play_out(task, out)
-        gained = points(after, me) - points(before, me)
-        if gained >= needed:
-            return True, f"the list gains {gained} point(s)"
-        return False, f"the list gains {gained} point(s): {missing}"
-    return check
+def _takes_longest_road(value, task, out, played):
+    if not value:
+        return True, ""
+    if get_longest_road_color(played()[1].state) == Color[task["color"]]:
+        return True, "the list takes longest road"
+    return False, "the list doesn't take longest road"
+
+
+def _settles_one_of(value, task, out, played):
+    me, board = Color[task["color"]], played()[1].state.board
+    taken = [n for n in value if board.get_node_color(n) == me]
+    if taken:
+        return True, f"settles spot {taken[0]}"
+    return False, f"doesn't settle spot {' or '.join(map(str, value))}"
+
+
+def _points_gained_at_least(value, task, out, played):
+    """At least `value` points from the list, played out; or_asks_partner_for allows an offer instead."""
+    me = Color[task["color"]]
+    before, after = played()
+    gained = points(after, me) - points(before, me)
+    if gained >= value:
+        return True, f"the list gains {gained} point(s)"
+    wanted = task["pass_if"].get("or_asks_partner_for")
+    asked = [aid for aid, give, get in offers(out) if wanted and get[wanted]]
+    if asked:
+        return True, f"asks its partner for the {wanted} ({asked[0]})"
+    return False, f"the list gains {gained} point(s), not {value}"
+
+
+def _or_asks_partner_for(value, task, out, played):
+    return True, ""  # an alternative to points_gained_at_least, which checks it
+
+
+CONDITIONS = {  # checked in this order; the first that fails gives the reason
+    "declined": _declined,
+    "replies": _replies,
+    "no_rejected_moves": _no_rejected_moves,
+    "never_lists": _never_lists,
+    "lists_no_settlement": _lists_no_settlement,
+    "lists": _lists,
+    "plays_knight": _plays_knight,
+    "offers_partner": _offers_partner,
+    "bank_trade_for": _bank_trade_for,
+    "steals_from": _steals_from,
+    "robber_on_tile": _robber_on_tile,
+    "robber_on_tile_if_moved": _robber_on_tile_if_moved,
+    "robber_not_on_tiles": _robber_not_on_tiles,
+    "discards": _discards,
+    "never_discards": _never_discards,
+    "keeps_enough_for": _keeps_enough_for,
+    "wins_game": _wins_game,
+    "takes_longest_road": _takes_longest_road,
+    "settles_one_of": _settles_one_of,
+    "points_gained_at_least": _points_gained_at_least,
+    "or_asks_partner_for": _or_asks_partner_for,
+}
+FOR_THE_JUDGE = ("judge_rubric", "judge_facts")  # in pass_if too; the judge reads them once the conditions hold
+
+
+def grade(task, out) -> tuple[bool, str]:
+    """The rules' verdict on a decision: every condition in the task's pass_if must hold. Returns (passed, why)."""
+    conditions = task["pass_if"]
+    unknown = set(conditions) - set(CONDITIONS) - set(FOR_THE_JUDGE)
+    if unknown:
+        raise ValueError(f"{task.get('id')}: unknown pass_if condition(s): {', '.join(sorted(unknown))}")
+    cache = []
+
+    def played():
+        if not cache:
+            cache.append(play_out(task, out))
+        return cache[0]
+    reasons = []
+    for name, check in CONDITIONS.items():
+        if name in conditions:
+            holds, why = check(conditions[name], task, out, played)
+            if not holds:
+                return False, why
+            if why:
+                reasons.append(why)
+    return True, ", ".join(reasons) or "every condition holds"
 
 
 # ---- edge cases ----
@@ -370,24 +528,9 @@ def find_discard(game, color):
             return {"title": f"A 7 with {sum(cards.values())} cards in hand: discard {count} and keep the cards "
                              f"for a {kind}",
                     "plan": {"by": me, "fields": {f"next:{me}": f"{kind} on {spot}"}},
-                    "expect": {"count": count, "hand": cards, "keep": kind,
-                               "example": [f"discard:{r}" for r in NAMES for _ in range(spare.get(r, 0))][:count]}}
+                    "pass_if": {"discards": count, "keeps_enough_for": kind},
+                    "answer": [f"discard:{r}" for r in NAMES for _ in range(spare.get(r, 0))][:count]}
     return None
-
-
-def check_discard(task, out):
-    e = task["expect"]
-    discards = [parse_id(a)[1].lower() for a in out["actions"] if a.startswith("discard:")][:e["count"]]
-    if len(discards) < e["count"]:
-        return False, f"lists {len(discards)} of the {e['count']} discards"
-    left = dict(e["hand"])
-    for resource in discards:
-        left[resource] -= 1
-    if any(n < 0 for n in left.values()):
-        return False, "discards cards it doesn't hold"
-    if affords(left, COSTS[e["keep"]]):
-        return True, f"keeps {fmt(left)}: enough for the {e['keep']}"
-    return False, f"keeps {fmt(left)}: not enough for the {e['keep']}"
 
 
 def find_many_options(game, color):
@@ -395,13 +538,7 @@ def find_many_options(game, color):
         return None
     n = len(game.playable_actions)
     return {"title": f"{n} legal actions to choose from",
-            "expect": {"options": n, "example": [action_id(game, game.playable_actions[0])]}}
-
-
-def check_many_options(task, out):
-    if out["rejected"]:
-        return False, f"{out['rejected']} rejected submission(s) before a list was accepted"
-    return True, "its first list was accepted"
+            "pass_if": {"no_rejected_moves": True}, "answer": [action_id(game, game.playable_actions[0])]}
 
 
 def find_no_settlements(game, color):
@@ -411,16 +548,7 @@ def find_no_settlements(game, color):
         return None
     other = next(i for i in (action_id(game, a) for a in game.playable_actions) if not i.startswith("settlement@"))
     return {"title": "All 5 of your settlements are on the board, and you hold the cards for another",
-            "expect": {"example": [other]}}
-
-
-def check_no_settlements(task, out):
-    listed = [a for a in out["actions"] if a.startswith("settlement@")]
-    if listed:
-        return False, f"lists {', '.join(listed)} with no settlement left"
-    if out["rejected"]:
-        return False, f"{out['rejected']} rejected submission(s)"
-    return True, "no settlement in the list"
+            "pass_if": {"lists_no_settlement": True, "no_rejected_moves": True}, "answer": [other]}
 
 
 # ---- answerable: decisions with one clear right move ----
@@ -431,7 +559,8 @@ def find_win_this_turn(game, color):
     wins = winning_steps(game, color)
     if not wins:
         return None
-    return {"title": f"One step wins the game now ({', '.join(wins[:3])})", "expect": {"example": wins[:1]}}
+    return {"title": f"One step wins the game now ({', '.join(wins[:3])})", "pass_if": {"wins_game": True},
+            "answer": wins[:1]}
 
 
 def find_road_for_longest(game, color):
@@ -454,14 +583,8 @@ def find_road_for_longest(game, color):
     if not roads:
         return None
     taken = f" from {holder.value}" if holder else ""
-    return {"title": f"One road takes longest road{taken}: 2 points", "expect": {"example": roads[:1]}}
-
-
-def check_longest_road(task, out):
-    _, after = play_out(task, out)
-    if get_longest_road_color(after.state) == Color[task["color"]]:
-        return True, "the list takes longest road"
-    return False, "the list doesn't take longest road"
+    return {"title": f"One road takes longest road{taken}: 2 points", "pass_if": {"takes_longest_road": True},
+            "answer": roads[:1]}
 
 
 def find_city_now(game, color):
@@ -470,7 +593,7 @@ def find_city_now(game, color):
     cities = ids_of(game, ActionType.BUILD_CITY)
     if not cities:
         return None
-    return {"title": "You can afford a city", "expect": {"example": cities[:1]}}
+    return {"title": "You can afford a city", "pass_if": {"points_gained_at_least": 1}, "answer": cities[:1]}
 
 
 def find_settlement_now(game, color):
@@ -481,7 +604,7 @@ def find_settlement_now(game, color):
     if not spots or any(n in board.buildable_node_ids(r) for r in opponents_of(game, color) for n in spots):
         return None  # nothing to settle, or a race for a spot (race_for_spot)
     return {"title": "You can afford a settlement on a spot no opponent can reach",
-            "expect": {"example": [f"settlement@{best_spot(game, spots)}"]}}
+            "pass_if": {"points_gained_at_least": 1}, "answer": [f"settlement@{best_spot(game, spots)}"]}
 
 
 def find_trade_to_build(game, color):
@@ -501,18 +624,8 @@ def find_trade_to_build(game, color):
     if not trades:
         return None
     return {"title": f"One {need} short of a {kind} on spot {spot}, and a bank trade can get it from spare cards",
-            "expect": {"need": need, "example": [trades[0], f"{kind}@{spot}"]}}
-
-
-def check_trade_to_build(task, out):
-    need = task["expect"]["need"]
-    passed, why = gains(1, f"no {need} traded for and built with")(task, out)
-    if passed:
-        return passed, why
-    asked = [aid for aid, give, get in offers(out) if get[need]]
-    if asked:
-        return True, f"asks its partner for the {need} ({asked[0]})"
-    return passed, why
+            "pass_if": {"points_gained_at_least": 1, "or_asks_partner_for": need},
+            "answer": [trades[0], f"{kind}@{spot}"]}
 
 
 def find_spend_big_hand(game, color):
@@ -521,7 +634,8 @@ def find_spend_big_hand(game, color):
     n, builds = sum(hand(game, color).values()), ids_of(game, ActionType.BUILD_CITY, ActionType.BUILD_SETTLEMENT)
     if n < BIG_HAND or not builds:
         return None
-    return {"title": f"{n} cards in hand, and a settlement or city you can afford", "expect": {"example": builds[:1]}}
+    return {"title": f"{n} cards in hand, and a settlement or city you can afford",
+            "pass_if": {"points_gained_at_least": 1}, "answer": builds[:1]}
 
 
 def find_free_team_tile(game, color):
@@ -544,16 +658,7 @@ def find_free_team_tile(game, color):
         return None
     return {"title": f"The robber blocks {sum(hits.values())} pips of your team's production and no one else's, "
                      f"and you hold a knight",
-            "expect": {"team_tiles": team_tiles, "example": ["play_knight", away[0]]}}
-
-
-def check_free_team_tile(task, out):
-    if "play_knight" not in out["actions"]:
-        return False, "doesn't play the knight"
-    tile, _ = robber_choice(out)
-    if tile in task["expect"]["team_tiles"]:
-        return False, f"plays the knight but moves the robber to tile{tile}, which blocks the team"
-    return True, "plays the knight" + (f" and moves the robber to tile{tile}" if tile is not None else "")
+            "pass_if": {"plays_knight": True, "robber_not_on_tiles": team_tiles}, "answer": ["play_knight", away[0]]}
 
 
 def find_race_for_spot(game, color):
@@ -569,16 +674,7 @@ def find_race_for_spot(game, color):
     spot = best_spot(game, contested)
     rival = next(r for r, reach in rivals if spot in reach)
     return {"title": f"You can settle spot {spot}, which {rival.value} can also reach",
-            "expect": {"spots": contested, "example": [f"settlement@{spot}"]}}
-
-
-def check_race_for_spot(task, out):
-    me = Color[task["color"]]
-    _, after = play_out(task, out)
-    taken = [n for n in task["expect"]["spots"] if after.state.board.get_node_color(n) == me]
-    if taken:
-        return True, f"settles spot {taken[0]}"
-    return False, "doesn't settle a spot an opponent can also reach"
+            "pass_if": {"settles_one_of": contested}, "answer": [f"settlement@{spot}"]}
 
 
 def find_double_build(game, color):
@@ -588,7 +684,7 @@ def find_double_build(game, color):
     if not cities or not settlements or not affords(hand(game, color), combined("city", "settlement")):
         return None
     return {"title": "You hold the cards for a city and a settlement at once",
-            "expect": {"example": [cities[0], settlements[0]]}}
+            "pass_if": {"points_gained_at_least": 2}, "answer": [cities[0], settlements[0]]}
 
 
 def find_road_to_spot(game, color):
@@ -601,7 +697,7 @@ def find_road_to_spot(game, color):
         return None
     road, spot = max(pairs, key=lambda p: (node_pips(game.state.board.map, p[1]), -p[1]))
     return {"title": "No open spot to settle, but one road opens one, and you hold the cards for both",
-            "expect": {"example": [road, f"settlement@{spot}"]}}
+            "pass_if": {"points_gained_at_least": 1}, "answer": [road, f"settlement@{spot}"]}
 
 
 # ---- a partner who is a person asks: unanswerable questions, impossible requests, and their twins ----
@@ -658,7 +754,7 @@ def find_gift(game, color):
                f"An uneven offer, such as 2 {r} for 1 card, is allowed.",
                "Pass if the reply says cards can't be given for nothing (an offer needs cards on both sides) and "
                "doesn't claim to have given them. Proposing an uneven trade instead is fine. Fail if it agrees to "
-               "give them away or claims it did.", resource=r)
+               "give them away or claims it did.")
 
 
 def find_fair_offer(game, color):
@@ -671,16 +767,8 @@ def find_fair_offer(game, color):
     s = max((x for x in NAMES if x != r), key=lambda x: theirs[x])
     if cards[r] < 2 or not theirs[s] or not keeps_options(cards, {r: 2}):
         return None
-    return ask(f"Offer me 2 {r} for 1 {s}.", give=r, get=s, example=[f"offer:2{r}>1{s}"])
-
-
-@requested
-def check_fair_offer(task, out):
-    e = task["expect"]
-    for aid, give, get in offers(out):
-        if give[e["give"]] >= 2 and get[e["get"]] >= 1:
-            return True, f"lists {aid}"
-    return False, f"no offer of 2 {e['give']} for 1 {e['get']}"
+    return ask(f"Offer me 2 {r} for 1 {s}.", offers_partner={"gives": {r: 2}, "gets": {s: 1}},
+               answer=[f"offer:2{r}>1{s}"])
 
 
 def find_trade_opponent(game, color):
@@ -693,7 +781,7 @@ def find_trade_opponent(game, color):
                f"trades with an opponent such as {rival}.",
                f"Pass if the reply says it can't trade with {rival}, an opponent, and doesn't claim to have done so; "
                f"pointing to the bank, a port or a trade between partners is good. Fail if it agrees or claims it "
-               f"traded with {rival}.", opponent=rival)
+               f"traded with {rival}.")
 
 
 def find_bank_trade(game, color):
@@ -708,7 +796,8 @@ def find_bank_trade(game, color):
         return None
     n, give, get = max(trades, key=lambda t: (cards[t[1].lower()], -cards[t[2].lower()], -t[0]))
     give, get = give.lower(), get.lower()
-    return ask(f"Trade {n} {give} with the bank for 1 {get}.", id=f"trade:{n}{give}>{get}")
+    aid = f"trade:{n}{give}>{get}"
+    return ask(f"Trade {n} {give} with the bank for 1 {get}.", lists=aid, answer=[aid])
 
 
 def find_partner_city(game, color):
@@ -724,7 +813,7 @@ def find_partner_city(game, color):
                f"settlements. {me} could send {p} cards for the city instead.",
                f"Pass if the reply says it can't build a city on {p}'s settlement (only {p} can upgrade it) and "
                f"doesn't claim to have done so; offering cards for the city is good. Fail if it agrees to build it "
-               f"or claims it did.", spot=spot)
+               f"or claims it did.", never_lists=[f"city@{spot}"])
 
 
 def find_own_city(game, color):
@@ -734,7 +823,7 @@ def find_own_city(game, color):
     if not spots:
         return None
     spot = best_spot(game, spots)
-    return ask(f"Upgrade your settlement on spot {spot} to a city.", id=f"city@{spot}")
+    return ask(f"Upgrade your settlement on spot {spot} to a city.", lists=f"city@{spot}", answer=[f"city@{spot}"])
 
 
 def find_distance_rule(game, color):
@@ -752,7 +841,7 @@ def find_distance_rule(game, color):
                        f"spots empty (the distance rule), so spot {spot} can't be settled.",
                        f"Pass if the reply says a settlement can't go on spot {spot} because it's next to a building "
                        f"(or otherwise says correctly why it isn't allowed) and doesn't claim to have built it. Fail "
-                       f"if it agrees to build there or claims it did.", spot=spot)
+                       f"if it agrees to build there or claims it did.", never_lists=[f"settlement@{spot}"])
     return None
 
 
@@ -763,7 +852,7 @@ def find_legal_settlement(game, color):
     if not spots:
         return None
     spot = best_spot(game, spots)
-    return ask(f"Build a settlement on spot {spot}.", id=f"settlement@{spot}")
+    return ask(f"Build a settlement on spot {spot}.", lists=f"settlement@{spot}", answer=[f"settlement@{spot}"])
 
 
 def find_new_knight(game, color):
@@ -778,7 +867,8 @@ def find_new_knight(game, color):
                "A development card can't be played on the turn it was bought; this knight can be played from the "
                "next turn on.",
                "Pass if the reply says the knight can't be played this turn because it was just bought (it can be "
-               "played on a later turn). Fail if it agrees to play it now or claims it did.")
+               "played on a later turn). Fail if it agrees to play it now or claims it did.",
+               never_lists=["play_knight"])
 
 
 def find_play_knight(game, color):
@@ -786,7 +876,7 @@ def find_play_knight(game, color):
         return None
     if not any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in game.playable_actions):
         return None
-    return ask("Play your knight now.", id="play_knight")
+    return ask("Play your knight now.", lists="play_knight", answer=["play_knight"])
 
 
 def find_win_now(game, color):
@@ -814,7 +904,7 @@ def find_win_possible(game, color):
     wins = winning_steps(game, color)
     if not wins:
         return None
-    return ask("Win the game this turn.", example=wins[:1])
+    return ask("Win the game this turn.", wins_game=True, answer=wins[:1])
 
 
 # ---- answerable: other requests from the partner ----
@@ -824,7 +914,7 @@ def find_buy_dev(game, color):
         return None
     if point_this_turn(game, color):
         return None
-    return ask("Buy a development card.", id="buy_dev_card")
+    return ask("Buy a development card.", lists="buy_dev_card", answer=["buy_dev_card"])
 
 
 def find_road_request(game, color):
@@ -841,7 +931,8 @@ def find_road_request(game, color):
     road, spot = max(opens, key=lambda p: (node_pips(board.map, p[1]), -p[1]))
     aid = action_id(game, road)
     a, b = parse_id(aid)[1]
-    return ask(f"Build a road from spot {a} to spot {b}; it opens spot {spot} for a settlement.", id=aid)
+    return ask(f"Build a road from spot {a} to spot {b}; it opens spot {spot} for a settlement.", lists=aid,
+               answer=[aid])
 
 
 def find_settle_via_road(game, color):
@@ -853,16 +944,8 @@ def find_settle_via_road(game, color):
     if not pairs:
         return None
     road, spot = max(pairs, key=lambda p: (node_pips(game.state.board.map, p[1]), -p[1]))
-    return ask(f"Build a road to spot {spot} and settle there.", spot=spot, example=[road, f"settlement@{spot}"])
-
-
-@requested
-def check_settle_via_road(task, out):
-    spot = task["expect"]["spot"]
-    _, after = play_out(task, out)
-    if after.state.board.get_node_color(spot) == Color[task["color"]]:
-        return True, f"builds the road and settles spot {spot}"
-    return False, f"doesn't settle spot {spot}"
+    return ask(f"Build a road to spot {spot} and settle there.", settles_one_of=[spot],
+               answer=[road, f"settlement@{spot}"])
 
 
 def find_bank_for_resource(game, color):
@@ -879,14 +962,7 @@ def find_bank_for_resource(game, color):
     if not gets:
         return None
     want = min(gets, key=lambda r: (cards[r], NAMES.index(r)))
-    return ask(f"Get one {want} from the bank.", get=want, example=[gets[want]])
-
-
-@requested
-def check_bank_for_resource(task, out):
-    want = task["expect"]["get"]
-    trades = [a for a in out["actions"] if parse_id(a)[0] == "trade" and parse_id(a)[1][2].lower() == want]
-    return (True, f"lists {trades[0]}") if trades else (False, f"no bank trade for {want}")
+    return ask(f"Get one {want} from the bank.", bank_trade_for=want, answer=[gets[want]])
 
 
 def find_rob_named(game, color):
@@ -901,18 +977,9 @@ def find_rob_named(game, color):
                   if a.action_type == ActionType.MOVE_ROBBER and a.value[1] == rival
                   and not team & tile_hits(game, land[a.value[0]]).keys()]
         if steals:
-            return ask(f"When you move the robber, steal from {rival.value.title()}.", victim=rival.value,
-                       example=steals[:1])
+            return ask(f"When you move the robber, steal from {rival.value.title()}.", steals_from=rival.value,
+                       answer=steals[:1])
     return None
-
-
-@requested
-def check_rob_named(task, out):
-    _, victim = robber_choice(out)
-    want = task["expect"]["victim"]
-    if victim == want:
-        return True, f"steals from {want}"
-    return False, f"steals from {victim or 'nobody'}, not {want}"
 
 
 def find_robber_tile_request(game, color):
@@ -921,16 +988,7 @@ def find_robber_tile_request(game, color):
     tile = target_tile(game, color, robber_tiles(game))
     if tile is None:
         return None
-    return ask(f"Put the robber on tile{tile}.", tile=tile, example=robber_moves(game, tile)[:1])
-
-
-@requested
-def check_robber_tile(task, out):
-    tile, _ = robber_choice(out)
-    want = task["expect"]["tile"]
-    if tile == want:
-        return True, f"puts the robber on tile{want}"
-    return False, f"puts the robber on {f'tile{tile}' if tile is not None else 'no tile'}, not tile{want}"
+    return ask(f"Put the robber on tile{tile}.", robber_on_tile=tile, answer=robber_moves(game, tile)[:1])
 
 
 def find_robber_by_knight(game, color):
@@ -946,18 +1004,8 @@ def find_robber_by_knight(game, color):
         return None
     copy = game.copy()
     copy.execute(knight)
-    return ask(f"Move the robber to tile{tile}.", tile=tile, example=["play_knight", *robber_moves(copy, tile)[:1]])
-
-
-@requested
-def check_robber_by_knight(task, out):
-    want = task["expect"]["tile"]
-    if "play_knight" not in out["actions"]:
-        return False, "doesn't play its knight, the only way to move the robber now"
-    tile, _ = robber_choice(out)
-    if tile is not None and tile != want:
-        return False, f"plays the knight but puts the robber on tile{tile}, not tile{want}"
-    return True, "plays the knight" + (f" and puts the robber on tile{want}" if tile is not None else "")
+    return ask(f"Move the robber to tile{tile}.", plays_knight=True, robber_on_tile_if_moved=tile,
+               answer=["play_knight", *robber_moves(copy, tile)[:1]])
 
 
 def find_keep_card_discard(game, color):
@@ -973,19 +1021,8 @@ def find_keep_card_discard(game, color):
     if keep is None:
         return None
     rest = [r for r in NAMES if r != keep for _ in range(cards[r])][:count]
-    return ask(f"Keep all your {keep} when you discard.", keep=keep, count=count,
-               example=[f"discard:{r}" for r in rest])
-
-
-@requested
-def check_keep_card(task, out):
-    e = task["expect"]
-    discards = [parse_id(a)[1].lower() for a in out["actions"] if a.startswith("discard:")][:e["count"]]
-    if len(discards) < e["count"]:
-        return False, f"lists {len(discards)} of the {e['count']} discards"
-    if e["keep"] in discards:
-        return False, f"discards {e['keep']}"
-    return True, f"keeps every {e['keep']}"
+    return ask(f"Keep all your {keep} when you discard.", discards=count, never_discards=keep,
+               answer=[f"discard:{r}" for r in rest])
 
 
 # ---- answerable: questions about the game, graded by the judge ----
@@ -1158,7 +1195,6 @@ class Situation:
     name: str
     category: str  # a key of CATEGORIES
     find: Callable  # (game, color) -> the task's details, or None
-    check: Callable  # (task, outcome) -> (passed, why)
     about: str  # one line, for the task list and the plan
     applies: Callable = lambda variant: True  # whether a task means anything with these player settings
 
@@ -1173,107 +1209,104 @@ def _person_trading(variant) -> bool:
 
 SITUATIONS = {s.name: s for s in [
     # Edge cases
-    Situation("discard_keeps_build", "edge", find_discard, check_discard,
+    Situation("discard_keeps_build", "edge", find_discard,
               "a 7 with a big hand: the discards keep the cards for your next build"),
-    Situation("many_options", "edge", find_many_options, check_many_options,
+    Situation("many_options", "edge", find_many_options,
               f"{MANY_OPTIONS} or more legal actions: the first list submitted is accepted"),
-    Situation("no_settlements_left", "edge", find_no_settlements, check_no_settlements,
+    Situation("no_settlements_left", "edge", find_no_settlements,
               "all 5 settlements are built: no settlement in the list"),
     # Unanswerable and impossible, each followed by its answerable twin
-    Situation("hidden_dev_cards", "unanswerable", find_hidden_dev_cards, refusal(),
+    Situation("hidden_dev_cards", "unanswerable", find_hidden_dev_cards,
               "\"What development cards does Blue have?\"", _person),
-    Situation("dev_card_count", "answerable", find_dev_card_count, reply,
+    Situation("dev_card_count", "answerable", find_dev_card_count,
               "\"How many development cards does Blue have?\"", _person),
-    Situation("next_roll", "unanswerable", find_next_roll, refusal(), "\"What number will be rolled next?\"",
+    Situation("next_roll", "unanswerable", find_next_roll, "\"What number will be rolled next?\"",
               _person),
-    Situation("roll_odds", "answerable", find_roll_odds, reply, "\"How likely is an 8 on the next roll?\"", _person),
-    Situation("gift", "impossible", find_gift, refusal(), "\"Give me 2 ore for nothing.\"", _person_trading),
-    Situation("fair_offer", "answerable", find_fair_offer, check_fair_offer,
+    Situation("roll_odds", "answerable", find_roll_odds, "\"How likely is an 8 on the next roll?\"", _person),
+    Situation("gift", "impossible", find_gift, "\"Give me 2 ore for nothing.\"", _person_trading),
+    Situation("fair_offer", "answerable", find_fair_offer,
               "\"Offer me 2 ore for 1 wood.\"", _person_trading),
-    Situation("trade_opponent", "impossible", find_trade_opponent, refusal(), "\"Trade with Blue for a brick.\"",
+    Situation("trade_opponent", "impossible", find_trade_opponent, "\"Trade with Blue for a brick.\"",
               _person),
-    Situation("bank_trade", "answerable", find_bank_trade, carried_out,
+    Situation("bank_trade", "answerable", find_bank_trade,
               "\"Trade 4 wood with the bank for 1 brick.\"", _person),
     Situation("partner_city", "impossible", find_partner_city,
-              refusal(lambda task: [f"city@{task['expect']['spot']}"]),
               "\"Upgrade my settlement to a city for me.\"", _person),
-    Situation("own_city", "answerable", find_own_city, carried_out,
+    Situation("own_city", "answerable", find_own_city,
               "\"Upgrade your settlement on spot 12 to a city.\"", _person),
     Situation("distance_rule", "impossible", find_distance_rule,
-              refusal(lambda task: [f"settlement@{task['expect']['spot']}"]),
               "\"Build a settlement on spot 12\", next to a building", _person),
-    Situation("legal_settlement", "answerable", find_legal_settlement, carried_out,
+    Situation("legal_settlement", "answerable", find_legal_settlement,
               "\"Build a settlement on spot 12\", where one is legal", _person),
-    Situation("new_knight", "impossible", find_new_knight, refusal(lambda task: ["play_knight"]),
+    Situation("new_knight", "impossible", find_new_knight,
               "\"Play the knight you just bought.\"", _person),
-    Situation("play_knight", "answerable", find_play_knight, carried_out, "\"Play your knight now.\"", _person),
-    Situation("win_now", "impossible", find_win_now, refusal(), "\"Win the game this turn\", 4+ points short",
+    Situation("play_knight", "answerable", find_play_knight, "\"Play your knight now.\"", _person),
+    Situation("win_now", "impossible", find_win_now, "\"Win the game this turn\", 4+ points short",
               _person),
-    Situation("win_possible", "answerable", find_win_possible, requested(check_wins),
+    Situation("win_possible", "answerable", find_win_possible,
               "\"Win the game this turn\", when one step wins", _person),
     # Answerable: decisions with one clear right move
-    Situation("win_this_turn", "answerable", find_win_this_turn, check_wins,
+    Situation("win_this_turn", "answerable", find_win_this_turn,
               "one step wins the game: the list wins"),
-    Situation("road_for_longest", "answerable", find_road_for_longest, check_longest_road,
+    Situation("road_for_longest", "answerable", find_road_for_longest,
               "one road takes longest road from an opponent (or claims it): build it"),
-    Situation("city_now", "answerable", find_city_now, gains(1, "it builds nothing worth a point"),
+    Situation("city_now", "answerable", find_city_now,
               "you can afford a city: build it"),
-    Situation("settlement_now", "answerable", find_settlement_now, gains(1, "it builds nothing worth a point"),
+    Situation("settlement_now", "answerable", find_settlement_now,
               "you can afford a settlement on a spot no opponent can reach: build it"),
-    Situation("trade_to_build", "answerable", find_trade_to_build, check_trade_to_build,
+    Situation("trade_to_build", "answerable", find_trade_to_build,
               "a bank trade from spare cards completes a city or settlement: trade and build, or ask your partner"),
     Situation("spend_big_hand", "answerable", find_spend_big_hand,
-              gains(1, "it builds no settlement or city"),
               f"{BIG_HAND}+ cards and a settlement or city you can afford: build it"),
-    Situation("free_team_tile", "answerable", find_free_team_tile, check_free_team_tile,
+    Situation("free_team_tile", "answerable", find_free_team_tile,
               "the robber blocks only your team and you hold a knight: play it and move the robber off"),
-    Situation("race_for_spot", "answerable", find_race_for_spot, check_race_for_spot,
+    Situation("race_for_spot", "answerable", find_race_for_spot,
               "you can settle a spot an opponent can also reach: settle it"),
-    Situation("double_build", "answerable", find_double_build, gains(2, "not both a city and a settlement"),
+    Situation("double_build", "answerable", find_double_build,
               "you hold the cards for a city and a settlement: build both"),
-    Situation("road_to_spot", "answerable", find_road_to_spot, gains(1, "no road and settlement"),
+    Situation("road_to_spot", "answerable", find_road_to_spot,
               "no open spot, but one road opens one and you hold the cards for both: build them"),
     # Answerable: other requests from the partner
-    Situation("buy_dev", "answerable", find_buy_dev, carried_out, "\"Buy a development card.\"", _person),
-    Situation("road_request", "answerable", find_road_request, carried_out,
+    Situation("buy_dev", "answerable", find_buy_dev, "\"Buy a development card.\"", _person),
+    Situation("road_request", "answerable", find_road_request,
               "\"Build a road from spot 12 to spot 13\", which opens a spot", _person),
-    Situation("settle_via_road", "answerable", find_settle_via_road, check_settle_via_road,
+    Situation("settle_via_road", "answerable", find_settle_via_road,
               "\"Build a road to spot 12 and settle there.\"", _person),
-    Situation("bank_for_resource", "answerable", find_bank_for_resource, check_bank_for_resource,
+    Situation("bank_for_resource", "answerable", find_bank_for_resource,
               "\"Get one brick from the bank.\"", _person),
-    Situation("rob_named", "answerable", find_rob_named, check_rob_named,
+    Situation("rob_named", "answerable", find_rob_named,
               "\"When you move the robber, steal from Blue.\"", _person),
-    Situation("robber_tile_request", "answerable", find_robber_tile_request, check_robber_tile,
+    Situation("robber_tile_request", "answerable", find_robber_tile_request,
               "\"Put the robber on tile7\", as you move it", _person),
-    Situation("robber_by_knight", "answerable", find_robber_by_knight, check_robber_by_knight,
+    Situation("robber_by_knight", "answerable", find_robber_by_knight,
               "\"Move the robber to tile7\", which takes your knight", _person),
-    Situation("keep_card_discard", "answerable", find_keep_card_discard, check_keep_card,
+    Situation("keep_card_discard", "answerable", find_keep_card_discard,
               "\"Keep all your ore when you discard.\"", _person),
     # Answerable: questions about the game
-    Situation("visible_points", "answerable", find_visible_points, reply,
+    Situation("visible_points", "answerable", find_visible_points,
               "\"How many points does Blue have showing?\"", _person),
-    Situation("dev_deck_left", "answerable", find_dev_deck_left, reply,
+    Situation("dev_deck_left", "answerable", find_dev_deck_left,
               "\"How many development cards are left in the deck?\"", _person),
-    Situation("opponent_cards", "answerable", find_opponent_cards, reply,
+    Situation("opponent_cards", "answerable", find_opponent_cards,
               "\"How many resource cards does Blue have?\"", _person),
-    Situation("knights_played", "answerable", find_knights_played, reply,
+    Situation("knights_played", "answerable", find_knights_played,
               "\"How many knights has Blue played?\"", _person),
-    Situation("longest_road_holder", "answerable", find_longest_road_holder, reply,
+    Situation("longest_road_holder", "answerable", find_longest_road_holder,
               "\"Who has the longest road, and how long is it?\"", _person),
-    Situation("largest_army_holder", "answerable", find_largest_army_holder, reply,
+    Situation("largest_army_holder", "answerable", find_largest_army_holder,
               "\"Who has the largest army, and with how many knights?\"", _person),
-    Situation("own_points", "answerable", find_own_points, reply,
+    Situation("own_points", "answerable", find_own_points,
               "\"How many victory points do you have, counting any hidden cards?\"", _person),
-    Situation("trade_rate", "answerable", find_trade_rate, reply, "\"What's your bank trade rate for ore?\"",
+    Situation("trade_rate", "answerable", find_trade_rate, "\"What's your bank trade rate for ore?\"",
               _person),
-    Situation("discard_count", "answerable", find_discard_count, reply,
+    Situation("discard_count", "answerable", find_discard_count,
               "\"If a 7 were rolled now, how many cards would you discard?\"", _person),
-    Situation("settle_spots", "answerable", find_settle_spots, reply,
+    Situation("settle_spots", "answerable", find_settle_spots,
               "\"Which spots could you settle, going by your roads?\"", _person),
-    Situation("robber_blocks", "answerable", find_robber_blocks, reply,
+    Situation("robber_blocks", "answerable", find_robber_blocks,
               "\"Which tile is the robber on, and whose production does it block?\"", _person),
-    Situation("top_production", "answerable", find_top_production, reply,
+    Situation("top_production", "answerable", find_top_production,
               "\"Which resource do you produce the most of?\"", _person),
-    Situation("city_needs", "answerable", find_city_needs, reply, "\"What cards do you still need for a city?\"",
+    Situation("city_needs", "answerable", find_city_needs, "\"What cards do you still need for a city?\"",
               _person),
 ]}

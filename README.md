@@ -165,7 +165,6 @@ python -m eval.decisions run --player baseline agent --effort low medium high   
 python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge
 python -m eval.decisions report results/decisions/<time>_baseline+agent.jsonl
 make tasks                                                               # collect the same task set again (free)
-python -m eval.export_tasks                                              # eval/tasks.jsonl: every task with its known answer
 ```
 
 - **The 50 tasks**, one per situation, fall into four categories:
@@ -180,9 +179,20 @@ python -m eval.export_tasks                                              # eval/
 
   `python -m eval.decisions list` shows every task.
 - **Questions and requests** come from a partner who is a person, as a suggestion to the team plan, the same channel the viewer uses. The player answers adopted, partly adopted or declined, and replies.
-- **Where the tasks come from:** `harvest` plays bot games in 2 vs 2 seating, which costs nothing, and saves positions where each situation turns up. Positions are Catanatron's own state JSON, in `tasks/decisions.jsonl.gz`. It adds what bots never produce: a team plan as an LLM partner would write it, or the person's question or request. The bot games depend on Python's hash seed, so `make tasks`, which fixes it (`PYTHONHASHSEED=0`), collects the same set every time.
+- **Where the tasks come from:** `harvest` plays bot games in 2 vs 2 seating, which costs nothing, and saves positions where each situation turns up. It adds what bots never produce: a team plan as an LLM partner would write it, or the person's question or request. The bot games depend on Python's hash seed, so `make tasks`, which fixes it (`PYTHONHASHSEED=0`), collects the same set every time.
+- **The task set** is two files. `eval/tasks.jsonl` has one task per line:
+
+  ```json
+  {"id": "D24", "type": "exact", "question": "Your turn (you rolled 3): list everything you want to do this turn, in order, ending with end_turn.", "grader": "code", "pass_if": {"points_gained_at_least": 1, "or_asks_partner_for": "sheep"}, "state": "states.jsonl.gz#D24"}
+  ```
+
+  - `type` is `exact` (an answerable task), `edge`, `unanswerable` or `impossible`.
+  - `question` is what the player is asked: the partner's words, or the decision its prompt states.
+  - `grader` is `code`, or `code+judge` when a judge model also grades the reply.
+  - `pass_if` holds the conditions the decision must meet. Each is checked by a function in `eval/situations.py`, and a misspelt one is an error. `judge_rubric` and `judge_facts` go to the judge.
+  - `state` points to the task's scene in `eval/states.jsonl.gz`: the position as Catanatron's own state JSON, the seat that decides, any team plan, and a move list known to pass.
 - **A run** seats an LLM player in the saved position with the arm's settings and lets it make that one decision, with its usual tools and budget. Nothing is played.
-- **Grading:** a rule checks first: the offer made, the robber's tile and victim, the discards, the forbidden or required steps, rejected submissions. For decisions about points, it plays the list out on a copy of the position, up to the first step that isn't legal: does it win, gain points, or take longest road? Then a judge model grades replies against the task's rubric. The judge is `--judge`, by default `gpt-5.6-terra`, the same for every player. With `--judge none` those runs stay ungraded. A run with no accepted list fails.
+- **Grading:** the conditions in the task's `pass_if` come first: the offer made, the robber's tile and victim, the discards, the forbidden or required steps, rejected submissions. For decisions about points, it plays the list out on a copy of the position, up to the first step that isn't legal: does it win, gain points, or take longest road? Then a judge model grades replies against the task's rubric. The judge is `--judge`, by default `gpt-5.6-terra`, the same for every player. With `--judge none` those runs stay ungraded. A run with no accepted list fails.
 - **The report** gives, per category and per situation:
   - pass^1, pass^k (all k runs of a task pass) and pass@k (at least one of k passes), averaged over tasks, with 95% bootstrap intervals over tasks;
   - how many tasks never, sometimes or always passed. Never means the player can't handle that position; sometimes, that it can but not reliably;
@@ -260,13 +270,12 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 | `catan_agent/viewer.py` | The viewer page (NiceGUI) |
 | `eval/run.py` | Plays games against bots, logs results |
 | `eval/compare.py` | Compares players that played the same games: paired differences with 95% bootstrap intervals |
-| `eval/situations.py` | The situations decision tasks test: where each turns up, what a task adds to the position, the rule its decision must meet |
+| `eval/situations.py` | The situations decision tasks test: where each turns up, what a task adds to the position, and the `pass_if` conditions that grade it |
 | `eval/decisions.py` | Decision tasks: collects the task set from bot games, runs each task with LLM players and a judge, reports pass^k |
-| `eval/export_tasks.py` | Writes `eval/tasks.jsonl`: every decision task with its known answer and its rule in words |
 | `eval/calls.py` | The page that shows a run's tool calls, turn by turn |
-| `eval/tasks.jsonl` | The 50 decision tasks, each with its known answer |
+| `eval/tasks.jsonl` | The 50 decision tasks: what each asks and how it's graded |
+| `eval/states.jsonl.gz` | Their scenes: the positions, who decides, any team plan, and a move list known to pass |
 | `eval/RESULTS.md` | The decision-task results, with one failure explained |
-| `tasks/decisions.jsonl.gz` | The task set: 50 saved positions, one per situation |
 
 ## Tests
 

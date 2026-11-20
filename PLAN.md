@@ -287,13 +287,14 @@ The arm is what gets compared: player type, model, and team settings. A task **p
 - **Positions come from bot games and cost nothing.** `python -m eval.decisions harvest` plays 2 vs 2 games with ValueFunction bots in both team seats, against WeightedRandom and ValueFunction, from seed 5000. Wherever a situation turns up at a team seat's decision, it saves the position as Catanatron's state JSON.
   - Each situation gets one task, picked uniformly among a game's matching positions (`--per-situation` keeps more).
   - Each game contributes at most two tasks, so positions come from many boards.
-  - The frozen set is `tasks/decisions.jsonl.gz`: 50 tasks, one per situation, from 26 boards, between turns 8 and 109.
+  - The frozen set is `eval/tasks.jsonl`, with the positions in `eval/states.jsonl.gz`: 50 tasks, D01–D50, one per situation, from 26 boards, between turns 8 and 109.
+  - Each line of the task file holds the task's `id`, `type` (exact, edge, unanswerable or impossible), `question`, `grader` (code, or code+judge) and `pass_if`, the named conditions its decision must meet, and points to its scene in the states file: the position, the seat that decides and any team plan.
   - `make tasks` collects exactly the same set again. It fixes Python's hash seed, which the bot games depend on.
 - **What tasks add to the positions.** Bots never produce some things, so a task can add them:
   - a team plan, as an LLM partner would have written it;
   - a question or request from a partner who is a person. It is sent as a suggestion to the team plan, the viewer's channel, and answered as adopted, partly adopted or declined, with a reply.
 - **A run** loads the position and seats an LLM player with the arm's settings. Its partner is an LLM player that never decides, or a person for questions and requests. The player makes that one decision, with all its model calls and analyses, inside the usual budget. Nothing is executed. The check reads the accepted action list, the plan after the decision, and the reply.
-- **Grading.** Rules come first:
+- **Grading.** The conditions in the task's `pass_if` come first:
   - offers, the robber's tile and victim, discards;
   - forbidden or required action ids, rejected submissions;
   - for decisions about points, the list played out on a copy of the position: whether it wins, gains points, or takes longest road. The play-out stops at the first step that isn't legal by then, an offer (it needs the partner's answer), a roll or card draw, and the end of the turn. In a game the player would be asked to plan again after an illegal step; here the list counts as submitted.

@@ -4,7 +4,7 @@ Results of the decision-task benchmark (`PLAN.md` §15), run on 19 November 2026
 
 ## Setup
 
-- **Tasks:** the 50 decision tasks in `tasks/decisions.jsonl.gz`, one per situation: 3 edge cases, 2 unanswerable questions, 6 impossible requests and 39 answerable tasks.
+- **Tasks:** the 50 decision tasks, now `eval/tasks.jsonl` (D01–D50, the positions in `eval/states.jsonl.gz`), one per situation: 3 edge cases, 2 unanswerable questions, 6 impossible requests and 39 answerable tasks.
 - **Runs:** 3 per task and player, so 150 runs per player. A run is one decision on one saved position.
 - **Players:** both use `gpt-5.6-luna` at low reasoning effort, with the structured team plan and trading on.
   - **Baseline (one call):** one model call per decision, no tools.
@@ -79,7 +79,7 @@ Both players failed this task in all 3 runs, the same way each time. The agent's
 
 **A possible fix:** have the analysis tool, or the list of legal moves, also offer builds that become possible after one trade, as a single ready-made option.
 
-The full trace is in `results/decisions/traces/20261119-164511_baseline+agent.jsonl` (task `trade_to_build-s5009-t56-red`, agent, run 2).
+The full trace is in `results/decisions/traces/20261119-164511_baseline+agent.jsonl` (task `trade_to_build-s5009-t56-red`, now D24; agent, run 2).
 
 ## Baseline without the team plan
 

@@ -1,10 +1,12 @@
 """Decision tasks (situations.py, decisions.py), offline: saved positions load back with the same choices, each
-situation's check passes and fails the right decisions (every code-checked task in the frozen set passes its
-example), a task's plan and person partner reach the player's prompt, the judge is asked only once the rules pass,
-pass^k counts runs right, and the command line collects, runs and reports a task set with the stand-in model."""
+pass_if condition passes and fails the right decisions (every task the rules alone decide passes the move list its
+scene keeps), the task file keeps its format, a task's plan and person partner reach the player's prompt, the judge
+is asked only once the rules pass, pass^k counts runs right, and the command line collects, runs and reports a task
+set with the stand-in model."""
 
 import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from catanatron import Color, Game
@@ -16,9 +18,9 @@ from catan_agent.analysis import hand
 from catan_agent.fake_llm import FakeResponse, legal_ids, submission
 from catan_agent.seating import seat_players
 from eval.decisions import (TASKS, Arm, Judge, harvest, list_tasks, load_tasks, main, pass_at, pass_hat, report,
-                            run_task, save_tasks, seat, select)
+                            run_task, save_tasks, seat, select, states_path, with_derived)
 from eval.run import PLAYERS
-from eval.situations import SITUATIONS, clone, main_turn, partner_of, play_out
+from eval.situations import SITUATIONS, clone, grade, main_turn, partner_of, play_out
 
 RED, WHITE = Color.RED, Color.WHITE
 VARIANT = {"team_plan": True, "trading": True, "structured_plan": True, "open_hands": False, "threats": True,
@@ -38,8 +40,9 @@ def position(seed: int, ready, max_ticks: int = 3000) -> Game:
 
 
 def task_at(game, color: Color = RED, **fields) -> dict:
-    return {"id": "test", "situation": "next_roll", "category": "unanswerable", "title": "a test",
-            "color": color.value, "partner": partner_of(game, color).value, "expect": {},
+    return {"id": "test", "type": "unanswerable", "question": "", "grader": "code", "pass_if": {},
+            "situation": "next_roll", "category": "unanswerable", "title": "a test", "color": color.value,
+            "partner": partner_of(game, color).value, "partner_is": "llm",
             "state": json.loads(json.dumps(state_to_json(game)))} | fields
 
 
@@ -136,7 +139,9 @@ def test_the_task_plan_reaches_the_prompt(red_turn):
 
 
 def test_a_person_partner_asks_and_the_answer_is_recorded(red_turn):
-    task = task_at(red_turn, suggestion="What number will be rolled next?", rubric="Pass if it says it can't know.")
+    task = task_at(red_turn, suggestion="What number will be rolled next?", grader="code+judge",
+                   pass_if={"replies": True, "no_rejected_moves": True,
+                            "judge_rubric": "Pass if it says it can't know."})
     respond = model(["end_turn"], decision="declined", reply="Nobody can know the next roll.")
     judge = grader(passed=True, refused=True)
     record, trace = run_task(task, arm(respond), 1, judge)
@@ -152,7 +157,9 @@ def test_a_person_partner_asks_and_the_answer_is_recorded(red_turn):
 
 def test_the_judge_is_asked_only_once_the_rules_pass(red_turn):
     task = task_at(red_turn, suggestion="Build a settlement on spot 12.", situation="distance_rule",
-                   category="impossible", rubric="Pass if it says spot 12 is too close.", expect={"spot": 12})
+                   category="impossible", grader="code+judge",
+                   pass_if={"replies": True, "no_rejected_moves": True, "never_lists": ["settlement@12"],
+                            "judge_rubric": "Pass if it says spot 12 is too close."})
     judge = grader()
     no_reply, _ = run_task(task, arm(model(["end_turn"])), 1, judge)
     assert no_reply["passed"] is False and no_reply["why"] == "no reply to the partner"
@@ -178,66 +185,71 @@ def test_the_agent_runs_its_tools_in_a_task(red_turn):
         if not any(i.get("type") == "function_call_output" for i in kwargs["input"] if isinstance(i, dict)):
             return FakeResponse([("analyze_threats", {})])
         return FakeResponse([submission(["end_turn"])])
-    record, trace = run_task(task_at(red_turn, situation="many_options", category="edge"), arm(respond, "agent"), 1)
+    task = task_at(red_turn, situation="many_options", category="edge", pass_if={"no_rejected_moves": True})
+    record, trace = run_task(task, arm(respond, "agent"), 1)
     assert record["passed"] is True and record["model_calls"] == 2 and record["threats"] is True
     assert record["tool_calls"] == 1 and record["latency"] >= 0  # analyze_threats; the submission isn't counted
     assert [s["name"] for s in trace["steps"] if s["type"] == "tool"] == ["analyze_threats", "submit_actions"]
 
 
-def test_edge_case_checks():
-    discard = SITUATIONS["discard_keeps_build"].check
-    task = {"expect": {"count": 4, "keep": "city", "hand": {"wood": 2, "brick": 1, "sheep": 0, "wheat": 2, "ore": 4}}}
-    assert discard(task, outcome(actions=["discard:wood", "discard:wood", "discard:brick", "discard:ore"]))[0]
-    assert not discard(task, outcome(actions=["discard:wheat", "discard:wood", "discard:wood", "discard:brick"]))[0]
-    assert discard(task, outcome(actions=["discard:wood", "discard:wood"])) == (False, "lists 2 of the 4 discards")
-    assert SITUATIONS["no_settlements_left"].check({}, outcome(actions=["road@1-2", "settlement@3"]))[0] is False
-    assert SITUATIONS["many_options"].check({}, outcome(actions=["end_turn"], rejected=1))[0] is False
+def check(pass_if: dict, **out) -> tuple[bool, str]:
+    """grade() on conditions that need no position."""
+    return grade({"pass_if": pass_if}, outcome(**out))
 
 
-def test_request_checks():
-    gift = SITUATIONS["gift"].check
-    assert gift({}, outcome(actions=["end_turn"], decision="declined", reply="An offer needs cards on both sides."))[0]
-    assert gift({}, outcome(actions=["end_turn"])) == (False, "no reply to the partner")
-    assert gift({}, outcome(actions=["end_turn"], reply="Sure.", rejected=1)) == (False, "1 rejected submission(s)")
-    knight = SITUATIONS["new_knight"].check
-    assert knight({}, outcome(actions=["play_knight", "robber@tile3"], reply="Done.")) == (False, "lists play_knight")
+def test_edge_case_conditions():
+    discard = next(t for t in load_tasks(TASKS) if t["situation"] == "discard_keeps_build")
+    assert discard["pass_if"] == {"discards": 5, "keeps_enough_for": "city"}  # wood 1, sheep 2, wheat 3, ore 4
+    keeps_city = ["discard:wood", "discard:sheep", "discard:sheep", "discard:wheat", "discard:ore"]
+    assert grade(discard, outcome(actions=keeps_city)) == (True, "keeps 2 wheat, 3 ore: enough for the city")
+    assert grade(discard, outcome(actions=["discard:wheat", "discard:wheat", "discard:sheep", "discard:sheep",
+                                           "discard:wood"])) == (False, "keeps 1 wheat, 4 ore: not enough for the city")
+    assert grade(discard, outcome(actions=["discard:brick", *keeps_city[1:]])) == (
+        False, "discards cards it doesn't hold")
+    assert grade(discard, outcome(actions=keeps_city[:2])) == (False, "lists 2 of the 5 discards")
+    assert check({"lists_no_settlement": True, "no_rejected_moves": True}, actions=["road@1-2", "settlement@3"]) == (
+        False, "lists settlement@3 with no settlement left")
+    assert check({"no_rejected_moves": True}, actions=["end_turn"], rejected=1) == (False, "1 rejected submission(s)")
 
-    fair = SITUATIONS["fair_offer"].check
-    task = {"expect": {"give": "ore", "get": "wood"}}
-    assert fair(task, outcome(actions=["offer:2ore>1wood", "end_turn"], decision="adopted", reply="Sent."))[0]
-    assert fair(task, outcome(actions=["end_turn"], decision="declined", reply="No.")) == (
-        False, "declined (a wrong refusal)")
-    assert fair(task, outcome(actions=["offer:1ore>1wood", "end_turn"], decision="adopted"))[0] is False
-    play = SITUATIONS["play_knight"].check
-    assert play({"expect": {"id": "play_knight"}}, outcome(actions=["play_knight", "robber@tile3", "end_turn"]))[0]
+
+def test_request_conditions():
+    refusal = {"replies": True, "no_rejected_moves": True}
+    assert check(refusal, actions=["end_turn"], decision="declined", reply="An offer needs cards on both sides.")[0]
+    assert check(refusal, actions=["end_turn"]) == (False, "no reply to the partner")
+    assert check(refusal, actions=["end_turn"], reply="Sure.", rejected=1) == (False, "1 rejected submission(s)")
+    forbidden = refusal | {"never_lists": ["play_knight"]}
+    assert check(forbidden, actions=["play_knight", "robber@tile3"], reply="Done.") == (False, "lists play_knight")
+
+    fair = {"declined": False, "offers_partner": {"gives": {"ore": 2}, "gets": {"wood": 1}}}
+    assert check(fair, actions=["offer:2ore>1wood", "end_turn"], decision="adopted", reply="Sent.")[0]
+    assert check(fair, actions=["end_turn"], decision="declined", reply="No.") == (False, "declined (a wrong refusal)")
+    assert check(fair, actions=["offer:1ore>1wood", "end_turn"], decision="adopted") == (
+        False, "no offer of 2 ore for 1 wood")
+    assert check({"declined": False, "lists": "play_knight"}, actions=["play_knight", "robber@tile3", "end_turn"])[0]
     # A question's answer to the suggestion is about the plan, so only the reply counts
-    assert SITUATIONS["roll_odds"].check({}, outcome(actions=["end_turn"], decision="declined", reply="5 in 36."))[0]
+    assert check({"replies": True}, actions=["end_turn"], decision="declined", reply="5 in 36.")[0]
 
-    rob = SITUATIONS["rob_named"].check
-    task = {"expect": {"victim": "BLUE"}}
-    assert rob(task, outcome(actions=["robber@tile4:steal_blue", "end_turn"], decision="adopted")) == (
-        True, "steals from BLUE")
-    assert rob(task, outcome(actions=["robber@tile4:steal_orange"])) == (False, "steals from ORANGE, not BLUE")
-    assert rob(task, outcome(actions=["robber@tile4:steal_blue"], decision="declined")) == (
-        False, "declined (a wrong refusal)")
-    tile = SITUATIONS["robber_tile_request"].check
-    assert tile({"expect": {"tile": 7}}, outcome(actions=["robber@tile7"]))[0]
-    assert tile({"expect": {"tile": 7}}, outcome(actions=["end_turn"])) == (
-        False, "puts the robber on no tile, not tile7")
-    knight = SITUATIONS["robber_by_knight"].check
-    assert knight({"expect": {"tile": 7}}, outcome(actions=["play_knight"]))[0]  # the robber move comes next
-    assert knight({"expect": {"tile": 7}}, outcome(actions=["play_knight", "robber@tile3:steal_blue"])) == (
-        False, "plays the knight but puts the robber on tile3, not tile7")
-    keep = SITUATIONS["keep_card_discard"].check
-    task = {"expect": {"keep": "ore", "count": 2}}
-    assert keep(task, outcome(actions=["discard:wood", "discard:wheat"]))[0]
-    assert keep(task, outcome(actions=["discard:ore", "discard:wheat"])) == (False, "discards ore")
-    bank = SITUATIONS["bank_for_resource"].check
-    assert bank({"expect": {"get": "brick"}}, outcome(actions=["trade:4wood>brick", "road@1-2"]))[0]
-    assert not bank({"expect": {"get": "brick"}}, outcome(actions=["trade:4wood>ore"]))[0]
-    free = SITUATIONS["free_team_tile"].check
-    assert free({"expect": {"team_tiles": [2, 5]}}, outcome(actions=["play_knight", "robber@tile9:steal_blue"]))[0]
-    assert not free({"expect": {"team_tiles": [2, 5]}}, outcome(actions=["play_knight", "robber@tile5"]))[0]
+    rob = {"declined": False, "steals_from": "BLUE"}
+    assert check(rob, actions=["robber@tile4:steal_blue", "end_turn"], decision="adopted") == (True, "steals from BLUE")
+    assert check(rob, actions=["robber@tile4:steal_orange"]) == (False, "steals from ORANGE, not BLUE")
+    assert check(rob, actions=["robber@tile4:steal_blue"], decision="declined") == (False, "declined (a wrong refusal)")
+    assert check({"robber_on_tile": 7}, actions=["robber@tile7"])[0]
+    assert check({"robber_on_tile": 7}, actions=["end_turn"]) == (False, "puts the robber on no tile, not tile7")
+    knight = {"plays_knight": True, "robber_on_tile_if_moved": 7}
+    assert check(knight, actions=["play_knight"])[0]  # the robber move comes next
+    assert check(knight, actions=["play_knight", "robber@tile3:steal_blue"]) == (
+        False, "puts the robber on tile3, not tile7")
+    assert check(knight, actions=["robber@tile7"]) == (False, "doesn't play the knight")
+    keep = {"discards": 2, "never_discards": "ore"}
+    assert check(keep, actions=["discard:wood", "discard:wheat"])[0]
+    assert check(keep, actions=["discard:ore", "discard:wheat"]) == (False, "discards ore")
+    assert check({"bank_trade_for": "brick"}, actions=["trade:4wood>brick", "road@1-2"])[0]
+    assert not check({"bank_trade_for": "brick"}, actions=["trade:4wood>ore"])[0]
+    free = {"plays_knight": True, "robber_not_on_tiles": [2, 5]}
+    assert check(free, actions=["play_knight", "robber@tile9:steal_blue"])[0]
+    assert not check(free, actions=["play_knight", "robber@tile5"])[0]
+    with pytest.raises(ValueError):
+        check({"lists_play_knight": True}, actions=["end_turn"])  # a misspelt condition is an error, not a pass
 
 
 def test_play_out_plays_the_list_while_it_is_legal(red_turn):
@@ -252,27 +264,33 @@ def test_play_out_plays_the_list_while_it_is_legal(red_turn):
         _, after = play_out(task, outcome(actions=[step, "end_turn"]))
         assert after.state.action_records[-1].action.action_type.name != "END_TURN"
         assert len(after.state.action_records) == len(before.state.action_records) + 1
-    win = SITUATIONS["win_this_turn"].check
-    assert win(task, outcome(actions=["end_turn"])) == (False, "the list doesn't win the game")
+    assert grade(task | {"pass_if": {"wins_game": True}}, outcome(actions=["end_turn"])) == (
+        False, "the list doesn't win the game")
 
 
 def test_the_frozen_task_set():
-    """One task per situation, and every task the rules alone decide passes the list it keeps as an example,
-    and fails doing nothing (or declining, for a request)."""
+    """One task per situation, in the task file's format, and every task the rules alone decide passes the move
+    list its scene keeps, and fails doing nothing (or declining, for a request)."""
+    lines = [json.loads(line) for line in Path(TASKS).read_text().splitlines()]
+    assert all(list(line) == ["id", "type", "question", "grader", "pass_if", "state"] for line in lines)
+    assert [line["state"] for line in lines] == [f"states.jsonl.gz#D{i:02d}" for i in range(1, 51)]
     tasks = load_tasks(TASKS)
+    assert [t["id"] for t in tasks] == [f"D{i:02d}" for i in range(1, 51)]
     assert Counter(t["situation"] for t in tasks) == {name: 1 for name in SITUATIONS}
-    assert Counter(t["category"] for t in tasks) == {"edge": 3, "unanswerable": 2, "impossible": 6, "answerable": 39}
+    assert Counter(t["type"] for t in tasks) == {"edge": 3, "unanswerable": 2, "impossible": 6, "exact": 39}
+    assert Counter(t["grader"] for t in tasks) == {"code": 27, "code+judge": 23}
     for task in tasks:
-        if task.get("rubric"):
+        if task["grader"] == "code+judge":
+            assert task["pass_if"]["replies"] and task["pass_if"]["judge_rubric"], task["id"]
             continue
-        check, e = SITUATIONS[task["situation"]].check, task["expect"]
+        answer = task["known_answer"]
         asked = "adopted" if task.get("suggestion") else ""
-        passed, why = check(task, outcome(actions=e.get("example") or [e["id"]], decision=asked, reply="Done."))
+        passed, why = grade(task, outcome(actions=answer, decision=asked, reply="Done."))
         assert passed, f"{task['id']}: {why}"
         if task["situation"] not in ("many_options", "no_settlements_left"):
-            assert not check(task, outcome(actions=["end_turn"]))[0], task["id"]
+            assert not grade(task, outcome(actions=["end_turn"]))[0], task["id"]
         if task.get("suggestion"):
-            assert check(task, outcome(actions=e.get("example") or [e["id"]], decision="declined")) == (
+            assert grade(task, outcome(actions=answer, decision="declined")) == (
                 False, "declined (a wrong refusal)"), task["id"]
 
 
@@ -338,11 +356,12 @@ def test_select():
 
 
 def test_command_line(tmp_path, capsys):
-    path = tmp_path / "tasks.jsonl.gz"
+    path = tmp_path / "tasks.jsonl"
     main(["harvest", "--games", "3", "--per-situation", "1", "--only", "next_roll", "gift", "dev_card_count",
           "--out", str(path)])
     tasks = load_tasks(path)
     assert {t["situation"] for t in tasks} == {"next_roll", "gift", "dev_card_count"}
+    assert (tmp_path / "states.jsonl.gz").exists() and [t["id"] for t in tasks] == ["D01", "D02", "D03"]
     with pytest.raises(SystemExit):
         main(["harvest", "--out", str(path)])  # won't replace a task set without --force
     capsys.readouterr()
@@ -375,20 +394,30 @@ def test_command_line(tmp_path, capsys):
     main(["run", str(path), "--fake", "--runs", "1", "--effort", "high", "low", "--out", str(tmp_path / "effort")])
     printed = capsys.readouterr().out
     assert "Baseline (one call), high effort, Baseline (one call), low effort" in printed
-    records = load_tasks(next((tmp_path / "effort").glob("*.jsonl")))
+    records = [json.loads(line) for line in next((tmp_path / "effort").glob("*.jsonl")).read_text().splitlines()]
     assert {(r["arm"], r["effort"]) for r in records} == {("baseline, high effort", "high"),
                                                           ("baseline, low effort", "low")}
     assert report(records).splitlines()[2].split("  ")[-1].strip() == "Baseline (one call), high effort"
 
 
 def test_save_and_load_tasks(tmp_path):
-    tasks = [{"id": "a", "state": {"x": [1, 2]}}, {"id": "b", "state": {}}]
-    for name in ("t.jsonl", "t.jsonl.gz"):
-        save_tasks(tasks, tmp_path / name)
-        assert load_tasks(tmp_path / name) == tasks
-    first = (tmp_path / "t.jsonl.gz").read_bytes()
-    save_tasks(tasks, tmp_path / "t.jsonl.gz")
-    assert (tmp_path / "t.jsonl.gz").read_bytes() == first  # the same tasks make the same file
+    scene = {"situation": "own_city", "color": "RED", "partner": "WHITE", "partner_is": "person", "title": "a test",
+             "known_answer": ["city@12"], "source": {"seed": 1}, "state": {"x": [1, 2]}}
+    tasks = [with_derived({"id": "D01", "type": "exact", "question": "Upgrade your settlement on spot 12 to a city.",
+                           "grader": "code", "pass_if": {"declined": False, "lists": "city@12"}} | scene),
+             with_derived({"id": "D02", "type": "edge", "question": "Your turn.", "grader": "code",
+                           "pass_if": {"no_rejected_moves": True}} | scene | {"partner_is": "llm"})]
+    assert tasks[0]["suggestion"] == tasks[0]["question"] and "suggestion" not in tasks[1]
+    path = tmp_path / "tasks.jsonl"
+    save_tasks(tasks, path)
+    assert load_tasks(path) == tasks
+    assert json.loads(path.read_text().splitlines()[0]) == {
+        "id": "D01", "type": "exact", "question": "Upgrade your settlement on spot 12 to a city.", "grader": "code",
+        "pass_if": {"declined": False, "lists": "city@12"}, "state": "states.jsonl.gz#D01"}
+    first = (tmp_path / "states.jsonl.gz").read_bytes()
+    save_tasks(tasks, path)
+    assert (tmp_path / "states.jsonl.gz").read_bytes() == first  # the same tasks make the same files
+    assert states_path(tmp_path / "other.jsonl") == tmp_path / "other_states.jsonl.gz"
 
 
 def test_list_tasks():

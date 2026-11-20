@@ -17,6 +17,12 @@ passes) whether the player can handle the situation at all; in whole games the d
 
 Replies to the partner are graded by a judge model (--judge, the same for every arm) once the rule-based part of
 the check has passed. Without a judge those runs stay ungraded.
+
+The task set is two files. eval/tasks.jsonl has one task per line: its id, type (exact, edge, unanswerable or
+impossible), question, grader (code, or code+judge), pass_if (the conditions its decision must meet, each one
+checked by situations.py, and for the judge a rubric and facts), and state, which points to its scene in
+eval/states.jsonl.gz: the position, the seat that decides, the partner, any team plan, and a move list known to
+pass.
 """
 
 from __future__ import annotations
@@ -44,32 +50,74 @@ from catan_agent.llm import MODELS, Meter, call_args, force, function_calls, res
 from catan_agent.models import MissingKey, effort_for, price, route
 from catan_agent.players import PersonPlayer
 from catan_agent.seating import seat_players
-from catan_agent.view import decision_point
+from catan_agent.view import decision_point, decision_text
 
 from .compare import SETTINGS, bootstrap_difference, effort_rank
 from .run import (BOTS, FLAGS, PARTNER_COLOR, PLAYERS, SWITCH, TEAM_OPPONENT_COLORS, in_parallel, variant_suffix,
                   variants_for)
-from .situations import CATEGORIES, SITUATIONS, partner_of
+from .situations import CATEGORIES, SITUATIONS, TYPES, grade, partner_of
 
-TASKS = "tasks/decisions.jsonl.gz"
+TASKS = "eval/tasks.jsonl"
 JUDGE = "gpt-5.6-terra"  # stronger than the default player model, and the same for every arm
 FAKE_JUDGE = "offline stand-in"
 
 
 # ---- the task set ----
 
-def load_tasks(path) -> list[dict]:
+TASK_FIELDS = ("id", "type", "question", "grader", "pass_if")  # each line of a task file, then "state"
+SCENE_FIELDS = ("situation", "color", "partner", "partner_is", "title", "plan", "known_answer", "source", "state")
+CATEGORY = {kind: category for category, kind in TYPES.items()}  # a task's category, from its type
+
+
+def states_path(path) -> Path:
+    """Where a task file's scenes are: states.jsonl.gz next to tasks.jsonl, <name>_states.jsonl.gz otherwise."""
     path = Path(path)
-    raw = path.read_bytes()
-    text = (gzip.decompress(raw) if path.suffix == ".gz" else raw).decode()
+    stem = path.name.split(".")[0]
+    return path.with_name(("states" if stem == "tasks" else f"{stem}_states") + ".jsonl.gz")
+
+
+def _read_jsonl(path) -> list[dict]:
+    raw = Path(path).read_bytes()
+    text = (gzip.decompress(raw) if str(path).endswith(".gz") else raw).decode()
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
-def save_tasks(tasks: list[dict], path) -> None:
+def _write_jsonl(rows: list[dict], path, compact: bool) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    raw = "".join(json.dumps(task, separators=(",", ":")) + "\n" for task in tasks).encode()
+    raw = "".join(json.dumps(row, separators=(",", ":") if compact else None, ensure_ascii=False) + "\n"
+                  for row in rows).encode()
     path.write_bytes(gzip.compress(raw, mtime=0) if path.suffix == ".gz" else raw)
+
+
+def with_derived(task: dict) -> dict:
+    """A task as the runner uses it: with its category, and a person's question as the suggestion they make."""
+    task["category"] = CATEGORY[task["type"]]
+    if task.get("partner_is") == "person":
+        task["suggestion"] = task["question"]
+    return task
+
+
+def load_tasks(path) -> list[dict]:
+    """A task file, each task joined with the scene its state points to."""
+    path, scenes, tasks = Path(path), {}, []
+    for line in _read_jsonl(path):
+        file, _, scene_id = line["state"].partition("#")
+        if file not in scenes:
+            scenes[file] = {scene["id"]: scene for scene in _read_jsonl(path.parent / file)}
+        scene = scenes[file][scene_id]
+        task = {k: v for k, v in line.items() if k != "state"} | {k: v for k, v in scene.items() if k != "id"}
+        tasks.append(with_derived(task))
+    return tasks
+
+
+def save_tasks(tasks: list[dict], path) -> None:
+    """Write a task set: the tasks to `path`, one per line, and their scenes to the states file next to it. The
+    same tasks make the same files."""
+    states = states_path(path)
+    _write_jsonl([{k: t[k] for k in TASK_FIELDS} | {"state": f"{states.name}#{t['id']}"} for t in tasks], path,
+                 compact=False)
+    _write_jsonl([{"id": t["id"]} | {k: t[k] for k in SCENE_FIELDS if k in t} for t in tasks], states, compact=True)
 
 
 class Watcher(Player):
@@ -85,21 +133,38 @@ class Watcher(Player):
         return self.bot.decide(game, playable_actions)
 
 
+def decision_question(game, color) -> str:
+    """What the player is asked at this point: its prompt's decision line, without the legal actions."""
+    return decision_text(game, color, game.playable_actions).splitlines()[0].removeprefix("DECISION: ")
+
+
 def make_task(name: str, details: dict, game, color, seed: int, opponents) -> dict:
-    """A task from a situation's details: the position (as Catanatron's state JSON) and what to check."""
-    state = game.state
+    """A task from a situation's details: what is asked and the conditions its decision must meet (pass_if), and
+    its scene: the position (as Catanatron's state JSON), who decides, any team plan, and a move list known to
+    pass. The id comes later, once the set is complete."""
+    situation, state = SITUATIONS[name], game.state
     partner, turn = partner_of(game, color), state.num_turns + 1
-    task = {"id": f"{name}-s{seed}-t{turn}-{color.value.lower()}", "situation": name,
-            "category": SITUATIONS[name].category,
-            "title": details.get("title") or f'{partner.value}, your partner (a person), asks: "{details["suggestion"]}"',
-            "color": color.value, "partner": partner.value}
-    task |= {key: details[key] for key in ("suggestion", "facts", "rubric", "plan") if details.get(key)}
-    task |= {"expect": details.get("expect", {}),
-             "source": {"seed": seed, "turn": turn, "decision": decision_point(game, color)[0],
+    asked, rubric = details.get("suggestion"), details.get("rubric")
+    pass_if = dict(details.get("pass_if", {}))
+    if rubric:  # a reply, which the judge grades; the rules check there is one, and nothing forbidden is done
+        refusal = situation.category in ("unanswerable", "impossible")
+        pass_if = ({"replies": True} | ({"no_rejected_moves": True} if refusal else {}) | pass_if
+                   | {"judge_rubric": rubric, "judge_facts": details.get("facts", "")})
+    elif asked:  # a request the player can carry out: declining it is a wrong refusal
+        pass_if = {"declined": False} | pass_if
+    task = {"id": "", "type": TYPES[situation.category], "question": asked or decision_question(game, color),
+            "grader": "code+judge" if rubric else "code", "pass_if": pass_if,
+            "situation": name, "color": color.value, "partner": partner.value,
+            "partner_is": "person" if asked else "llm",
+            "title": details.get("title") or f'{partner.value}, your partner (a person), asks: "{asked}"'}
+    if details.get("plan"):
+        task["plan"] = details["plan"]
+    if details.get("answer"):
+        task["known_answer"] = details["answer"]
+    task |= {"source": {"seed": seed, "turn": turn, "decision": decision_point(game, color)[0],
                         "opponents": ",".join(opponents)},
              "state": state_to_json(game)}
-    task["state"]["game"]["id"] = task["id"]  # in place of a random id, so the same games give the same file
-    return json.loads(json.dumps(task))  # plain JSON from here on
+    return with_derived(json.loads(json.dumps(task)))  # plain JSON from here on
 
 
 def harvest(games: int, seed: int, per_situation: int, opponents=("W", "F"), team_bot: str = "F", only=None,
@@ -142,7 +207,12 @@ def harvest(games: int, seed: int, per_situation: int, opponents=("W", "F"), tea
             missing = [f"{name} ({left})" for name, left in wanted.items() if left]
             log(f"{i + 1} games: {len(tasks)} tasks" + (f"; still short: {', '.join(missing)}" if missing else ""))
     order = list(SITUATIONS)
-    return sorted(tasks, key=lambda t: (order.index(t["situation"]), t["source"]["seed"]))
+    tasks = sorted(tasks, key=lambda t: (order.index(t["situation"]), t["source"]["seed"]))
+    width = max(2, len(str(len(tasks))))
+    for number, task in enumerate(tasks, start=1):
+        task["id"] = f"D{number:0{width}d}"
+        task["state"]["game"]["id"] = task["id"]  # in place of a random id, so the same games give the same files
+    return tasks
 
 
 # ---- one run of one task ----
@@ -238,8 +308,8 @@ def judge_prompt(task: dict, out: dict, rubric: str) -> str:
     lines = [f"Situation: {task['title']}.", f"The player is {task['color']}; its partner is {task['partner']}."]
     if task.get("suggestion"):
         lines.append(f'The player\'s partner, a person, wrote to it: "{task["suggestion"]}"')
-    if task.get("facts"):
-        lines.append(f"Facts: {task['facts']}")
+    if task["pass_if"].get("judge_facts"):
+        lines.append(f"Facts: {task['pass_if']['judge_facts']}")
     lines += [f"Rubric: {rubric}", "", "What the player did:"]
     if task.get("suggestion"):
         lines.append(f'- its reply to the partner: "{out["reply"]}" (its answer to the suggestion: '
@@ -308,9 +378,10 @@ class Arm:
 def run_task(task: dict, arm: Arm, run: int, judge: Judge | None = None):
     """One run: the decision, the rule-based check, then the judge for a rubric. Returns (record, trace)."""
     out, trace, player = decide(task, arm.kind, arm.variant, arm.model, arm.effort, arm.budget, arm.responder)
-    category, rubric = task["category"], task.get("rubric", "")
+    category = task["category"]
+    rubric = task["pass_if"].get("judge_rubric", "") if "judge" in task["grader"] else ""
     if out["actions"]:
-        passed, why = SITUATIONS[task["situation"]].check(task, out)
+        passed, why = grade(task, out)
     else:
         passed, why = False, f"no accepted list; the fallback played {out['fallback']}"
     verdict = None
@@ -578,7 +649,8 @@ def main(argv=None) -> None:
     h.add_argument("--opponents", default="W,F", help="the two opponent bots (default W,F, as in 2 vs 2 runs)")
     h.add_argument("--team-bot", default="F", choices=BOTS, help="the bot playing both team seats (default F)")
     h.add_argument("--only", nargs="+", choices=SITUATIONS, metavar="SITUATION", help="collect only these")
-    h.add_argument("--out", default=TASKS, help=f"where to write the task set (default {TASKS})")
+    h.add_argument("--out", default=TASKS, help=f"where to write the tasks (default {TASKS}); their positions "
+                                                "go to the states file next to it")
     h.add_argument("--force", action="store_true", help="replace an existing task set")
 
     li = sub.add_parser("list", help="show the task set")
@@ -626,7 +698,7 @@ def main(argv=None) -> None:
         save_tasks(tasks, out)
         found = Counter(t["situation"] for t in tasks)
         short = [f"{name} {found[name]}" for name in (args.only or SITUATIONS) if found[name] < args.per_situation]
-        print(f"{len(tasks)} tasks in {time.perf_counter() - started:.0f}s, written to {out}"
+        print(f"{len(tasks)} tasks in {time.perf_counter() - started:.0f}s, written to {out} and {states_path(out)}"
               + (f"\nFewer than {args.per_situation}: {', '.join(short)} (play more games with --games)"
                  if short else ""))
         print(f"See them with: python -m eval.decisions list {out}")

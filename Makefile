@@ -7,7 +7,7 @@
 #   make models       the models, where each would go, its list price, and the keys that are missing
 #   make check-models a short tool-call exchange with each model you have a key for (MODELS="kimi-k3" for some)
 #   make decisions    run the decision tasks (PLAYERS="baseline agent", RUNS=3; ARGS="--fake" runs offline)
-#   make tasks        collect the decision-task set again from bot games (free; replaces tasks/decisions.jsonl.gz)
+#   make tasks        collect the decision-task set again from bot games (free; replaces eval/tasks.jsonl and eval/states.jsonl.gz)
 #
 # Starting first stops a viewer left running on the same port, so `make` also restarts the viewer
 # after a code change. Another program on the port is left alone; pick another port instead.
