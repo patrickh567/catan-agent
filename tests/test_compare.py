@@ -44,10 +44,11 @@ def test_runs_with_different_settings_or_effort_are_told_apart():
                                                           "teammate_victory_points": 5, **settings}
 
     earlier = [team(s) for s in range(4)]  # recorded before the structured plan and the threats tool existed
-    now = [team(s, team_plan=True, trading=True, structured_plan=True, open_hands=False, threats=True)
-           for s in range(4)]
+    now = [team(s, team_plan=True, trading=True, structured_plan=True, open_hands=False, threats=True,
+                trade_builds=True) for s in range(4)]
     text = report(earlier + now)
-    assert "Agent (tools) minus Agent (tools), free plan, no threats tool, over 4 paired games" in text
+    assert ("Agent (tools) minus Agent (tools), free plan, no threats tool, no trade builds, over 4 paired games"
+            in text)
 
     medium = [record("agent", s, won=True, vp=8) | {"effort": "medium"} for s in range(6)]
     text = report([record("agent", s, won=False, vp=6) for s in range(6)] + medium)

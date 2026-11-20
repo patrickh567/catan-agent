@@ -94,6 +94,7 @@ def test_builds_one_trade_away_are_listed_after_the_legal_actions():
     text = decision_text(game, red, game.playable_actions)
     assert "- trade:4wheat>sheep, then settlement@1: settlement: ore 11, wheat 10, wood 9 (9 pips)" in text
     assert legal_ids(text) == [action_id(game, a) for a in game.playable_actions]  # not read as legal actions
+    assert "Builds one bank trade away" not in decision_text(game, red, game.playable_actions, trade_builds=False)
 
     game.state.player_state[f"{player_key(game.state, red)}_SHEEP_IN_HAND"] += 1  # now it's affordable outright
     actions = generate_playable_actions(game.state)

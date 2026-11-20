@@ -71,7 +71,7 @@ The observation largely determines whether any condition plays competently, so i
   - `road@30-31`: leads toward open spot 32 (one more road needed)
   - `trade:wood*4>brick`: bank 4:1
   - `robber@tile7:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
-- **Builds one bank trade away:** on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`. Such a build isn't legal until after the trade, so the legal actions alone don't show it.
+- **Builds one bank trade away:** on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`. Such a build isn't legal until after the trade, so the legal actions alone don't show it. It's a setting, on by default: `--trade-builds off` leaves it out, and `both` measures what it adds.
 
 Stable IDs, rather than per-step indices, let a turn plan name actions that only become legal later in the turn. All conditions share the same history budget.
 
@@ -427,4 +427,4 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 | Dedicated API key with spend limit, per-session and daily caps | The public URL spends the project's API budget |
 | Static board image in the demo | A text-only board summary is hard for users to follow |
 | 2 vs 2 team games, and decision tasks with pass^k (§15) | Games alone rarely show edge cases or impossible requests, and repeated games mix luck with consistency |
-| Builds one bank trade away listed after the legal actions (§5.2) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (RESULTS.md) |
+| Builds one bank trade away listed after the legal actions (§5.2), as a setting (`--trade-builds`) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (RESULTS.md) |

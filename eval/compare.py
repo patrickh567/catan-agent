@@ -8,9 +8,9 @@ only the games both players played, with a 95% bootstrap interval over those pai
 the seating and the development-card deck; the dice still diverge once the players' moves differ.
 
 Players are told apart by their type, their settings (team plan, trades, structured plan, open hands, the threats
-tool) and their model and effort, so runs made with different settings, even before a setting existed, compare
-correctly. Every other player is compared with a reference: the one with the fewest of those features turned on,
-so a run with a setting at "both" shows what it adds; among equals, the baseline.
+tool, the builds one trade away) and their model and effort, so runs made with different settings, even before a
+setting existed, compare correctly. Every other player is compared with a reference: the one with the fewest of
+those features turned on, so a run with a setting at "both" shows what it adds; among equals, the baseline.
 
 Cost per game uses --price-input/--price-output for every player when given, and otherwise each game's model at
 its list price through the provider that served it (models.py), for the models whose price is known.
@@ -33,8 +33,10 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "structured_plan": (True, "free plan", True),
     "open_hands": (False, "open hands", True),
     "threats": (True, "no threats tool", False),
+    "trade_builds": (True, "no trade builds", False),
 }
-LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False}
+LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
+          "trade_builds": False}
 # ^ what games recorded before a setting existed were played with
 
 
@@ -66,7 +68,7 @@ def setting(record, name):
 
 def features_on(record) -> int:
     """How many of the settings that add something were on: team plan, trades, structured plan, open hands,
-    the threats tool."""
+    the threats tool, the builds one trade away."""
     return sum(bool(setting(record, name)) for name in SETTINGS)
 
 

@@ -49,7 +49,8 @@ OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
-         "open_hands": "open_hands", "threats": "threats"}  # each setting's command-line option
+         "open_hands": "open_hands", "threats": "threats",
+         "trade_builds": "trade_builds"}  # each setting's command-line option
 
 
 def variant_suffix(variant: dict | None = None) -> str:
@@ -252,6 +253,9 @@ def main(argv=None) -> None:
                              "game each way")
     parser.add_argument("--threats", choices=SWITCH, default="on",
                         help="the agent's analyze_threats tool (default on); both plays every game each way")
+    parser.add_argument("--trade-builds", choices=SWITCH, default="on",
+                        help="whether the prompt lists the settlements and cities one bank trade away "
+                             "(default on); both plays every game each way")
     parser.add_argument("--vps-to-win", type=int, default=10,
                         help="victory points to win (default 10); 6 makes games about 40%% shorter")
     parser.add_argument("--workers", type=int, default=1,
@@ -311,7 +315,8 @@ def main(argv=None) -> None:
     who = " and ".join(PLAYERS[k].LABEL for k in kinds)
     versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
-              f"{args.open_hands}" if team else f"vs {','.join(opponents)}") + f"; threats tool {args.threats}"
+              f"{args.open_hands}" if team else f"vs {','.join(opponents)}")
+    versus += f"; threats tool {args.threats}; trade builds {args.trade_builds}"
     via = "the offline fake model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
     print(f"{who} with {via} (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
           f"{args.games} game(s) each{f' in {n} variants' if (n := max(map(len, variants.values()))) > 1 else ''}, "

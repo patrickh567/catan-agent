@@ -2,8 +2,8 @@
 
 import json
 
-from eval.compare import load, task
-from eval.run import main
+from eval.compare import SETTINGS, load, task
+from eval.run import main, variant_suffix, variants_for
 
 
 def test_quick_parallel_paired_run(tmp_path, capsys):
@@ -37,3 +37,9 @@ def test_quick_parallel_paired_run(tmp_path, capsys):
             assert all("explanation" in c["args"] for c in submits)
         else:
             assert {"analyze_resources", "analyze_expansion"} <= {c["tool"] for c in rows}
+
+
+def test_trade_builds_can_be_switched_off_in_solo_games_too():
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"trade_builds": [True, False]}
+    variants = variants_for("baseline", choices, team=False)
+    assert [variant_suffix(v) for v in variants] == ["", ", no trade builds"]

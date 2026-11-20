@@ -238,7 +238,8 @@ def one_trade_builds(game, color, playable_actions) -> list[str]:
     return lines
 
 
-def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0) -> str:
+def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0,
+                  trade_builds: bool = True) -> str:
     state = game.state
     kind = decision_point(game, color)[0]
     if kind == "setup":
@@ -280,7 +281,7 @@ def decision_text(game, color, playable_actions, note: str = "", partner=None, o
                      "Offers aren't in the list below.")
     lines.append("Legal actions right now (id: what it does):")
     lines += [f"- {action_id(game, a)}: {describe(game, color, a, partner)}" for a in playable_actions]
-    if kind == "turn" and (after_trade := one_trade_builds(game, color, playable_actions)):
+    if trade_builds and kind == "turn" and (after_trade := one_trade_builds(game, color, playable_actions)):
         lines.append("Builds one bank trade away, each from your hand as it is now "
                      "(not legal yet: list the trade, then the build):")
         lines += after_trade

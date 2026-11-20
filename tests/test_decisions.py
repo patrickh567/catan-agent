@@ -21,7 +21,8 @@ from eval.run import PLAYERS
 from eval.situations import SITUATIONS, clone, main_turn, partner_of, play_out
 
 RED, WHITE = Color.RED, Color.WHITE
-VARIANT = {"team_plan": True, "trading": True, "structured_plan": True, "open_hands": False, "threats": True}
+VARIANT = {"team_plan": True, "trading": True, "structured_plan": True, "open_hands": False, "threats": True,
+           "trade_builds": True}
 
 
 def position(seed: int, ready, max_ticks: int = 3000) -> Game:
@@ -385,3 +386,13 @@ def test_list_tasks():
     tasks = [{"id": "gift-1", "situation": "gift", "title": "WHITE asks"}]
     text = list_tasks(tasks)
     assert "Impossible (1 tasks)" in text and "gift (1)" in text and "gift-1: WHITE asks" in text
+
+
+def test_the_trade_builds_setting_reaches_the_prompt_and_the_record():
+    task = next(t for t in load_tasks(TASKS) if t["situation"] == "trade_to_build")
+    on, off = model(["end_turn"]), model(["end_turn"])
+    on_record, _ = run_task(task, arm(on), 1)
+    off_record, _ = run_task(task, arm(off, trade_builds=False), 1)
+    assert "trade:4wheat>sheep, then settlement@1" in on.prompts[0]
+    assert "Builds one bank trade away" not in off.prompts[0]
+    assert on_record["trade_builds"] is True and off_record["trade_builds"] is False

@@ -410,7 +410,8 @@ class LLMPlayer(TeamMember, Player):
 
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
-                 structured_plan: bool = True, open_hands: bool = False, threats: bool = True):
+                 structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
+                 trade_builds: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -420,6 +421,7 @@ class LLMPlayer(TeamMember, Player):
         self.team_plan, self.trading = team_plan, trading
         self.structured_plan, self.open_hands = structured_plan, open_hands
         self.threats = threats  # the agent's analyze_threats tool
+        self.trade_builds = trade_builds  # the prompt lists the builds one bank trade away
         self.before(None)
 
     def before(self, game):
@@ -578,7 +580,7 @@ class LLMPlayer(TeamMember, Player):
             view += "\n" + self.suggestions_text()
         user = "\n\n".join([view,
                             decision_text(game, self.color, playable_actions, note, self.partner,
-                                          self.offers_left(game)),
+                                          self.offers_left(game), trade_builds=self.trade_builds),
                             self.TASK])
         return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 
