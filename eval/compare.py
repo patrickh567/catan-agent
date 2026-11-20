@@ -3,9 +3,11 @@
   python -m eval.compare results/20261112-170000_baseline+agent.jsonl
   python -m eval.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10
 
-Games are paired by seed, seat, opponents, turn cap, points to win and partner (2 vs 2), and each difference uses
-only the games both players played, with a 95% bootstrap interval over those pairs. Paired games share the board,
-the seating and the development-card deck; the dice still diverge once the players' moves differ.
+Games are paired by seed, seat, opponents, turn cap, points to win, partner (2 vs 2) and dice, and each difference
+uses only the games both players played, with a 95% bootstrap interval over those pairs. Paired games share the
+board, the seating and the development-card deck, and with matched dice (the runner's default) every roll too. What
+still diverges once the players' moves differ is the rest of the engine's randomness, such as robber steals and the
+bots' random choices.
 
 Players are told apart by their type, their settings (team plan, trades, structured plan, open hands, the threats
 tool, the builds one trade away) and their model and effort, so runs made with different settings, even before a
@@ -55,7 +57,7 @@ def load(paths) -> list[dict]:
 
 def task(record) -> tuple:
     return (record["seed"], record["seat"], record["opponents"], record.get("max_turns"),
-            record.get("vps_to_win", 10), record.get("partner"))
+            record.get("vps_to_win", 10), record.get("partner"), record.get("dice", "engine"))
 
 
 def kind(record) -> str:

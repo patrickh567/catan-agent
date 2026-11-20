@@ -23,6 +23,7 @@ import dataclasses
 import itertools
 import json
 import queue
+import random
 import statistics
 import threading
 import time
@@ -31,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 from catanatron import Color, Game, RandomPlayer
+from catanatron.models.enums import ActionRecord, ActionType
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_actual_victory_points
@@ -51,6 +53,26 @@ SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's fl
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats",
          "trade_builds": "trade_builds"}  # each setting's command-line option
+
+
+DICE = ("matched", "engine")  # --dice: each turn's roll from the seed and the turn, or Catanatron's own dice
+
+
+def matched_roll(seed: int, turn: int) -> tuple[int, int]:
+    """The roll on turn `turn` of game `seed`: the same in every run of the seed, whatever the players do."""
+    rng = random.Random(f"dice {seed} {turn}")
+    return rng.randint(1, 6), rng.randint(1, 6)
+
+
+class MatchedDiceGame(Game):
+    """A game whose rolls come from matched_roll, so every player compared on a seed gets the same dice
+    (PLAN.md §7.1). Only the game itself: the copies a bot makes to look ahead are plain games with the engine's
+    own dice, so no player can see an upcoming roll."""
+
+    def execute(self, action, validate_action: bool = True, action_record=None):
+        if action.action_type == ActionType.ROLL and action_record is None:
+            action_record = ActionRecord(action, matched_roll(self.seed, self.state.num_turns))
+        return super().execute(action, validate_action, action_record)
 
 
 def variant_suffix(variant: dict | None = None) -> str:
@@ -95,12 +117,14 @@ def by_decision_type(*traces: list[dict]) -> dict:
 
 
 def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns: int, vps_to_win: int = 10,
-              partner=None) -> dict:
+              partner=None, dice: str = "matched") -> dict:
     """One game. With a partner (2 vs 2), `won` means the team won, and when the partner is an LLM
-    player too, the calls, tokens and decisions count both of them."""
+    player too, the calls, tokens and decisions count both of them. With matched dice, turn N's roll depends only
+    on the seed, so the players compared on a seed get the same rolls."""
     colors = TEAM_OPPONENT_COLORS if partner is not None else OPPONENT_COLORS
     opponents = [BOTS[code](color) for code, color in zip(opponent_codes, colors)]
-    game = Game(seat_players(seed, player, opponents, seat, partner), seed=seed, vps_to_win=vps_to_win)
+    game_class = MatchedDiceGame if dice == "matched" else Game
+    game = game_class(seat_players(seed, player, opponents, seat, partner), seed=seed, vps_to_win=vps_to_win)
     if game.state.colors[seat] != player.color or (
             partner is not None and game.state.colors[(seat + 2) % 4] != partner.color):
         raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")
@@ -119,7 +143,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
     latencies = [s for p in llms for s in p.latencies]
     record = {
         "seed": seed, "seat": seat, "player": player.LABEL, "model": player.model, "effort": player.effort,
-        "opponents": ",".join(opponent_codes), "max_turns": max_turns, "vps_to_win": vps_to_win,
+        "opponents": ",".join(opponent_codes), "max_turns": max_turns, "vps_to_win": vps_to_win, "dice": dice,
         "winner": winner.value if winner else None, "won": winner in {p.color for p in team},
         "capped": winner is None,
         "turns": game.state.num_turns, "victory_points": vp[player.color.value], "all_victory_points": vp,
@@ -256,6 +280,10 @@ def main(argv=None) -> None:
     parser.add_argument("--trade-builds", choices=SWITCH, default="on",
                         help="whether the prompt lists the settlements and cities one bank trade away "
                              "(default on); both plays every game each way")
+    parser.add_argument("--dice", choices=DICE, default="matched",
+                        help="matched (default): turn N's roll comes from the seed and N, so every player compared on "
+                             "a seed gets the same rolls; engine: Catanatron's own dice, which diverge once the "
+                             "players' moves differ")
     parser.add_argument("--vps-to-win", type=int, default=10,
                         help="victory points to win (default 10); 6 makes games about 40%% shorter")
     parser.add_argument("--workers", type=int, default=1,
@@ -318,7 +346,7 @@ def main(argv=None) -> None:
     versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
               f"{args.open_hands}" if team else f"vs {','.join(opponents)}")
-    versus += f"; threats tool {args.threats}; trade builds {args.trade_builds}"
+    versus += f"; threats tool {args.threats}; trade builds {args.trade_builds}; {args.dice} dice"
     via = "the offline fake model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
     print(f"{who} with {via} (effort {', '.join(e or 'default' for e in efforts)}) {versus}; "
           f"first to {args.vps_to_win} VP; "
@@ -348,7 +376,7 @@ def main(argv=None) -> None:
         elif team:
             partner = BOTS[args.partner](PARTNER_COLOR)
         suffix = variant_suffix(variant) + model_suffix(model) + effort_suffix(effort)
-        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner)
+        record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner, args.dice)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
                    if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")}

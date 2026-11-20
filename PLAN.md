@@ -150,7 +150,7 @@ Distinct seeds give 200 independent boards instead of 50 boards whose four seats
 ### 7.1 Matched randomness
 
 - **Seed-fixed setup.** The seed fixes the board layout, turn order, and development-card deck (§14). The runner orders the player list so the agent lands in its assigned seat.
-- **Same dice in every condition.** Each turn's roll is derived from the seed and turn number by a dedicated generator, so turn *k* has the same roll in every condition and dice luck cannot differ between them. Only the real game uses this stream; lookahead copies made by built-in bots keep the engine's own randomness, so no player can see an upcoming roll.
+- **Same dice in every condition.** Each turn's roll is derived from the seed and turn number by a dedicated generator, so turn *k* has the same roll in every condition and dice luck cannot differ between them. Only the real game uses this stream; lookahead copies made by built-in bots keep the engine's own randomness, so no player can see an upcoming roll. This is the runner's default (`--dice matched`; `--dice engine` uses Catanatron's own dice).
 - **Isolated engine randomness.** Remaining randomness (robber steals, bots' random choices) still diverges once actions differ. The runner saves and restores the engine's random state around each agent decision, so network retries or client-library code cannot shift it, and runs each game in its own process.
 
 ### 7.2 Pilot and calibration
@@ -278,7 +278,7 @@ The arm is what gets compared: player type, model, and team settings. A task **p
 - **Calibration.** The pilots won 25 of 32 games against two ValueFunction bots (78%). That is near the ceiling, so calibrate opponents first. Catanatron's AlphaBeta bot can be tried in free bot-only games (`catanatron-play`), though the runner doesn't offer it yet.
 - **Cost.** With `--partner same` both seats call the model, so a team arm costs about twice a solo arm.
 - **Analysis.** As in §8, paired by task with bootstrap intervals.
-- **No pass^k on games.** A replayed seed rolls different dice because §7.1's matched dice aren't implemented, so repeated games measure luck as much as consistency. The pilots illustrate this. Seeds 0–7 were each played four times, with prompt changes between runs: pass^1 was 78% but pass^3 was 41%, and only two seeds were won all four times.
+- **No pass^k on games, yet.** With matched dice (§7.1) a replayed seed rolls the same dice, but robber steals and the bots' random choices still diverge once the moves differ, so repeated games still mix luck with consistency. The pilots, played before the dice were matched, illustrate this. Seeds 0–7 were each played four times, with prompt changes between runs: pass^1 was 78% but pass^3 was 41%, and only two seeds were won all four times.
 
 ### 15.2 Decision tasks
 
@@ -391,7 +391,7 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 
 ### 15.6 Gaps
 
-- §7.1's matched dice aren't implemented, which affects game tasks (§15.1).
+- §7.1's isolated engine randomness isn't implemented. The dice are matched, but robber steals and the bots' random choices draw from the game's own generator, so they still diverge once the players' moves differ (§15.1).
 - With one task per situation, a category's rate rests on few tasks (2 unanswerable, 3 edge cases), so its interval is wide, and a situation's rate comes from a single position. `--per-situation 5` collects five per situation (250 tasks) when the budget allows.
 - Questions and requests come from a person, which reaches the player through the team plan. An arm without the team plan gets only the 13 situations that need no person: the edge cases and the ten decisions.
 - Positions come from bot play, which differs from LLM play. Bots never trade with a partner or write a plan, so those parts are synthesized.

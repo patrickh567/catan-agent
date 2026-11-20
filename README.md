@@ -39,7 +39,7 @@ python -m eval.run --player baseline agent --games 4 --vps-to-win 6 --workers 8 
 - **`--workers N`:** plays N games at once. LLM calls mostly wait on the network, so this scales well until you hit your API rate limit.
 - **For the real benchmark**, keep the default 10 points: short games depend more on setup luck and leave less room to plan.
 
-Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (seat 0 plays first). Other options:
+Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (seat 0 plays first). Every player compared on a seed gets the same dice: turn N's roll comes from the seed and N, whatever the players do. Other options:
 
 - `--opponents W,W,F` (W = WeightedRandom, F = ValueFunction, R = Random)
 - `--partner` for 2 vs 2 games, with `--team-plan`, `--trades`, `--structured-plan` and `--open-hands` to change its features (see below)
@@ -48,6 +48,7 @@ Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (s
 - `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`); with several names, every game is played with each model (see [Models](#models))
 - `--effort low`; with several, such as `--effort low medium high`, every game is played at each
 - `--max-turns 250`
+- `--dice engine`: Catanatron's own dice instead of matched ones; they drift apart once the players' moves differ
 - per-decision budgets: `--model-calls`, `--analysis-calls`, `--output-tokens`
 
 Each run writes `results/<time>_<player>.jsonl`, one line per game: the outcome, victory points, turns, calls, tokens, fallbacks and decision times. It also writes:
