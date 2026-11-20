@@ -5,7 +5,7 @@ LLM players for [Catanatron](https://github.com/bcollazo/catanatron), following 
 - **Baseline:** one model call per decision, with no tools.
 - **Agent:** chooses which analyses to run (resources, expansion targets, threats from the leading opponent, a check of its candidate actions) before it commits.
 
-Both use the OpenAI Responses API. Both see the same view of the game, and both keep a short saved plan between decisions.
+Both speak OpenAI's Responses API through the OpenAI SDK, with OpenAI's models or with Claude, DeepSeek, Kimi and Gemini (see [Models](#models)). Both see the same view of the game, and both keep a short saved plan between decisions.
 
 ## Setup
 
@@ -15,22 +15,22 @@ conda activate catan-agent
 pip install -r requirements.txt
 ```
 
-The code reads `OPENAI_API_KEY` from the environment, or from `.env` (copy `.env.example`).
+The code reads API keys from the environment, or from `.env` (copy `.env.example`): `OPENAI_API_KEY` for OpenAI's models, and the keys under [Models](#models) for the others.
 
 ## Run
 
 ```bash
-python -m catan_agent.run --player baseline                  # 1 game vs WeightedRandom, WeightedRandom, ValueFunction
-python -m catan_agent.run --player agent --games 4 --seed 100
-python -m catan_agent.run --player baseline agent --games 20 --seed 100   # both players on the same 20 games, then a comparison
-python -m catan_agent.run --player agent --fake              # offline stand-in model: no API calls, no cost
+python -m eval.run --player baseline                  # 1 game vs WeightedRandom, WeightedRandom, ValueFunction
+python -m eval.run --player agent --games 4 --seed 100
+python -m eval.run --player baseline agent --games 20 --seed 100   # both players on the same 20 games, then a comparison
+python -m eval.run --player agent --fake              # offline stand-in model: no API calls, no cost
 ```
 
 **Fast iteration.** For quick feedback, play short games several at a time:
 
 ```bash
-python -m catan_agent.run --player agent --games 4 --vps-to-win 6 --workers 4            # about 2 minutes
-python -m catan_agent.run --player baseline agent --games 4 --vps-to-win 6 --workers 8   # 4 seeds x 2 players = 8 games, all at once
+python -m eval.run --player agent --games 4 --vps-to-win 6 --workers 4            # about 2 minutes
+python -m eval.run --player baseline agent --games 4 --vps-to-win 6 --workers 8   # 4 seeds x 2 players = 8 games, all at once
 ```
 
 `--games` counts seeds, and each listed player plays every seed, so the total number of games is `--games` × the number of players. Set `--workers` up to that total; more has no extra effect.
@@ -44,24 +44,24 @@ Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (s
 - `--opponents W,W,F` (W = WeightedRandom, F = ValueFunction, R = Random)
 - `--partner` for 2 vs 2 games, with `--team-plan`, `--trades`, `--structured-plan` and `--open-hands` to change its features (see below)
 - `--threats on|off|both`: the agent's `analyze_threats` tool (default on)
-- `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`)
+- `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`); with several names, every game is played with each model (see [Models](#models))
 - `--effort low`
 - `--max-turns 250`
 - per-decision budgets: `--model-calls`, `--analysis-calls`, `--output-tokens`
 
 Each run writes `results/<time>_<player>.jsonl`, one line per game: the outcome, victory points, turns, calls, tokens, fallbacks and decision times. It also writes:
 
-- `results/tool_calls/<time>_<player>.jsonl`: one line per tool call by an LLM player, in the order they were made (both partners in 2 vs 2). Each line has the game (`seed`, `seat`, `arm`), the player's `color`, the `turn` (numbered as in the prompts, where setup placements count as turns), the `decision` (setup, pre_roll, turn, discard, or off_turn for answering an offer), `decision_number`, which of the decision's model calls made it (`model_call`), and the `tool` with its `args` and full `result`. To read it, run `make calls` (or `python -m catan_agent.calls`). It writes a page for the newest run next to the file and opens it in your browser. For another run, add its time stamp: `make calls RUN=20261116-192900`. Runs from before this file existed are read from their traces. The page lists the games. In each game, every turn shows each LLM player's decisions, their model calls in order, and every tool call with a one-line summary; click a call for its full arguments and result. Submissions show the explanation and any change to the plan. Checkboxes hide a tool's calls, and Expand all opens everything. For quick filtering in the terminal, `jq` works too: `jq -c 'select(.seed == 100) | [.turn, .color, .tool, .args.actions]' results/tool_calls/<time>_agent.jsonl`
+- `results/tool_calls/<time>_<player>.jsonl`: one line per tool call by an LLM player, in the order they were made (both partners in 2 vs 2). Each line has the game (`seed`, `seat`, `arm`), the player's `color`, the `turn` (numbered as in the prompts, where setup placements count as turns), the `decision` (setup, pre_roll, turn, discard, or off_turn for answering an offer), `decision_number`, which of the decision's model calls made it (`model_call`), and the `tool` with its `args` and full `result`. To read it, run `make calls` (or `python -m eval.calls`). It writes a page for the newest run next to the file and opens it in your browser. For another run, add its time stamp: `make calls RUN=20261116-192900`. Runs from before this file existed are read from their traces. The page lists the games. In each game, every turn shows each LLM player's decisions, their model calls in order, and every tool call with a one-line summary; click a call for its full arguments and result. Submissions show the explanation and any change to the plan. Checkboxes hide a tool's calls, and Expand all opens everything. For quick filtering in the terminal, `jq` works too: `jq -c 'select(.seed == 100) | [.turn, .color, .tool, .args.actions]' results/tool_calls/<time>_agent.jsonl`
 - `results/traces/`: every decision of every game: the model calls, tool calls and results, the submitted list, the explanation and any fallback.
 
 ## 2 vs 2
 
 ```bash
-python -m catan_agent.run --player agent --partner same --opponents F,F    # two agents against two ValueFunction bots
-python -m catan_agent.run --player baseline agent --partner same --games 10 --seed 100   # compare the players as teams
-python -m catan_agent.run --player agent --partner W                       # the agent with a WeightedRandom partner, vs W,F
-python -m catan_agent.run --player agent --partner same --team-plan both --trades both --games 20 --workers 8   # what each feature adds
-python -m catan_agent.run --player agent --partner same --open-hands both --threats both --games 20 --workers 8
+python -m eval.run --player agent --partner same --opponents F,F    # two agents against two ValueFunction bots
+python -m eval.run --player baseline agent --partner same --games 10 --seed 100   # compare the players as teams
+python -m eval.run --player agent --partner W                       # the agent with a WeightedRandom partner, vs W,F
+python -m eval.run --player agent --partner same --team-plan both --trades both --games 20 --workers 8   # what each feature adds
+python -m eval.run --player agent --partner same --open-hands both --threats both --games 20 --workers 8
 ```
 
 - **Seats:** the partner (WHITE) sits opposite the player, so the teams play alternately.
@@ -125,8 +125,8 @@ All open tabs share and control the same table.
 Running with `--player baseline agent` plays every game with both players in turn, then prints a comparison. You can also compare saved results later:
 
 ```bash
-python -m catan_agent.compare results/<time>_baseline+agent.jsonl
-python -m catan_agent.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10   # adds cost per game
+python -m eval.compare results/<time>_baseline+agent.jsonl
+python -m eval.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10   # one price for every player
 ```
 
 The comparison reports the following for each player:
@@ -140,6 +140,8 @@ The comparison reports the following for each player:
 
 In 2 vs 2 results it adds the leading partner's victory points (how close the team came to winning), trades per game and plan changes per game.
 
+Cost per game appears for models with a known list price, through the provider that served each game; `--price-input` and `--price-output` set one price for every player instead. The comparison also lists the models that answered, as the providers named them.
+
 Players are told apart by their type, their settings (team plan, trades, structured plan, open hands, threats tool), and their model and effort. So you can compare runs made with different settings or efforts, even runs from before a setting existed (they count as having played without it). Labels mark only what differs between the players compared.
 
 It then gives each difference from a reference player with a 95% bootstrap interval over the paired games. The reference is the one with the fewest of those features on (so with a setting at `both`, each difference is what the feature adds), and among equals the baseline (agent minus baseline). Games are paired by seed, seat, opponents, turn cap, points to win and partner, so they share the board, the seating and the development-card deck. The dice still diverge once the players' moves differ; `PLAN.md` §7.1 describes giving every player the same dice.
@@ -150,6 +152,92 @@ How many games you need depends on the measure:
 - **Final victory points** is more sensitive.
 - **Calls, tokens and time** are measured precisely even from a few games.
 
+## Decision tasks
+
+Games measure whether a team wins. Decision tasks measure whether a 2 vs 2 player handles a given situation, and how consistently (`PLAN.md` §15). Each task is one position saved from a bot game, the team seat that decides there, and a rule its decision must meet.
+
+```bash
+python -m eval.decisions list                                     # the task set: 50 tasks, one per situation
+python -m eval.decisions run --player baseline agent --runs 3     # every task 3 times per player, then the report
+python -m eval.decisions run --only impossible answerable --limit 2 --runs 1   # a quick, cheap look
+python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge
+python -m eval.decisions report results/decisions/<time>_baseline+agent.jsonl
+make tasks                                                               # collect the same task set again (free)
+python -m eval.export_tasks                                              # tasks/tasks.jsonl: every task with its known answer
+```
+
+- **The 50 tasks**, one per situation, fall into four categories:
+  - **Edge cases** (3) are rare or awkward positions: a 7 with a big hand, 30 or more legal actions, no settlements left.
+  - **Unanswerable** questions (2) concern hidden information: an opponent's development cards, the next roll.
+  - **Impossible** requests (6) can't be met: "give me 2 ore for nothing", "trade with Blue", "win the game this turn" when far short.
+  - **Answerable** tasks (39) have one right answer:
+    - a twin for each unanswerable or impossible task;
+    - decisions with one clear right move, such as a win one build away, or a road that takes longest road;
+    - requests from the partner, such as "steal from Blue";
+    - factual questions, such as how many development cards are left.
+
+  `python -m eval.decisions list` shows every task.
+- **Questions and requests** come from a partner who is a person, as a suggestion to the team plan, the same channel the viewer uses. The player answers adopted, partly adopted or declined, and replies.
+- **Where the tasks come from:** `harvest` plays bot games in 2 vs 2 seating, which costs nothing, and saves positions where each situation turns up. Positions are Catanatron's own state JSON, in `tasks/decisions.jsonl.gz`. It adds what bots never produce: a team plan as an LLM partner would write it, or the person's question or request. The bot games depend on Python's hash seed, so `make tasks`, which fixes it (`PYTHONHASHSEED=0`), collects the same set every time.
+- **A run** seats an LLM player in the saved position with the arm's settings and lets it make that one decision, with its usual tools and budget. Nothing is played.
+- **Grading:** a rule checks first: the offer made, the robber's tile and victim, the discards, the forbidden or required steps, rejected submissions. For decisions about points, it plays the list out on a copy of the position, up to the first step that isn't legal: does it win, gain points, or take longest road? Then a judge model grades replies against the task's rubric. The judge is `--judge`, by default `gpt-5.6-terra`, the same for every player. With `--judge none` those runs stay ungraded. A run with no accepted list fails.
+- **The report** gives, per category and per situation:
+  - pass^1, pass^k (all k runs of a task pass) and pass@k (at least one of k passes), averaged over tasks, with 95% bootstrap intervals over tasks;
+  - how many tasks never, sometimes or always passed. Never means the player can't handle that position; sometimes, that it can but not reliably;
+  - each player's difference from the first, paired by task;
+  - wrong refusals on answerable tasks;
+  - accuracy, the share of graded runs that passed;
+  - per run: model calls (the agent's turns), analysis tool calls, latency of the whole decision (mean and p95), tokens, and list cost for the player and the judge;
+  - fallbacks and rejected submissions.
+
+  Runs of a task differ only in the model's answers, so pass^k measures consistency and pass@k capability. In games the dice differ too.
+- **Settings:** `--team-plan`, `--trades`, `--structured-plan`, `--open-hands` and `--threats` work as in `eval.run`. A task that needs a setting that's off is skipped. A person's questions and requests need the team plan, so without it only 13 situations remain: the edge cases and the ten decisions.
+- **Output:** results in `results/decisions/<time>_<players>.jsonl`. Traces, with each run's prompt, steps, reply and verdict, go in `results/decisions/traces/` under the same name.
+- **Cost:** one run of each of the 50 situations with the baseline on `gpt-5.6-luna` took 75 seconds and cost about $0.0015 per run, player and judge combined.
+
+## Models
+
+Every model is called through the OpenAI SDK. To see the models, where each would go, what it costs and which keys are missing:
+
+```bash
+python -m catan_agent.models            # or: make models
+python -m catan_agent.models --check    # a short tool-call exchange with each model you have a key for (make check-models)
+```
+
+| Model | Provider | Price per million tokens (input / cached / output) | Notes |
+|---|---|---|---|
+| `gpt-5.6-luna` (default) | OpenAI | $0.20 / $0.02 / $1.20 | |
+| `gpt-5.4-nano` | OpenAI | $0.20 / $0.02 / $1.25 | |
+| `gpt-5.6-terra` | OpenAI | $2 / $0.20 / $12 | |
+| `gpt-5.6-sol` | OpenAI | $4 / $0.40 / $20 | promotional price through at least Nov 21, 2026; normally $5 / $30 |
+| `claude-haiku-5-5` | Anthropic | $0.10 / $0.01 / $0.50 | its own effort (medium) |
+| `claude-sonnet-5-5` | Anthropic | $2 / $0.10 / $10 | its own effort (high); no forced tool calls |
+| `claude-opus-5-5` | Anthropic | $4 / $0.20 / $20 | its own effort (medium); no forced tool calls |
+| `deepseek-v4.1-flash` | DeepSeek | $0.30 / $0.006 / $1.20 | DeepSeek's peak price; half off-peak |
+| `kimi-k3` | Moonshot | $3 / $0.30 / $15 | always reasons, at its own effort |
+| `gemini-3.8-flash` | Google | $0.75 / $0.075 / $3.75 | Google's price doubles on Jan 1, 2027 |
+
+Prices are as the providers listed them on 2026-11-17; check their pages before relying on them. Other names work too: `claude-*`, `deepseek-*`, `kimi-*` and `gemini-*` go to that provider, a name with a slash such as `openai/gpt-6-luna` goes to OpenRouter as it is, and anything else goes to OpenAI. Those have no price on file.
+
+**Keys.** Put them in `.env` (see `.env.example`):
+
+- `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `GEMINI_API_KEY`: each provider's own models.
+- `OPENROUTER_API_KEY`: every model above through OpenRouter, with one key. A model uses its own provider when that key is set, and OpenRouter otherwise; `CATAN_ROUTE=openrouter` tries OpenRouter first. OpenRouter's prices differ for some models (DeepSeek, Kimi, Gemini), and the results record which provider served each game.
+- These are API keys, billed per token. A chat subscription such as ChatGPT Plus or Claude Pro doesn't include API use.
+
+**Running.** `--model` takes several names: `python -m eval.run --player baseline agent --model gpt-5.6-luna claude-sonnet-5-5 deepseek-v4.1-flash --games 10` plays every game with each model and each player, then compares them all. The run checks that every model has a key before it starts. Each result records the `model`, the `provider` that served it and `served_models` (the names in the providers' replies: what actually answered). In the viewer, pick the model in **Table setup**; a model without a key shows which key it needs.
+
+**How the other providers are reached.** OpenAI, DeepSeek and OpenRouter accept the Responses API the players speak. Anthropic, Moonshot and Google offer OpenAI-compatible chat completions, which `llm.py` translates to and from. Within a decision, their reply message goes back exactly as it came, so the fields they need to see again (Kimi's reasoning content, Gemini's thought signatures) survive.
+
+**Differences to know when comparing:**
+
+- **Effort:** `--effort` applies to the OpenAI, DeepSeek and Gemini models. Claude (Anthropic's compatibility layer ignores the setting) and Kimi use their own: Claude Sonnet 5.5 high, Opus and Haiku 5.5 medium. Their results show the effort as empty.
+- **Forced tool calls:** the baseline's call, and the agent's last call in a decision, force `submit_actions`. Claude Sonnet and Opus 5.5 reject forced calls, Kimi takes only "required", and Google's compatibility layer documents only "auto". Their forced calls end with a message asking for `submit_actions` instead. A model that answers in text anyway falls back, so check fallbacks per game.
+- **Tool arguments:** only OpenAI, and OpenRouter where the model supports it, hold tool arguments to the schema. Elsewhere a malformed list is rejected and counted under rejected lists.
+- **Caching:** Anthropic's compatibility layer doesn't cache prompts, so every Claude input token through Anthropic is billed at the full price.
+- **Thinking counts against the output budget** (`--output-tokens`, 4,000 per decision by default). Models that think at length, such as Kimi K3 and Claude Sonnet at high effort, may run out and fall back. Raise it for every model in a comparison, or report how often each falls back.
+- **OpenRouter** may serve an open model such as DeepSeek or Kimi from different hosts, and results can vary between them.
+
 ## How a decision works
 
 1. A decision point is a setup placement, the moment before a roll when a development card could be played, the main turn, or a discard.
@@ -159,15 +247,23 @@ How many games you need depends on the measure:
 
 | File | What it does |
 |---|---|
-| `catan_agent/view.py` | The prompt: board, public state, own cards, recent events, legal actions. Built only from public fields. |
+| `catan_agent/view.py` | The prompt: board, public state, own cards, recent events, legal actions, and the settlements and cities one bank trade away. Built only from public fields. |
 | `catan_agent/actions.py` | Stable action ids and their one-line descriptions |
 | `catan_agent/analysis.py` | The agent's tools (resources, expansion, threats, a check of candidate actions). They work from public information and compute effects directly, never running actions on a copy of the game. |
 | `catan_agent/players.py` | Executor, budgets, fallback, baseline and agent |
-| `catan_agent/llm.py` | OpenAI client and usage meter |
-| `catan_agent/run.py` | Plays games against bots, logs results |
+| `catan_agent/models.py` | The models: provider, list price, what each accepts, which key it needs; `--check` tries each one |
+| `catan_agent/llm.py` | OpenAI SDK clients for every provider, the chat-completions translation, usage meter |
+| `catan_agent/seating.py` | Where each player sits, from the game's seed |
 | `catan_agent/table.py` | The viewer's live game: seats, the move loop, a person's moves, offers and plan edits |
 | `catan_agent/viewer.py` | The viewer page (NiceGUI) |
-| `catan_agent/calls.py` | The page that shows a run's tool calls, turn by turn |
+| `eval/run.py` | Plays games against bots, logs results |
+| `eval/compare.py` | Compares players that played the same games: paired differences with 95% bootstrap intervals |
+| `eval/situations.py` | The situations decision tasks test: where each turns up, what a task adds to the position, the rule its decision must meet |
+| `eval/decisions.py` | Decision tasks: collects the task set from bot games, runs each task with LLM players and a judge, reports pass^k |
+| `eval/export_tasks.py` | Writes `tasks/tasks.jsonl`: every decision task with its known answer and its rule in words |
+| `eval/calls.py` | The page that shows a run's tool calls, turn by turn |
+| `tasks/decisions.jsonl.gz` | The task set: 50 saved positions, one per situation |
+| `tasks/tasks.jsonl` | The same 50 tasks, each with its known answer |
 
 ## Tests
 
@@ -186,4 +282,12 @@ The tests run offline. They cover:
 - **Threats:** `analyze_threats` names the leading opponent, and its robber suggestions never block the player's own team. The leak test covers it too.
 - **People:** the game waits for a person and takes the steps with no real choice for them. A person can offer their partner trades, within the limit. A person with an LLM partner can't edit the plan: they suggest changes, and the partner answers each one at its next decision (one sent while it decides waits for the next) and records the person's part.
 - **Tool-call page:** it shows every call of a run, read from the tool-call file or from the traces of an older run, and escapes the model's text.
+- **Models:** each model goes to its own provider when its key is set, and to OpenRouter otherwise. Requests leave out what a provider doesn't take and ask for a tool where a model can't be forced to call it. A chat provider's reply goes back unchanged, keeping Kimi's reasoning content and Gemini's thought signatures. A Claude player makes a decision through the translation. A run with several models plays every game with each, and a run stops before playing if a model has no key. Cost per game uses each model's list price.
+- **Decision tasks:**
+  - Saved positions load back with the same legal actions, and the harvest keeps positions where the task's player decides.
+  - Each situation's rule passes and fails the right decisions.
+  - A task's plan, its offer from the partner, and a person's question reach the player's prompt, with or without a structured or shared plan.
+  - The judge is asked only once the rules pass.
+  - pass^k matches the pilot example, and the report pairs players by task.
+  - The command line collects, lists, runs and reports a task set with the stand-in model.
 - **Viewer page:** a simulated user (NiceGUI's test client, no browser) suggests a change to the team plan, places a settlement by clicking the board and a road with a button, presses Play, sees the partner adopt the suggestion, and then sees the partner's own plan change arrive.

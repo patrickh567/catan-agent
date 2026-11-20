@@ -1,15 +1,21 @@
-"""Leak test (PLAN.md §5.4): change only information a player can't see, and check that nothing the
-player sees changes: the prompt text, the legal-action descriptions and every analysis tool."""
+"""What a player sees. The leak test (PLAN.md §5.4): change only information a player can't see, and check that
+nothing the player sees changes: the prompt text, the legal-action descriptions and every analysis tool. Then the
+builds one bank trade away, which the legal actions alone don't show (PLAN.md §5.2)."""
 
 import json
 import random
 
+from catanatron import Color, RandomPlayer
+from catanatron.models.actions import generate_playable_actions
 from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, ActionRecord, ActionType
+from catanatron.serialization import state_from_json
 from catanatron.state_functions import player_key, player_num_dev_cards, player_num_resource_cards
 
 from catan_agent.actions import action_id
 from catan_agent.analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats
-from catan_agent.view import decision_text, player_view, static_board_text
+from catan_agent.fake_llm import legal_ids
+from catan_agent.view import decision_text, one_trade_builds, player_view, static_board_text
+from eval.decisions import TASKS, load_tasks
 
 from conftest import snapshots
 
@@ -76,3 +82,20 @@ def test_the_check_would_notice_a_change_to_your_own_hand():
     key = player_key(copy.state, me)
     copy.state.player_state[f"{key}_WOOD_IN_HAND"] += 3
     assert visible(copy, me) != visible(game, me)
+
+
+def test_builds_one_trade_away_are_listed_after_the_legal_actions():
+    """The trade_to_build failure (RESULTS.md): RED is one sheep short of a settlement on spot 1, and 4 wheat
+    buy the sheep. The settlement isn't legal until after the trade, so the legal actions didn't show it."""
+    task = next(t for t in load_tasks(TASKS) if t["situation"] == "trade_to_build")
+    doc = json.loads(json.dumps(task["state"]))
+    game = state_from_json(doc, [RandomPlayer(Color[c]) for c in doc["colors"]])
+    red = Color[task["color"]]
+    text = decision_text(game, red, game.playable_actions)
+    assert "- trade:4wheat>sheep, then settlement@1: settlement: ore 11, wheat 10, wood 9 (9 pips)" in text
+    assert legal_ids(text) == [action_id(game, a) for a in game.playable_actions]  # not read as legal actions
+
+    game.state.player_state[f"{player_key(game.state, red)}_SHEEP_IN_HAND"] += 1  # now it's affordable outright
+    actions = generate_playable_actions(game.state)
+    assert "settlement@1" in [action_id(game, a) for a in actions]
+    assert not any("settlement@1" in line for line in one_trade_builds(game, red, actions))

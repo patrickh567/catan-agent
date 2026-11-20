@@ -1,7 +1,7 @@
 """Compare players that played the same games (PLAN.md §8).
 
-  python -m catan_agent.compare results/20261112-170000_baseline+agent.jsonl
-  python -m catan_agent.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10
+  python -m eval.compare results/20261112-170000_baseline+agent.jsonl
+  python -m eval.compare results/a.jsonl results/b.jsonl --price-input 1.25 --price-output 10
 
 Games are paired by seed, seat, opponents, turn cap, points to win and partner (2 vs 2), and each difference uses
 only the games both players played, with a 95% bootstrap interval over those pairs. Paired games share the board,
@@ -11,6 +11,9 @@ Players are told apart by their type, their settings (team plan, trades, structu
 tool) and their model and effort, so runs made with different settings, even before a setting existed, compare
 correctly. Every other player is compared with a reference: the one with the fewest of those features turned on,
 so a run with a setting at "both" shows what it adds; among equals, the baseline.
+
+Cost per game uses --price-input/--price-output for every player when given, and otherwise each game's model at
+its list price through the provider that served it (models.py), for the models whose price is known.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ import json
 import random
 import statistics
 from collections import defaultdict
+
+from catan_agent.models import price
 
 REFERENCE = "baseline"  # among players with the same features, the others are compared with this one
 SETTINGS = {  # a player setting the runner can vary: (default, how an arm's name marks the other value, 2 vs 2 only)
@@ -85,7 +90,11 @@ def _per_decision(records, *keys) -> float:
     return sum(r[k] for r in records for k in keys) / decisions if decisions else 0.0
 
 
-def _cost(record, prices) -> float:
+def _cost(record, prices=None) -> float | None:
+    """USD for one game: at the given prices, else at the model's list price. None when that isn't known."""
+    prices = prices or price(record.get("model") or "", record.get("provider"))
+    if prices is None:
+        return None
     price_in, price_cached, price_out = prices
     uncached = record["input_tokens"] - record["cached_input_tokens"]
     return (uncached * price_in + record["cached_input_tokens"] * price_cached
@@ -159,8 +168,10 @@ def report(records: list[dict], prices=None) -> str:
         row("Output tokens per decision", lambda rs: f"{_per_decision(rs, 'output_tokens'):,.0f}"),
         row("  of which reasoning", lambda rs: f"{_per_decision(rs, 'reasoning_tokens'):,.0f}"),
     ]
-    if prices:
-        lines.append(row("Cost per game (USD)", lambda rs: f"{_mean(_cost(r, prices) for r in rs):.3f}"))
+    costed = all(_cost(r, prices) is not None for r in records)  # every game has a price: costs can be compared
+    if any(_cost(r, prices) is not None for r in records):
+        lines.append(row("Cost per game (USD)" if prices else "Cost per game, list (USD)", lambda rs: (
+            f"{_mean(_cost(r, prices) for r in rs):.3f}" if all(_cost(r, prices) is not None for r in rs) else "n/a")))
     lines += [
         row("Decision time mean / p95", lambda rs: f"{_mean(r['decision_seconds_mean'] for r in rs):.1f}s / "
                                                     f"{_mean(r['decision_seconds_p95'] for r in rs):.1f}s"),
@@ -176,7 +187,7 @@ def report(records: list[dict], prices=None) -> str:
         ("Model calls per decision", lambda rs: _per_decision(rs, "model_calls"), "{:+.2f}"),
         ("Decision time (s)", lambda rs: _mean(r["decision_seconds_mean"] for r in rs), "{:+.1f}"),
     ]
-    if prices:
+    if costed:
         differences.append(("Cost per game (USD)", lambda rs: _mean(_cost(r, prices) for r in rs), "{:+.3f}"))
     reference = min(names, key=lambda n: (features_on(arms[n][0]), n[0] != REFERENCE, names.index(n)))
     for name in names:
@@ -208,12 +219,16 @@ def report(records: list[dict], prices=None) -> str:
             parts = [f"{kind} {t['model_calls'] / t['decisions']:.1f} / {t['analysis_calls'] / t['decisions']:.1f} "
                      f"(n={t['decisions']})" for kind, t in sorted(totals.items()) if t["decisions"]]
             lines.append(f"  {label[name]}: " + "; ".join(parts))
+    served = {name: sorted({m for r in rs for m in r.get("served_models") or []}) for name, rs in arms.items()}
+    if any(served.values()):
+        lines += ["", "Models that answered (as the providers named them):"]
+        lines += [f"  {label[name]}: {', '.join(names) or 'not recorded'}" for name, names in served.items()]
     return "\n".join(lines)
 
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Compare players that played the same games.")
-    parser.add_argument("results", nargs="+", help="results .jsonl files written by catan_agent.run")
+    parser.add_argument("results", nargs="+", help="results .jsonl files written by eval.run")
     parser.add_argument("--price-input", type=float, help="USD per million uncached input tokens (adds a cost row)")
     parser.add_argument("--price-cached", type=float, help="USD per million cached input tokens (default: input price)")
     parser.add_argument("--price-output", type=float, help="USD per million output tokens, reasoning included")

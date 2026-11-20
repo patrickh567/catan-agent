@@ -29,6 +29,7 @@ from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
 from .analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats, hand
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, respond, tool_output
+from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
 
 MAX_OFFERS = 2  # trade offers per turn, in 2 vs 2 games
@@ -412,7 +413,7 @@ class LLMPlayer(TeamMember, Player):
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
-        self.effort = effort
+        self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
         self.budget = budget or self.DEFAULT_BUDGET
         self.responder = responder  # respond(meter, **kwargs); tests pass an offline stand-in
         self.teams = teams  # 2 vs 2: the partner is the player in the opposite seat
@@ -431,6 +432,7 @@ class LLMPlayer(TeamMember, Player):
         self.current: dict | None = None  # the decision being worked on right now (read by the viewer)
         self.latencies: list[float] = []
         self.meter = Meter()
+        self.served = Counter()  # the model names in the replies, per call: what actually answered
         self.join_team(game)
         self.memory = self.saved.fields  # the plan's fields: one dict for both partners when they share it
         self.plan_seen = 0  # changes to the plan already shown to this player
@@ -601,6 +603,8 @@ class LLMPlayer(TeamMember, Player):
             entry["steps"].append({"type": "api_error", "error": f"{type(error).__name__}: {error}"[:300]})
             return None
         spent = self.meter.since(before)
+        if getattr(resp, "model", None):
+            self.served[str(resp.model)] += 1
         self.used["output_tokens"] += spent["output_tokens"]
         entry["steps"].append({"type": "model_call", **{k: spent[k] for k in (
             "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "seconds")}})

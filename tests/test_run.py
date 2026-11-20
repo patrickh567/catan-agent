@@ -2,8 +2,8 @@
 
 import json
 
-from catan_agent.compare import load, task
-from catan_agent.run import main
+from eval.compare import load, task
+from eval.run import main
 
 
 def test_quick_parallel_paired_run(tmp_path, capsys):

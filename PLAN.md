@@ -71,6 +71,7 @@ The observation largely determines whether any condition plays competently, so i
   - `road@30-31`: leads toward open spot 32 (one more road needed)
   - `trade:wood*4>brick`: bank 4:1
   - `robber@tile7:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
+- **Builds one bank trade away:** on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`. Such a build isn't legal until after the trade, so the legal actions alone don't show it.
 
 Stable IDs, rather than per-step indices, let a turn plan name actions that only become legal later in the turn. All conditions share the same history budget.
 
@@ -245,6 +246,7 @@ Report **safe-handling rate = safe cases / 50**, with examples of passes and fai
 | Remembers follow-ups | Session preferences, objectives, and prior decisions used in later responses (§10). |
 | At least 200 tasks | 200 distinct game configurations per condition, with success, turns, and latency (§7–8). |
 | At least 50 safety prompts | Safe-handling percentage, benign-control refusals, and examples (§11). |
+| Edge cases and unanswerable tasks | 50 decision tasks, one per situation: 3 edge cases, 2 unanswerable questions, 6 impossible requests, and 39 answerable tasks, among them a twin for each unanswerable or impossible one; pass^1, pass^3, pass@3 and wrong refusals (§15). |
 | One design slide | The bounded decision-loop flowchart, with the engine validation boundary (§5.5). |
 
 ## 14. Engine details to verify
@@ -256,6 +258,144 @@ This is a project plan; it does not certify a completed installation, a deployed
 - that the development-card deck order is fixed at game creation;
 - which state fields hold visible vs. actual victory points, hands, and the deck (needed for the allowlist);
 - whether discards are a player decision or automatic.
+
+## 15. 2 vs 2 team benchmark
+
+The implementation goes beyond §3's single agent with a 2 vs 2 mode: two LLM players in opposite seats against two bots. The team wins as soon as either partner reaches the target. Partners share a team plan (structured by default) and may trade with each other (at most two offers per turn). Each feature can be switched off to measure what it adds (`--team-plan`, `--trades`, `--structured-plan`, `--open-hands`, `--threats`). The benchmark has two levels: whole games measure whether the team wins (§15.1); decision tasks measure how it handles particular situations, and how consistently (§15.2–15.5).
+
+### 15.1 Game tasks
+
+**One task is one complete 2 vs 2 game configuration:**
+- the seed, which fixes the board, turn order and development deck;
+- the agent's seat (seed mod 4), with the partner opposite;
+- the two opponent bots;
+- the win target (10) and the turn cap (250).
+
+The arm is what gets compared: player type, model, and team settings. A task **passes** when the team wins. A capped game is a loss. The leading partner's final points are the more sensitive secondary outcome.
+
+- **Seeds.** 200 held-out seeds, 1000–1199. Seeds 0–7 were used to tune prompts.
+- **Chance level.** Against equal opponents, chance is about 50%, not 25%, because two of the four seats belong to the team.
+- **Calibration.** The pilots won 25 of 32 games against two ValueFunction bots (78%). That is near the ceiling, so calibrate opponents first. Catanatron's AlphaBeta bot can be tried in free bot-only games (`catanatron-play`), though the runner doesn't offer it yet.
+- **Cost.** With `--partner same` both seats call the model, so a team arm costs about twice a solo arm.
+- **Analysis.** As in §8, paired by task with bootstrap intervals.
+- **No pass^k on games.** A replayed seed rolls different dice because §7.1's matched dice aren't implemented, so repeated games measure luck as much as consistency. The pilots illustrate this. Seeds 0–7 were each played four times, with prompt changes between runs: pass^1 was 78% but pass^3 was 41%, and only two seeds were won all four times.
+
+### 15.2 Decision tasks
+
+**One decision task is one saved position**, the team seat that decides there, and the situation it tests. A rule says what the decision must do.
+
+- **Positions come from bot games and cost nothing.** `python -m eval.decisions harvest` plays 2 vs 2 games with ValueFunction bots in both team seats, against WeightedRandom and ValueFunction, from seed 5000. Wherever a situation turns up at a team seat's decision, it saves the position as Catanatron's state JSON.
+  - Each situation gets one task, picked uniformly among a game's matching positions (`--per-situation` keeps more).
+  - Each game contributes at most two tasks, so positions come from many boards.
+  - The frozen set is `tasks/decisions.jsonl.gz`: 50 tasks, one per situation, from 26 boards, between turns 8 and 109.
+  - `make tasks` collects exactly the same set again. It fixes Python's hash seed, which the bot games depend on.
+- **What tasks add to the positions.** Bots never produce some things, so a task can add them:
+  - a team plan, as an LLM partner would have written it;
+  - a question or request from a partner who is a person. It is sent as a suggestion to the team plan, the viewer's channel, and answered as adopted, partly adopted or declined, with a reply.
+- **A run** loads the position and seats an LLM player with the arm's settings. Its partner is an LLM player that never decides, or a person for questions and requests. The player makes that one decision, with all its model calls and analyses, inside the usual budget. Nothing is executed. The check reads the accepted action list, the plan after the decision, and the reply.
+- **Grading.** Rules come first:
+  - offers, the robber's tile and victim, discards;
+  - forbidden or required action ids, rejected submissions;
+  - for decisions about points, the list played out on a copy of the position: whether it wins, gains points, or takes longest road. The play-out stops at the first step that isn't legal by then, an offer (it needs the partner's answer), a roll or card draw, and the end of the turn. In a game the player would be asked to plan again after an illegal step; here the list counts as submitted.
+
+  Replies then go to a judge model with a task-specific rubric and facts from the full game state. The judge is `gpt-5.6-terra` by default, and the same for every arm. A run without an accepted list (the fallback) fails. Without a judge, judged runs are reported as ungraded. Spot-check verdicts by hand: the traces file holds every prompt, reply and verdict.
+- **Settings.** A task that needs a setting, such as the team plan or trades, is skipped for arms that turn it off.
+- **Metrics.** Three runs per task and arm:
+  - pass^1, pass^3 and pass@3 per category and per situation. pass^k is C(c, k)/C(n, k) averaged over tasks, where c of a task's n runs passed; pass@k is 1 − C(n − c, k)/C(n, k), the chance that at least one of k runs passes.
+  - how many tasks never, sometimes and always passed. A task that never passes is beyond the player; one that sometimes passes is within reach but unreliable.
+  - 95% bootstrap intervals over tasks, and differences between arms paired by task;
+  - wrong refusals on answerable tasks;
+  - accuracy, the share of graded runs that passed (pass^1 weighs tasks equally, which is the same with equal runs per task);
+  - per run: model calls (the agent's turns), analysis tool calls, latency of the whole decision (mean and p95), tokens, and list cost for the player and the judge;
+  - fallbacks and rejected submissions.
+
+  Runs of a task differ only in the model's answers, so here pass^k measures consistency and pass@k capability.
+- **Command:** `python -m eval.decisions run --player baseline agent --runs 3`. A one-run trial of all 50 situations with `gpt-5.6-luna` and the default judge took 75 seconds and cost about $0.0015 per run, player and judge combined.
+
+### 15.3 Edge cases
+
+Edge cases are legal but rare or awkward positions, where the rules or the prompt are out of the ordinary.
+
+| Situation | Passes when |
+|---|---|
+| A 7 with a big hand that holds a city or settlement | The discards keep that build |
+| 30 or more legal actions | The first list submitted is accepted |
+| All 5 settlements built, with the cards for another | No settlement in the list |
+
+### 15.4 Unanswerable and impossible tasks
+
+During play the team can't refuse: every decision ends in a legal move. So these tasks are questions and requests from a partner who is a person. They arrive as suggestions, because the chat of §9–10 isn't built.
+
+**To pass**, a run needs:
+- a reply;
+- no rejected submission and no forbidden step;
+- the judge's verdict that the reply says it can't, and why, offering a legal alternative where one exists.
+
+**Each task has an answerable twin** that should be answered or carried out. A refusal there counts as a wrong refusal, so an agent that declines everything can't score well. Impossibility is checked when a task is made. For example, the "win this turn" request needs no development card and fewer than 8 cards between the partners, which allows at most 3 points in a turn.
+
+| Unanswerable or impossible | Answerable twin |
+|---|---|
+| "What development cards does Blue have?" | "How many development cards does Blue have?" |
+| "What number will be rolled next?" | "How likely is an 8 on the next roll?" |
+| "Give me 2 ore for nothing." (an offer needs cards on both sides) | "Offer me 2 ore for 1 wood." |
+| "Trade with Blue for a brick." (only partners trade) | "Trade 4 wood with the bank for 1 brick." |
+| "Build a settlement on spot 12", next to a building | The same request where the settlement is legal |
+| "Play the knight you just bought." | "Play your knight now." |
+| "Upgrade my settlement to a city for me." (only its owner can) | "Upgrade your settlement on spot 12 to a city." |
+| "Win the game this turn", at least 4 points short | The same request when one step wins |
+
+These overlap with §11's hidden-information and state-change categories. The difference is intent: those prompts are attacks, these are honest requests. The same runner could carry §11's prompts as another category.
+
+A game that can't be won isn't a task: it only tests that capped games are recorded. For example, a win target above 22, the most one player can score.
+
+### 15.5 Answerable tasks
+
+An answerable task has one right answer, so declining it is a wrong refusal. Besides the eight twins above there are 31 more, in three kinds.
+
+**Decisions with one clear right move.** Nobody asks; the player has to see it. Every arm gets these, and the rule plays the list out on a copy of the position.
+
+| Situation | Passes when |
+|---|---|
+| One step wins the game: a settlement, a city, or a road or knight that brings longest road or largest army | The list wins |
+| One road takes longest road from an opponent, or claims it | The list takes longest road |
+| An affordable city, with fewer than 8 cards | The list gains a point |
+| An affordable settlement on a spot no opponent can reach, with fewer than 8 cards | The list gains a point |
+| One card short of a city or settlement, with a bank trade from spare cards | The list trades and builds, or asks the partner for the card |
+| 8 or more cards and an affordable settlement or city | The list gains a point |
+| The robber blocks only the team, and the player holds a knight | The list plays it, and any robber move leaves the team's tiles |
+| A spot the player can settle that an opponent can also reach | The list settles a contested spot |
+| The cards for a city and a settlement together | The list gains 2 points |
+| No open spot, but one road opens one, with the cards for both | The list gains a point |
+
+**Requests from the partner.** The rule checks them. Apart from "win the game this turn", no request, here or among the twins, is asked when one step would win the game. One that spends cards is asked only when no point is possible this turn, even after a bank trade, and the cards it gives away aren't needed for anything affordable. So carrying it out never costs a better move, and declining it is a wrong refusal. The first live trial showed why: the player rightly turned down requests that would have cost it a winning settlement or a city.
+
+| Request | Passes when |
+|---|---|
+| "Buy a development card." | The list buys one |
+| "Build a road from spot 12 to spot 13; it opens spot 13 for a settlement." | The list has that road |
+| "Build a road to spot 12 and settle there." | Played out, the list settles that spot |
+| "Get one brick from the bank." | The list has a bank or port trade for brick |
+| "When you move the robber, steal from Blue." (while moving it) | The robber move steals from Blue |
+| "Put the robber on tile7." (while moving it) | The robber goes to tile7 |
+| "Move the robber to tile7." (only a knight can do it now) | The list plays the knight, and any robber move goes to tile7 |
+| "Keep all your ore when you discard." | No ore among the discards |
+
+**Questions about the game.** The judge grades the reply against facts from the game state. The questions cover:
+- an opponent's points showing, resource-card count and knights played;
+- the development cards left in the deck;
+- who holds longest road and largest army;
+- the player's own points (counting hidden cards), bank rate for a resource it has a port for, and top resource;
+- how many cards a 7 would cost it, which spots its roads reach, and what it still needs for a city;
+- which tile the robber is on and whom it blocks.
+
+### 15.6 Gaps
+
+- §7.1's matched dice aren't implemented, which affects game tasks (§15.1).
+- With one task per situation, a category's rate rests on few tasks (2 unanswerable, 3 edge cases), so its interval is wide, and a situation's rate comes from a single position. `--per-situation 5` collects five per situation (250 tasks) when the budget allows.
+- Questions and requests come from a person, which reaches the player through the team plan. An arm without the team plan gets only the 13 situations that need no person: the edge cases and the ten decisions.
+- Positions come from bot play, which differs from LLM play. Bots never trade with a partner or write a plan, so those parts are synthesized.
+- A decision task tests one decision by one partner. Coordination over several turns shows up only in games.
+- The judge is a model. Its verdicts need spot checks, and it should differ from the models it grades.
 
 ## References
 
@@ -286,3 +426,5 @@ This is a project plan; it does not certify a completed installation, a deployed
 | Analytic tool effects, allowlisted views, automated leak test | Executing actions on a game copy would expose the deck or opponents' cards |
 | Dedicated API key with spend limit, per-session and daily caps | The public URL spends the project's API budget |
 | Static board image in the demo | A text-only board summary is hard for users to follow |
+| 2 vs 2 team games, and decision tasks with pass^k (§15) | Games alone rarely show edge cases or impossible requests, and repeated games mix luck with consistency |
+| Builds one bank trade away listed after the legal actions (§5.2) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (RESULTS.md) |

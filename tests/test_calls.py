@@ -2,8 +2,8 @@
 
 import json
 
-from catan_agent import calls
-from catan_agent.run import main
+from eval import calls
+from eval.run import main
 
 
 def test_the_page_shows_every_call_turn_by_turn(tmp_path, capsys):

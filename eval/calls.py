@@ -1,4 +1,4 @@
-"""Read the LLM players' tool calls turn by turn: python -m catan_agent.calls [RUN]
+"""Read the LLM players' tool calls turn by turn: python -m eval.calls [RUN]
 
 Writes one HTML page for a run and opens it in the browser. RUN is a tool-call file
 (results/tool_calls/<time>_<player>.jsonl), a results file, or a run's time stamp (20261116-192900);
@@ -19,7 +19,8 @@ from collections import Counter, defaultdict
 from html import escape
 from pathlib import Path
 
-from .boardsvg import PLAYER_FILL
+from catan_agent.boardsvg import PLAYER_FILL
+
 from .run import tool_calls
 
 TOOLS = ["analyze_resources", "analyze_expansion", "analyze_threats", "analyze_actions", "submit_actions"]
@@ -44,7 +45,7 @@ def resolve(run: str | None, results: Path) -> tuple[str, list[dict], Path]:
     if run is None:
         found = list(calls_dir.glob("*.jsonl")) + list(traces_dir.glob("*.json"))
         if not found:
-            sys.exit(f"No runs in {results}: run python -m catan_agent.run first.")
+            sys.exit(f"No runs in {results}: run python -m eval.run first.")
         stamp = max(_stamp(p) for p in found)
     else:
         stamp = _stamp(Path(run))  # a results file, or the stamp itself

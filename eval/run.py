@@ -1,17 +1,19 @@
 """Play Catan games with LLM players against Catanatron's bots.
 
-  python -m catan_agent.run --player baseline
-  python -m catan_agent.run --player baseline agent --games 20 --seed 100   # same games, then a comparison
-  python -m catan_agent.run --player agent --games 4 --vps-to-win 6 --workers 4   # quick: short games, in parallel
-  python -m catan_agent.run --player agent --fake     # offline stand-in model: no API calls
-  python -m catan_agent.run --player agent --partner same --opponents F,F   # 2 vs 2: two agents against two bots
-  python -m catan_agent.run --player agent --partner same --team-plan both --trades both --games 20   # what each helps
+  python -m eval.run --player baseline
+  python -m eval.run --player baseline agent --games 20 --seed 100   # same games, then a comparison
+  python -m eval.run --player agent --games 4 --vps-to-win 6 --workers 4   # quick: short games, in parallel
+  python -m eval.run --player agent --fake     # offline stand-in model: no API calls
+  python -m eval.run --player baseline agent --model gpt-5.6-luna claude-sonnet-5-5 --games 10   # two models
+  python -m eval.run --player agent --partner same --opponents F,F   # 2 vs 2: two agents against two bots
+  python -m eval.run --player agent --partner same --team-plan both --trades both --games 20   # what each helps
 
 Game i uses seed (--seed + i), and the LLM player sits in seat (seed mod 4) unless --seat is given,
 so consecutive seeds rotate through all four seats (PLAN.md §7). With several players, each game is
 played by each of them: same board, seat and opponents. In 2 vs 2 games the partner sits opposite,
 and --team-plan / --trades turn the shared plan and trading between partners off, or (both) play
-every game each way, so the comparison shows what each feature adds.
+every game each way, so the comparison shows what each feature adds. With several --model names, every game
+is played with each model too (python -m catan_agent.models lists them and the keys they need).
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ import dataclasses
 import itertools
 import json
 import queue
-import random
 import statistics
 import threading
 import time
@@ -34,10 +35,13 @@ from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_actual_victory_points
 
+from catan_agent.fake_llm import FakeModel
+from catan_agent.llm import MODELS
+from catan_agent.models import MissingKey, effort_for, route
+from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer
+from catan_agent.seating import seat_players
+
 from .compare import SETTINGS, report
-from .fake_llm import FakeModel
-from .llm import MODELS, backend
-from .players import AgentPlayer, BaselinePlayer, LLMPlayer
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "agent": AgentPlayer}
@@ -69,30 +73,6 @@ def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
         if variant not in out:
             out.append(variant)
     return out
-
-
-def seat_in_order(seed: int, seating: list) -> list:
-    """The list to give Catanatron so that seating[0] sits in seat 0 (plays first), seating[1] in seat 1, ...
-
-    Catanatron seats players with random.Random(seed).sample(players, 4) before anything else draws
-    from that generator, so the shuffle is known from the seed alone. Callers check the result.
-    """
-    shuffle = random.Random(seed).sample(range(len(seating)), len(seating))  # seat j gets list position shuffle[j]
-    order = [None] * len(seating)
-    for seat, player in enumerate(seating):
-        order[shuffle[seat]] = player
-    return order
-
-
-def seat_players(seed: int, player, opponents: list, seat: int, partner=None) -> list:
-    """Seat `player` in `seat` (0 plays first), its partner if any (2 vs 2) in the opposite seat, and
-    the opponents in the other seats, in order."""
-    seating = [None] * (len(opponents) + 1 + (partner is not None))
-    seating[seat] = player
-    if partner is not None:
-        seating[(seat + 2) % 4] = partner
-    rest = iter(opponents)
-    return seat_in_order(seed, [p if p is not None else next(rest) for p in seating])
 
 
 def by_decision_type(*traces: list[dict]) -> dict:
@@ -153,6 +133,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
         "decision_seconds_p95": round(_p95(latencies), 2),
         "model_seconds": round(usage["seconds"], 1), "wall_seconds": round(time.perf_counter() - started, 1),
         "by_decision_type": by_decision_type(*(p.trace for p in llms)),
+        "served_models": sorted({name for p in llms for name in p.served}),  # the models that answered
     }
     if partner is not None:
         record |= {"teammate": partner.color.value, "teammate_victory_points": vp[partner.color.value],
@@ -276,8 +257,11 @@ def main(argv=None) -> None:
     parser.add_argument("--workers", type=int, default=1,
                         help="games to play at the same time (default 1); more than the total number of games "
                              "has no extra effect")
-    parser.add_argument("--model", default=MODELS[0], help=f"default {MODELS[0]} (set CATAN_MODELS to change)")
-    parser.add_argument("--effort", default="low", help="reasoning effort; pass '' to omit")
+    parser.add_argument("--model", nargs="+", default=[MODELS[0]],
+                        help=f"one or more (default {MODELS[0]}); with several, each game is played with each. "
+                             "python -m catan_agent.models lists them and the API keys they need")
+    parser.add_argument("--effort", default="low",
+                        help="reasoning effort; pass '' to omit. Claude and Kimi use their own")
     parser.add_argument("--max-turns", type=int, default=250, help="end a game after this many turns (all players)")
     parser.add_argument("--model-calls", type=int, help="agent's model calls per decision point (default 4)")
     parser.add_argument("--analysis-calls", type=int, help="agent's analyses per decision point (default 6)")
@@ -299,6 +283,16 @@ def main(argv=None) -> None:
         parser.error("with --partner, --opponents needs two of W, F, R, e.g. W,F" if team
                      else "--opponents needs three of W, F, R, e.g. W,W,F")
     kinds = list(dict.fromkeys(args.player))
+    models = list(dict.fromkeys(args.model))
+    if not args.fake:
+        missing = []
+        for model in models:
+            try:
+                route(model)
+            except MissingKey as error:
+                missing.append(str(error))
+        if missing:
+            parser.error("\n".join(missing))
     budgets = {}
     for kind in kinds:
         cls = PLAYERS[kind]
@@ -318,38 +312,46 @@ def main(argv=None) -> None:
     versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
               f"{args.open_hands}" if team else f"vs {','.join(opponents)}") + f"; threats tool {args.threats}"
-    print(f"{who} with {'the offline fake model' if args.fake else f'{args.model} via {backend()}'}"
-          f" (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
+    via = "the offline fake model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
+    print(f"{who} with {via} (effort {args.effort or 'default'}) {versus}; first to {args.vps_to_win} VP; "
           f"{args.games} game(s) each{f' in {n} variants' if (n := max(map(len, variants.values()))) > 1 else ''}, "
           f"{args.workers} at a time")
+    own_effort = [m for m in models if args.effort and not effort_for(m, args.effort)]
+    if own_effort:
+        print(f"{', '.join(own_effort)} set their own reasoning effort; --effort applies to the other models.")
 
-    def llm_player(kind, color, variant):
-        return PLAYERS[kind](color, model=args.model, effort=args.effort, budget=budgets[kind], teams=team,
+    def llm_player(kind, color, variant, model):
+        return PLAYERS[kind](color, model=model, effort=args.effort, budget=budgets[kind], teams=team,
                              **variant, **({"responder": FakeModel()} if args.fake else {}))
 
+    def model_suffix(model):  # in arm names, when the run has several models
+        return f", {model}" if len(models) > 1 else ""
+
     def play(job):
-        seed, seat, kind, variant = job
-        player = llm_player(kind, Color.RED, variant)
+        seed, seat, kind, variant, model = job
+        player = llm_player(kind, Color.RED, variant, model)
         partner = None
         if args.partner == "same":
-            partner = llm_player(kind, PARTNER_COLOR, variant)
+            partner = llm_player(kind, PARTNER_COLOR, variant, model)
         elif team:
             partner = BOTS[args.partner](PARTNER_COLOR)
-        suffix = variant_suffix(variant)
+        suffix = variant_suffix(variant) + model_suffix(model)
         record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
                    if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")}
         if team:
             record["partner"] = args.partner
+        record["provider"] = "offline" if args.fake else route(model).provider.name
         return record, player, partner
 
-    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind, variant)
-            for i in range(args.games) for kind in kinds for variant in variants[kind]]
-    arms = list(dict.fromkeys(kind + variant_suffix(variant) for _, _, kind, variant in jobs))
+    jobs = [(args.seed + i, args.seat if args.seat is not None else (args.seed + i) % 4, kind, variant, model)
+            for i in range(args.games) for model in models for kind in kinds for variant in variants[kind]]
+    arms = list(dict.fromkeys(kind + variant_suffix(variant) + model_suffix(model)
+                              for _, _, kind, variant, model in jobs))
     started = time.perf_counter()
     records = []
-    for done, ((seed, seat, kind, variant), (record, player, partner)) in enumerate(
+    for done, ((seed, seat, kind, variant, model), (record, player, partner)) in enumerate(
             in_parallel(jobs, args.workers, play), start=1):
         records.append(record)
         with results_path.open("a") as f:
@@ -365,8 +367,8 @@ def main(argv=None) -> None:
             for row in rows:
                 del row["started"]
                 f.write(json.dumps({"seed": seed, "seat": seat, "arm": record["arm"]} | row) + "\n")
-        variant_slug = variant_suffix(variant).replace(", ", "_").replace(" ", "-")  # e.g. _no-team-plan
-        (out / "traces" / f"{stamp}_{kind}{variant_slug}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
+        slug = (variant_suffix(variant) + model_suffix(model)).replace(", ", "_").replace(" ", "-").replace("/", "-")
+        (out / "traces" / f"{stamp}_{kind}{slug}_seed{seed}.json").write_text(json.dumps(trace, indent=1))
         if record["won"]:
             outcome = "WON" if record["winner"] == player.color.value else f"WON (partner {record['winner']})"
         else:
@@ -384,7 +386,7 @@ def main(argv=None) -> None:
         print(report(records))
     print(f"\nResults: {results_path}\nTool calls: {calls_path}\nTraces: {out / 'traces'}")
     if len(arms) > 1:
-        print(f"Compare again later with: python -m catan_agent.compare {results_path}")
+        print(f"Compare again later with: python -m eval.compare {results_path}")
 
 
 if __name__ == "__main__":

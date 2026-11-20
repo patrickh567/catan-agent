@@ -7,7 +7,7 @@ tests/test_view.py checks this by changing only hidden information and comparing
 
 from __future__ import annotations
 
-from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, SETTLEMENT, ActionPrompt, ActionType
+from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, SETTLEMENT, Action, ActionPrompt, ActionType
 from catanatron.state_functions import (
     get_actual_victory_points,
     get_largest_army,
@@ -22,8 +22,8 @@ from catanatron.state_functions import (
 )
 
 from .actions import action_id, cards_text, describe
-from .analysis import NAMES, hand, production, trade_rates
-from .boardinfo import edge, node_summary, pips, tile_label
+from .analysis import COSTS, NAMES, hand, production, trade_rates
+from .boardinfo import edge, node_pips, node_summary, pips, tile_label
 
 
 def decision_point(game, color) -> tuple:
@@ -205,6 +205,39 @@ def _last_roll(state, color):
     return None
 
 
+def one_trade_builds(game, color, playable_actions) -> list[str]:
+    """Settlements and cities that the player can't afford yet but one bank or port trade from the legal list
+    would pay for, as prompt lines: the ids to submit, in order, and what the build does. Such a build isn't a
+    legal action until after the trade, so the list of legal actions alone doesn't show it."""
+    state = game.state
+    trades = [a for a in playable_actions if a.action_type == ActionType.MARITIME_TRADE]
+    if not trades:
+        return []
+    key, cards = player_key(state, color), hand(game, color)
+    targets = []
+    if state.player_state[f"{key}_SETTLEMENTS_AVAILABLE"]:
+        targets += [("settlement", ActionType.BUILD_SETTLEMENT, n) for n in state.board.buildable_node_ids(color)]
+    if state.player_state[f"{key}_CITIES_AVAILABLE"]:
+        targets += [("city", ActionType.BUILD_CITY, n) for n in get_player_buildings(state, color, SETTLEMENT)]
+    lines = []
+    for kind, action_type, spot in sorted(targets, key=lambda t: (t[0], -node_pips(state.board.map, t[2]), t[2])):
+        cost = COSTS[kind]
+        if all(cards[r] >= n for r, n in cost.items()):
+            continue  # affordable now, so it's in the legal list already
+        enabling = []
+        for trade in trades:
+            give = [r for r in trade.value[:4] if r is not None]
+            after = dict(cards)
+            after[give[0].lower()] -= len(give)
+            after[trade.value[4].lower()] += 1
+            if all(after[r] >= n for r, n in cost.items()):
+                enabling.append(action_id(game, trade))
+        if enabling:
+            build = Action(color, action_type, spot)
+            lines.append(f"- {' or '.join(enabling)}, then {action_id(game, build)}: {describe(game, color, build)}")
+    return lines
+
+
 def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0) -> str:
     state = game.state
     kind = decision_point(game, color)[0]
@@ -247,4 +280,8 @@ def decision_text(game, color, playable_actions, note: str = "", partner=None, o
                      "Offers aren't in the list below.")
     lines.append("Legal actions right now (id: what it does):")
     lines += [f"- {action_id(game, a)}: {describe(game, color, a, partner)}" for a in playable_actions]
+    if kind == "turn" and (after_trade := one_trade_builds(game, color, playable_actions)):
+        lines.append("Builds one bank trade away, each from your hand as it is now "
+                     "(not legal yet: list the trade, then the build):")
+        lines += after_trade
     return "\n".join(lines)

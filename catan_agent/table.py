@@ -27,7 +27,7 @@ from .actions import action_id, offer_action
 from .fake_llm import FakeModel
 from .llm import MODELS
 from .players import AgentPlayer, BaselinePlayer, LLMPlayer, PersonPlayer, SavedPlan, TeamMember
-from .run import seat_in_order
+from .seating import seat_in_order
 
 HUMAN = "You (human)"
 SEAT_TYPES = {

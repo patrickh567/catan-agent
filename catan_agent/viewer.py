@@ -31,6 +31,7 @@ from .actions import cards_text, describe, parse_id
 from .boardinfo import node_pips
 from .boardsvg import PICK_EVENT, PLAYER_FILL, RESOURCE_FILL, render_board
 from .llm import MODELS
+from .models import PROVIDERS, available, candidates
 from .table import HUMAN, SEAT_TYPES, Table
 from .view import decision_point, event_text
 
@@ -164,6 +165,13 @@ def step_text(step: dict) -> str:
     return step.get("text", step["type"])
 
 
+def model_options() -> dict:
+    """The setup dialog's models: a model without an API key says which keys would let it run."""
+    names = dict.fromkeys(MODELS + [table.model])
+    return {name: name if available(name) else
+            f"{name} (needs {' or '.join(PROVIDERS[p].key for p, _ in candidates(name))})" for name in names}
+
+
 def person_task(game, color, partner) -> str:
     """What the person is asked to do, in a sentence."""
     state = game.state
@@ -238,7 +246,8 @@ def main() -> None:
     # ---- setup dialog ----
     with ui.dialog() as setup, ui.card().classes("cv-dialog"):
         ui.label("Table setup").classes("text-lg font-bold")
-        ui.label("Seat 1 plays first. LLM seats call the OpenAI API; the offline stand-ins and the bots are free.") \
+        ui.label("Seat 1 plays first. LLM seats call the chosen model's API; the offline stand-ins and the bots are "
+                 "free.") \
             .classes("cv-muted")
         ui.label(f"Pick “{HUMAN}” to play a seat yourself. In 2 vs 2 with an LLM partner you share a team plan: "
                  "you suggest changes, and your partner answers them.").classes("cv-muted")
@@ -255,7 +264,8 @@ def main() -> None:
             turns = ui.number("Turn limit", value=table.max_turns, precision=0, min=10).props("outlined dense") \
                 .classes("w-32")
         with ui.row().classes("w-full gap-3 no-wrap"):
-            model = ui.select(MODELS, value=table.model, label="Model").props("outlined dense").classes("grow")
+            model = ui.select(model_options(), value=table.model, label="Model").props("outlined dense") \
+                .classes("grow").tooltip("python -m catan_agent.models lists the models and where each goes")
             effort = ui.select(EFFORTS, value=table.effort, label="Reasoning effort").props("outlined dense") \
                 .classes("w-40")
         teams = ui.switch("2 vs 2: seats 1 + 3 against seats 2 + 4", value=table.teams) \

@@ -11,12 +11,13 @@ from catanatron.state_functions import get_player_freqdeck
 
 from catan_agent.actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
 from catan_agent.analysis import analyze_actions, analyze_threats, hand
-from catan_agent.compare import load, report
 from catan_agent.fake_llm import FakeModel
 from catan_agent.players import AgentPlayer, BaselinePlayer, SavedPlan
-from catan_agent.run import main, seat_players, variants_for
+from catan_agent.seating import seat_players
 from catan_agent.table import Seat, Table
 from catan_agent.view import event_text
+from eval.compare import load, report
+from eval.run import main, variants_for
 
 from conftest import bot_game
 

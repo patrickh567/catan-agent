@@ -12,7 +12,7 @@ from catan_agent.analysis import analyze_actions
 from catan_agent.boardinfo import edge
 from catan_agent.fake_llm import FakeModel, FakeResponse, legal_ids, submission
 from catan_agent.players import AgentPlayer, BaselinePlayer
-from catan_agent.run import seat_players
+from catan_agent.seating import seat_players
 
 from conftest import COLORS, bot_game
 

@@ -4,6 +4,10 @@
 #   make PORT=8510    the same, on another port
 #   make stop         stop a viewer still running on the port
 #   make calls        the newest run's tool calls, turn by turn, in the browser (RUN=<time stamp> for another)
+#   make models       the models, where each would go, its list price, and the keys that are missing
+#   make check-models a short tool-call exchange with each model you have a key for (MODELS="kimi-k3" for some)
+#   make decisions    run the decision tasks (PLAYERS="baseline agent", RUNS=3; ARGS="--fake" runs offline)
+#   make tasks        collect the decision-task set again from bot games (free; replaces tasks/decisions.jsonl.gz)
 #
 # Starting first stops a viewer left running on the same port, so `make` also restarts the viewer
 # after a code change. Another program on the port is left alone; pick another port instead.
@@ -21,8 +25,12 @@ PYTHON = conda run --no-capture-output -n $(ENV) python
 endif
 
 RUN =
+MODELS =
+PLAYERS = baseline
+RUNS = 3
+ARGS =
 
-.PHONY: viewer stop calls
+.PHONY: viewer stop calls models check-models decisions tasks
 
 viewer: stop
 	$(PYTHON) -m catan_agent.viewer --host $(HOST) --port $(PORT) --open
@@ -41,4 +49,16 @@ stop:
 	kill -9 $$pid
 
 calls:
-	$(PYTHON) -m catan_agent.calls $(RUN)
+	$(PYTHON) -m eval.calls $(RUN)
+
+models:
+	$(PYTHON) -m catan_agent.models
+
+check-models:
+	$(PYTHON) -m catan_agent.models --check $(MODELS)
+
+decisions:
+	$(PYTHON) -m eval.decisions run --player $(PLAYERS) --runs $(RUNS) $(ARGS)
+
+tasks:
+	PYTHONHASHSEED=0 $(PYTHON) -m eval.decisions harvest --force $(ARGS)

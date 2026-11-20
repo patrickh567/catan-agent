@@ -1,4 +1,4 @@
-from catan_agent.compare import bootstrap_difference, report
+from eval.compare import bootstrap_difference, report
 
 
 def record(arm, seed, won, vp, calls=10, decisions=10):
