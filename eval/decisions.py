@@ -393,6 +393,13 @@ def judge_cost(record: dict) -> float | None:
             + verdict["cached_input_tokens"] * price_cached + verdict["output_tokens"] * price_out) / 1e6
 
 
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # reasoning efforts, least first
+
+
+def effort_rank(effort) -> int:
+    return EFFORTS.index(effort) if effort in EFFORTS else len(EFFORTS)
+
+
 def report(records: list[dict], k: int | None = None) -> str:
     """pass^1, pass^k and pass@k per category and per situation, for each arm, with 95% bootstrap intervals over
     tasks; how many tasks never, sometimes or always passed; wrong refusals on the answerable tasks; and what a
@@ -403,9 +410,10 @@ def report(records: list[dict], k: int | None = None) -> str:
     for r in records:
         first.setdefault(r["arm"], r)
     # The reference, in the first column: the arm with the fewest features on, and among equals the baseline
-    # (as in compare.py), so a setting run both ways shows what it adds.
+    # (as in compare.py), so a setting run both ways shows what it adds. Efforts go from least to most.
     arms = sorted(first, key=lambda a: (sum(bool(first[a].get(name)) for name in SETTINGS),
-                                        not a.startswith("baseline"), list(first).index(a)))
+                                        not a.startswith("baseline"), effort_rank(first[a].get("effort")),
+                                        list(first).index(a)))
     labels = {a: first[a]["label"] for a in arms}
     k = k or max(r.get("runs", 1) for r in records)
     passes, category, situation = defaultdict(list), {}, {}
@@ -587,7 +595,9 @@ def main(argv=None) -> None:
     r.add_argument("tasks", nargs="?", default=TASKS)
     r.add_argument("--player", nargs="+", choices=PLAYERS, default=["baseline"])
     r.add_argument("--model", nargs="+", default=[MODELS[0]], help=f"one or more (default {MODELS[0]})")
-    r.add_argument("--effort", default="low", help="reasoning effort; Claude and Kimi use their own")
+    r.add_argument("--effort", nargs="+", default=["low"],
+                   help="reasoning effort, one or more (default low); with several, every task is run at each. "
+                        "Claude and Kimi use their own")
     r.add_argument("--runs", type=int, default=3, help="runs of each task per arm (default 3, for pass^3)")
     r.add_argument("--judge", default=JUDGE, help=f"the model that grades replies (default {JUDGE}); none to "
                                                   "leave those runs ungraded")
@@ -656,6 +666,7 @@ def main(argv=None) -> None:
     if not tasks:
         parser.error("no tasks to run")
     kinds, models = list(dict.fromkeys(args.player)), list(dict.fromkeys(args.model))
+    efforts = list(dict.fromkeys(args.effort))
     judge_model = None if args.judge.lower() == "none" else args.judge
     if not args.fake:
         missing = []
@@ -681,11 +692,13 @@ def main(argv=None) -> None:
             if kind != "baseline":
                 overrides |= {"model_calls": args.model_calls, "analysis_calls": args.analysis_calls}
             budget = dataclasses.replace(cls.DEFAULT_BUDGET, **{k: v for k, v in overrides.items() if v is not None})
-            for variant in variants_for(kind, choices, team=True):
-                suffix = variant_suffix(variant) + (f", {model}" if len(models) > 1 else "")
-                arms.append(Arm(kind + suffix, cls.LABEL + suffix, kind, variant, model, args.effort, budget,
-                                FakeModel() if args.fake else respond,
-                                "offline" if args.fake else route(model).provider.name, args.runs))
+            for effort in efforts:
+                for variant in variants_for(kind, choices, team=True):
+                    suffix = (variant_suffix(variant) + (f", {model}" if len(models) > 1 else "")
+                              + (f", {effort} effort" if len(efforts) > 1 else ""))
+                    arms.append(Arm(kind + suffix, cls.LABEL + suffix, kind, variant, model, effort, budget,
+                                    FakeModel() if args.fake else respond,
+                                    "offline" if args.fake else route(model).provider.name, args.runs))
     jobs = [(task, arm, run) for task in tasks for arm in arms
             if SITUATIONS[task["situation"]].applies(arm.variant) for run in range(1, args.runs + 1)]
     skipped = len(tasks) * len(arms) * args.runs - len(jobs)

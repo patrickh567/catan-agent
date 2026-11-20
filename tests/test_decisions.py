@@ -371,6 +371,15 @@ def test_command_line(tmp_path, capsys):
     main(["run", str(path), "--fake", "--runs", "1", "--team-plan", "both", "--out", str(tmp_path / "plans")])
     assert "(3 skipped: settings the task needs are off)" in capsys.readouterr().out
 
+    # Several efforts: every task at each, one arm per effort, from least to most
+    main(["run", str(path), "--fake", "--runs", "1", "--effort", "high", "low", "--out", str(tmp_path / "effort")])
+    printed = capsys.readouterr().out
+    assert "Baseline (one call), high effort, Baseline (one call), low effort" in printed
+    records = load_tasks(next((tmp_path / "effort").glob("*.jsonl")))
+    assert {(r["arm"], r["effort"]) for r in records} == {("baseline, high effort", "high"),
+                                                          ("baseline, low effort", "low")}
+    assert report(records).splitlines()[2].split("  ")[-1].strip() == "Baseline (one call), high effort"
+
 
 def test_save_and_load_tasks(tmp_path):
     tasks = [{"id": "a", "state": {"x": [1, 2]}}, {"id": "b", "state": {}}]
