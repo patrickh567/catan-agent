@@ -1,0 +1,44 @@
+/* The demo slide (demo.html): the real board on the left, a mock of the app's chat with White on the right.
+   Builds up in steps (?step=1..3, or all). */
+
+.demo {
+  box-sizing: border-box;
+  width: 1920px;
+  height: 1080px;
+  padding: 48px 80px;
+  display: flex;
+  align-items: center;
+  gap: 56px;
+}
+
+.demo .board { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.demo .board .stack { position: relative; }
+.demo .board img { display: block; height: 880px; border-radius: 24px; }
+.demo .board img + img { position: absolute; top: 0; left: 0; }  /* the same board with White's mark too */
+
+.demo .side {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.demo .rule { margin-bottom: 24px; }
+.demo h2 { margin: 0 0 28px; font-size: 64px; }
+
+.demo .chat { gap: 14px; }
+.demo .partner, .demo .proposal { padding: 12px 18px; }
+.demo .button { flex: none; white-space: nowrap; }
+
+.key { display: flex; gap: 36px; font-size: 24px; color: var(--muted); }
+.key span { display: inline-flex; align-items: center; gap: 10px; }
+.key i { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px;
+         box-sizing: border-box; border-radius: 50%; border: 2px solid #111; font-style: normal; font-size: 16px;
+         font-weight: 800; color: #111; }
+.key .lime { background: #a3e635; }
+.key .cyan { background: rgba(34, 211, 238, 0.3); border: 3px solid #22d3ee; }
+.key .mate { background: #f4f4f4; }
+
+/* Steps: what's coming is hidden; with ?step=N, earlier steps fade so the new part stands out. */
+.future { opacity: 0; }
+.past { opacity: 0.45; }

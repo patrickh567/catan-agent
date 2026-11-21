@@ -1,0 +1,148 @@
+/* Shared look for the slides: 1920x1080, rendered to images by headless Chrome (presentation/build.py). */
+
+:root {
+  --paper: #f6f3ec;
+  --ink: #1d2733;
+  --muted: #56616d;
+  --accent: #c62828;      /* the team's red, a shade darker than the board's for text */
+  --card: #ffffff;
+  --rule: #e4ded2;
+}
+
+html, body {
+  margin: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Lato", "DejaVu Sans", sans-serif;
+}
+
+.slide {
+  box-sizing: border-box;
+  width: 1920px;
+  height: 1080px;
+  padding: 104px 128px;
+  display: flex;
+  align-items: center;
+  gap: 88px;
+}
+
+.text { flex: 1 1 0; min-width: 0; }
+
+.rule {
+  width: 120px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--accent);
+  margin-bottom: 44px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 108px;
+  font-weight: 900;
+  line-height: 1.04;
+  letter-spacing: -1px;
+}
+
+h2 {
+  margin: 0 0 56px;
+  font-size: 84px;
+  font-weight: 900;
+  letter-spacing: -0.5px;
+}
+
+.subtitle {
+  margin: 40px 0 0;
+  font-size: 46px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.footer {
+  margin-top: 88px;
+  font-size: 28px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.board {
+  flex: 0 0 auto;
+  position: relative;
+}
+
+.board img { display: block; height: 860px; }
+
+.points { list-style: none; margin: 0; padding: 0; }
+
+.points li {
+  display: flex;
+  gap: 32px;
+  margin-bottom: 44px;
+}
+
+.points .number {
+  flex: 0 0 64px;
+  height: 64px;
+  border-radius: 32px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 34px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.points strong { display: block; font-size: 44px; font-weight: 900; }
+.points span { display: block; margin-top: 6px; font-size: 34px; color: var(--muted); }
+
+.question {
+  margin-top: 64px;
+  padding: 36px 44px;
+  border-left: 12px solid var(--accent);
+  border-radius: 0 20px 20px 0;
+  background: var(--card);
+  box-shadow: 0 6px 24px rgba(29, 39, 51, 0.10);
+  font-size: 40px;
+  line-height: 1.35;
+}
+
+.question b { color: var(--accent); }
+
+.board-column {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 36px;
+}
+
+.small-board { display: block; height: 620px; }
+
+.bubble {
+  position: relative;
+  box-sizing: border-box;
+  width: 640px;
+  padding: 28px 36px;
+  border-radius: 28px;
+  background: var(--card);
+  box-shadow: 0 10px 32px rgba(29, 39, 51, 0.16);
+}
+
+.bubble::after {  /* the tail, pointing down at the board */
+  content: "";
+  position: absolute;
+  left: 72px;
+  bottom: -14px;
+  width: 28px;
+  height: 28px;
+  background: var(--card);
+  transform: rotate(45deg);
+}
+
+.bubble .who { font-size: 26px; font-weight: 900; color: var(--muted); letter-spacing: 1px; }
+.bubble .says { margin-top: 10px; font-size: 38px; line-height: 1.3; }
