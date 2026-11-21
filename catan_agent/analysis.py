@@ -2,7 +2,8 @@
 
 Each one works only from public information plus the player's own cards, and computes effects
 directly. Nothing is executed on a copy of the game: a copy shares the real game's random-number
-generator and holds the real deck and hands (PLAN.md §5.4).
+generator and holds the real deck and hands (PLAN.md §5.4). A copy of the board alone is fine: it
+holds only buildings and roads, which are public, and longest road is computed on one.
 """
 
 from __future__ import annotations
@@ -172,6 +173,41 @@ def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3, partner=N
             "open_spots_within_3_roads": spots[:limit] or "none: extend roads toward open areas, or build cities"}
 
 
+PIECE_STATS = {"settlement": "SETTLEMENTS_AVAILABLE", "city": "CITIES_AVAILABLE", "road": "ROADS_AVAILABLE"}
+NO_PIECES = {
+    "settlement": "no settlements left: all 5 are on the board (upgrading one to a city returns it to you)",
+    "city": "no cities left: all 4 are on the board",
+    "road": "no roads left: all 15 are on the board",
+}
+
+
+def pieces_left(state, color) -> dict[str, int]:
+    """Settlements, cities and roads still in the player's supply (public: anyone can count the board)."""
+    key = player_key(state, color)
+    return {kind: state.player_state[f"{key}_{stat}"] for kind, stat in PIECE_STATS.items()}
+
+
+def _who(c, color, partner) -> str:
+    return "you" if c == color else f"{c.value} (your partner)" if c == partner else c.value
+
+
+def _longest_road_change(holder_before, road_board, color, partner) -> tuple[str, int]:
+    """What a step did to longest road, from a board copy that has the step: a note, and the player's VP change."""
+    holder, length = road_board.road_color, road_board.road_lengths[color]
+    if holder == color and holder_before != color:
+        source = f" from {_who(holder_before, color, partner)}" if holder_before is not None else ""
+        return f"+2 VP: you take longest road{source} ({length} roads)", 2
+    if holder != holder_before:
+        taker = f"; {_who(holder, color, partner)} takes it" if holder is not None else ""
+        return f"{_who(holder_before, color, partner)} loses longest road{taker}", 0
+    if holder == color:
+        return f"you keep longest road ({length} roads)", 0
+    if holder is None:
+        return f"your longest road: {length} (it takes 5 to claim longest road)", 0
+    return (f"your longest road: {length} ({_who(holder, color, partner)} holds longest road with "
+            f"{road_board.road_length})"), 0
+
+
 def dev_card_odds(game, color) -> dict[str, float]:
     """Chance of each card on the next draw, from the 25-card deck minus every card played so far
     (public) and the cards in your own hand. Opponents' unplayed cards stay unknown."""
@@ -204,6 +240,8 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
     free_roads = state.free_roads_available if state.is_road_building else 0
     new_roads: set[tuple[int, int]] = set()
     knights = state.player_state[f"{player_key(state, color)}_PLAYED_KNIGHT"]
+    pieces = pieces_left(state, color)
+    road_board = None if setup else board.copy()  # buildings and roads only: for longest road
     offers = 0
     steps = []
     for i, raw in enumerate(list(ids)[:15]):
@@ -227,6 +265,13 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             else:
                 for r, n in cost.items():
                     h[r] -= n
+        if kind in pieces:
+            if pieces[kind] < 1:
+                issues.append(NO_PIECES[kind])
+            else:
+                pieces[kind] -= 1
+                if kind == "city":
+                    pieces["settlement"] += 1  # the upgraded settlement goes back to the supply
 
         if kind in ("settlement", "city"):
             n = arg
@@ -239,24 +284,49 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             for tile in node_tiles(catan_map, n):
                 prod[tile.resource.lower()] += pips(tile.number) / 36
             vp += 1
+            step["effect"] = f"+1 VP; +{node_pips(catan_map, n)} pips: {node_summary(catan_map, n)}"
             if kind == "settlement":
+                placeable = n in open_spots and (setup or n in network)
                 settlements.add(n)
                 network.add(n)
                 open_spots -= {n, *graph.neighbors(n)}
-            step["effect"] = f"+1 VP; +{node_pips(catan_map, n)} pips: {node_summary(catan_map, n)}"
+                if placeable and road_board is not None:
+                    holder = road_board.road_color
+                    try:
+                        road_board.build_settlement(color, n)
+                    except ValueError:
+                        pass
+                    else:
+                        if road_board.road_color != holder:  # it cut an opponent's road
+                            note, gained = _longest_road_change(holder, road_board, color, partner)
+                            step["effect"] += "; " + note
+                            vp += gained
         elif kind == "road":
             a, b = arg
+            placeable = False
             if not graph.has_edge(a, b):
                 issues.append("no road segment between those spots")
             elif board.get_edge_color((a, b)) is not None or (a, b) in new_roads:
                 issues.append("there is already a road there")
             elif a not in network and b not in network:
                 issues.append("not connected to your roads")
+            else:
+                placeable = True
             new_roads.add((a, b))
             network |= {x for x in (a, b) if not board.is_enemy_node(x, color)}
             reached = [x for x in (a, b) if x in open_spots]
             step["effect"] = ("reaches open spot " + ", ".join(f"{x} ({node_summary(catan_map, x)})" for x in reached)
                               if reached else "extends your roads")
+            if placeable and road_board is not None:
+                holder = road_board.road_color
+                try:
+                    road_board.build_road(color, (a, b))
+                except ValueError:
+                    pass
+                else:
+                    note, gained = _longest_road_change(holder, road_board, color, partner)
+                    step["effect"] += "; " + note
+                    vp += gained
         elif kind == "trade":
             count, give, get = arg[0], arg[1].lower(), arg[2].lower()
             if count != rates[give]:
@@ -276,6 +346,7 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
                 army = "you keep largest army"
             elif knights >= 3 and knights > (size or 0):
                 army = "+2 VP: you take largest army"
+                vp += 2
             else:
                 army = f"largest army needs at least 3 knights and more than {size or 2}"
             step["effect"] = f"move the robber next; {knights} knights played ({army})"
@@ -348,8 +419,13 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             step["issues"] = issues
         steps.append(step)
     change = {r: round(prod[r] - prod_before[r], 3) for r in prod if abs(prod[r] - prod_before[r]) > 1e-9}
-    return {"steps": steps, "all_steps_ok": all("issues" not in s for s in steps), "hand_after": h,
-            "victory_points": f"{vp_before} -> {vp}", "production_per_roll_change": change or "none"}
+    out = {"steps": steps, "all_steps_ok": all("issues" not in s for s in steps), "hand_after": h,
+           "victory_points": f"{vp_before} -> {vp}", "production_per_roll_change": change or "none"}
+    total = sum(h.values())
+    if total > state.discard_limit:
+        out["discard_risk_after"] = (f"{total} cards after this list: a 7 before your next turn would make you "
+                                     f"discard {total // 2}")
+    return out
 
 
 def analyze_threats(game, color, partner=None) -> dict:

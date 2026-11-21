@@ -235,8 +235,9 @@ ANALYZE_THREATS = _tool(
 ANALYZE_ACTIONS = _tool(
     "analyze_actions",
     "Check a candidate list before submitting: walks the action ids in order and reports for each step its "
-    "cost, any problem (not affordable, not legal, not connected) and its effect (production, VP, spots "
-    "reached, robber impact, development-card odds). No side effects.",
+    "cost, any problem (not affordable, not legal, not connected, no pieces left) and its effect (production, "
+    "VP, longest road and largest army, spots reached, robber impact, development-card odds), then the VP "
+    "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
 
