@@ -28,7 +28,7 @@ from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
 from .analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats, hand
-from .llm import MODELS, Meter, as_input, call_args, force, function_calls, respond, tool_output
+from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
 
@@ -599,8 +599,9 @@ class LLMPlayer(TeamMember, Player):
         try:
             resp = self.responder(self.meter, model=self.model, max_output_tokens=room,
                                   prompt_cache_key=self.cache_key, **extra, **kwargs)
-        except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as error:
-            # Transient, after the SDK's own retries. Configuration errors (bad key or model) still raise.
+        except openai.APIError as error:
+            if not recoverable(error):  # configuration errors (bad key or model) still raise
+                raise
             self.stats["api_errors"] += 1
             entry["steps"].append({"type": "api_error", "error": f"{type(error).__name__}: {error}"[:300]})
             return None

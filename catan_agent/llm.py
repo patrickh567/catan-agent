@@ -18,12 +18,24 @@ import time
 from dataclasses import asdict, dataclass
 from types import SimpleNamespace
 
+import openai
 from openai import OpenAI
 
 from .models import MODELS, Route, route  # noqa: F401  (MODELS: the model names, re-exported)
 
 _clients: dict[tuple, OpenAI] = {}
 _clients_lock = threading.Lock()  # games run in threads
+
+
+def recoverable(error: Exception) -> bool:
+    """Whether a failed model call should count as an API error for that one call, rather than stop the run:
+    a transient failure (after the SDK's own retries), or a prompt the provider's usage-policy filter refused.
+    The filter misfires on some positions, where the robber steals and blocks; one flagged prompt once stopped
+    a 1,200-run evaluation at run 955. Setup errors (a bad key or model, a malformed request) still raise."""
+    if isinstance(error, (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)):
+        return True
+    return isinstance(error, openai.BadRequestError) and (
+        getattr(error, "code", None) == "invalid_prompt" or "flagged" in str(error).lower())
 
 
 def backend(model: str | None = None) -> str:

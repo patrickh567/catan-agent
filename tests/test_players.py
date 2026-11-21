@@ -3,6 +3,8 @@
 import re
 from collections import defaultdict
 
+import httpx
+import openai
 import pytest
 from catanatron import Color, Game, RandomPlayer
 from catanatron.players.value import ValueFunctionPlayer
@@ -76,6 +78,30 @@ def test_a_model_that_never_submits_uses_the_budget_then_falls_back():
     play(player, max_turns=30)
     assert player.stats["fallbacks"] >= player.stats["decision_points"] > 0
     assert set(calls_per_decision_point(player).values()) == {player.budget.model_calls}
+
+
+def bad_request(message: str, code: str):
+    """A responder that fails the way the API does when it refuses a request (HTTP 400)."""
+    def respond(meter, **kwargs):
+        response = httpx.Response(400, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+        raise openai.BadRequestError(message, response=response, body={"code": code, "message": message})
+    return respond
+
+
+def test_a_prompt_the_providers_filter_refuses_counts_as_an_api_error_and_falls_back():
+    # The usage-policy filter misfires on some positions; one such refusal once stopped a 1,200-run evaluation.
+    flagged = bad_request("Invalid prompt: your prompt was flagged as potentially violating our usage policy.",
+                          "invalid_prompt")
+    player = BaselinePlayer(Color.RED, model="fake", responder=flagged)
+    play(player, max_turns=5)
+    assert player.stats["api_errors"] == player.stats["decision_points"] > 0
+    assert player.stats["fallbacks"] >= player.stats["decision_points"]
+    steps = [step for entry in player.trace for step in entry["steps"]]
+    assert steps and all(step["type"] == "api_error" and "BadRequestError" in step["error"] for step in steps)
+    # Any other bad request is a setup error (a bad model name, a malformed request): it still stops the run.
+    with pytest.raises(openai.BadRequestError):
+        play(BaselinePlayer(Color.RED, model="fake", responder=bad_request("Unknown parameter: 'x'.",
+                                                                           "unknown_parameter")), max_turns=5)
 
 
 def test_an_illegal_first_action_is_rejected():

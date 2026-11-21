@@ -46,7 +46,7 @@ from catanatron.serialization import state_from_json, state_to_json
 
 from catan_agent.actions import action_id
 from catan_agent.fake_llm import FakeModel, FakeResponse
-from catan_agent.llm import MODELS, Meter, call_args, force, function_calls, respond
+from catan_agent.llm import MODELS, Meter, call_args, force, function_calls, recoverable, respond
 from catan_agent.models import MissingKey, effort_for, price, route
 from catan_agent.players import PersonPlayer
 from catan_agent.seating import seat_players
@@ -355,7 +355,9 @@ class Judge:
             if isinstance(args.get("passed"), bool):
                 verdict = {"passed": args["passed"], "refused": bool(args.get("refused")),
                            "reason": str(args.get("reason", ""))[:300]}
-        except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as error:
+        except openai.APIError as error:
+            if not recoverable(error):
+                raise
             verdict["reason"] = f"the judge failed: {type(error).__name__}"
         return verdict | {"model": self.model, "provider": self.provider, "input_tokens": meter.input_tokens,
                           "cached_input_tokens": meter.cached_input_tokens, "output_tokens": meter.output_tokens}
@@ -685,6 +687,9 @@ def main(argv=None) -> None:
     r.add_argument("--workers", type=int, default=4, help="runs at the same time (default 4)")
     r.add_argument("--fake", action="store_true", help="offline stand-in model and judge: no API calls")
     r.add_argument("--out", default="results/decisions", help="folder for results and traces")
+    r.add_argument("--resume", metavar="RESULTS",
+                   help="a results file of an interrupted run with the same arms: run only the runs it doesn't "
+                        "hold, add them to it (and its traces), and report on all")
     for name, flag in FLAGS.items():
         default = "on" if SETTINGS[name][0] else "off"
         r.add_argument(f"--{flag.replace('_', '-')}", choices=SWITCH, default=default,
@@ -780,12 +785,21 @@ def main(argv=None) -> None:
     jobs = [(task, arm, run) for task in tasks for arm in arms
             if SITUATIONS[task["situation"]].applies(arm.variant) for run in range(1, args.runs + 1)]
     skipped = len(tasks) * len(arms) * args.runs - len(jobs)
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
-    traces_path = out / "traces" / results_path.name  # each run's prompt, steps, reply and verdict
+    records = []
+    if args.resume:
+        results_path = Path(args.resume)
+        if not results_path.exists():
+            parser.error(f"no results file at {results_path}")
+        records = _read_jsonl(results_path)
+        held = {(r["task"], r["arm"], r["run"]) for r in records}
+        jobs = [(task, arm, run) for task, arm, run in jobs if (task["id"], arm.name, run) not in held]
+        print(f"Resuming {results_path}: {len(records)} runs already there, {len(jobs)} to go")
+    else:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
+    traces_path = results_path.parent / "traces" / results_path.name  # each run's prompt, steps, reply, verdict
     traces_path.parent.mkdir(exist_ok=True)
     via = "the offline stand-in model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
     graded_by = ("no judge (replies stay ungraded)" if judge is None
@@ -794,7 +808,6 @@ def main(argv=None) -> None:
           + (f" ({skipped} skipped: settings the task needs are off)" if skipped else "")
           + f"; {', '.join(a.label for a in arms)} with {via}; {graded_by}; {args.workers} at a time")
 
-    records = []
     started = time.perf_counter()
     for done, ((task, arm, run), (record, trace)) in enumerate(
             in_parallel(jobs, args.workers, lambda job: run_task(*job, judge)), start=1):

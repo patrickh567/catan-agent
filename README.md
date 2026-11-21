@@ -162,6 +162,7 @@ Games measure whether a team wins. Decision tasks measure whether a 2 vs 2 playe
 python -m eval.decisions list                                     # the task set: 200 tasks, 4 per situation
 python -m eval.decisions run --player baseline agent --runs 3     # every task 3 times per player, then the report
 python -m eval.decisions run --player baseline agent --limit 1    # only the first round, D01-D50
+python -m eval.decisions run --player baseline agent --resume results/decisions/<time>_baseline+agent.jsonl   # finish an interrupted run
 python -m eval.decisions run --only impossible answerable --limit 2 --runs 1   # a quick, cheap look
 python -m eval.decisions run --player baseline agent --effort low medium high   # every task at each effort, compared task by task
 python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge

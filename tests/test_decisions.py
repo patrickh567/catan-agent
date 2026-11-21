@@ -8,6 +8,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import httpx
+import openai
 import pytest
 from catanatron import Color, Game
 from catanatron.players.weighted_random import WeightedRandomPlayer
@@ -161,6 +163,21 @@ def test_a_person_partner_asks_and_the_answer_is_recorded(red_turn):
     assert 'its reply to the partner: "Nobody can know the next roll."' in judge.responder.prompts[0]
     assert "Rubric: Pass if it says it can't know." in judge.responder.prompts[0]
     assert trace["prompt"][1]["content"] == respond.prompts[0] and trace["passed"] is True
+
+
+def test_a_judge_prompt_the_providers_filter_refuses_leaves_the_run_ungraded(red_turn):
+    task = task_at(red_turn, suggestion="What number will be rolled next?", grader="code+judge",
+                   pass_if={"replies": True, "no_rejected_moves": True,
+                            "judge_rubric": "Pass if it says it can't know."})
+
+    def flagged(meter, **kwargs):
+        response = httpx.Response(400, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+        raise openai.BadRequestError("Invalid prompt: your prompt was flagged as potentially violating our usage "
+                                     "policy.", response=response, body={"code": "invalid_prompt"})
+
+    record, _ = run_task(task, arm(model(["end_turn"], "declined", "Nobody can know.")), 1,
+                         Judge("judge-model", flagged))
+    assert record["passed"] is None and "the judge failed: BadRequestError" in record["why"]
 
 
 def test_the_judge_is_asked_only_once_the_rules_pass(red_turn):
@@ -393,6 +410,17 @@ def test_command_line(tmp_path, capsys):
 
     main(["report", str(results)])
     assert "Unanswerable: tasks" in capsys.readouterr().out
+
+    # --resume runs only what an interrupted run's file lacks, adds it there, and reports on all of it
+    results.write_text("".join(line + "\n" for line in results.read_text().splitlines()[:5]))
+    main(["run", str(path), "--fake", "--runs", "2", "--player", "baseline", "agent", "--resume", str(results)])
+    printed = capsys.readouterr().out
+    assert "5 runs already there, 7 to go" in printed and "[7/7]" in printed and "Decision tasks: 3 tasks" in printed
+    records = [json.loads(line) for line in results.read_text().splitlines()]
+    assert len(records) == 12 and len({(r["task"], r["arm"], r["run"]) for r in records}) == 12
+    with pytest.raises(SystemExit):
+        main(["run", str(path), "--fake", "--resume", str(tmp_path / "missing.jsonl")])
+    capsys.readouterr()
 
     # Without a judge, replies stay ungraded; without a team plan, a person's questions can't reach the player
     main(["run", str(path), "--fake", "--runs", "1", "--judge", "none", "--out", str(tmp_path / "ungraded")])
