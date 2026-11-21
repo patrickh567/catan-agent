@@ -8,7 +8,8 @@
 # (Copied from kimi-k3-eval.)
 set -euo pipefail
 
-API=https://rest.runpod.io/v1
+# REST v2: v1 (rest.runpod.io/v1) was retired on 2026-11-15
+API=https://api.runpod.io/v2
 KEY=$(cat ~/.config/runpod/api_key)
 
 BG=0
@@ -28,8 +29,12 @@ try:
     d = json.loads(raw)
 except Exception:
     print("- -"); raise SystemExit
-pm = d.get("portMappings") or {}
-print(d.get("publicIp") or "-", pm.get("22", "-"))')"
+direct = (d.get("ssh") or {}).get("direct") or {}  # sshd over the published 22/tcp
+host, port = direct.get("host"), direct.get("port")
+for p in ((d.get("runtime") or {}).get("ports") or []):
+    if not (host and port) and p.get("private") == 22 and p.get("ip") and p.get("public"):
+        host, port = p["ip"], p["public"]
+print(host or "-", port or "-")')"
     [ "$ip" != "-" ] && [ "$port" != "-" ] && break
     sleep 5
 done

@@ -6,13 +6,14 @@
 #   ./pod/pod_down.sh <podId>
 set -euo pipefail
 
-API=https://rest.runpod.io/v1
+# REST v2: v1 (rest.runpod.io/v1) was retired on 2026-11-15
+API=https://api.runpod.io/v2
 KEY=$(cat ~/.config/runpod/api_key)
 POD=${1:?usage: pod_down.sh <podId>}
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
     -H "Authorization: Bearer $KEY" "$API/pods/$POD")
-if [ "$code" = 204 ] || [ "$code" = 200 ]; then
+if [[ "$code" = 2?? ]]; then
     echo "pod $POD terminated."
 else
     echo "delete failed: HTTP $code" >&2

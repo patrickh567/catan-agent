@@ -255,7 +255,7 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 
 ## Run on RunPod
 
-The `pod/` scripts, copied from kimi-k3-eval, create a RunPod pod, run commands on it and bring results home. They read the RunPod API key from `~/.config/runpod/api_key` and the R2 endpoint from `~/.config/runpod/r2_endpoint`, never from the repo. A CPU pod is enough here: the models are reached over the API.
+The `pod/` scripts, copied from kimi-k3-eval, create a RunPod pod, run commands on it and bring results home. They read the RunPod API key from `~/.config/runpod/api_key` and the R2 endpoint from `~/.config/runpod/r2_endpoint`, never from the repo. A CPU pod is enough here, since the models are reached over the API: about $0.55 an hour at the default 16 vCPUs, or $0.14 with `VCPUS=4`. The scripts use RunPod's REST API v2 (v1 was retired on 15 November 2026) and its GraphQL API.
 
 ```bash
 COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an ssh command

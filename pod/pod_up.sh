@@ -23,6 +23,9 @@
 #   - The ssh.runpod.io proxy never authenticates API-created pods — direct
 #     ssh only, so a public IP is required; we terminate and fail if the
 #     machine has none (supportPublicIp is only honored on COMMUNITY).
+#   - 2026-11-21: REST v1 (rest.runpod.io/v1) was retired on 2026-11-15; the
+#     REST calls here use v2 (api.runpod.io/v2), which takes one CPU flavor
+#     per request and a nested body. GraphQL is unchanged.
 #
 # The API key lives in ~/.config/runpod/api_key (chmod 600), never printed.
 # The R2 endpoint (it holds the Cloudflare account id) lives beside it in
@@ -30,7 +33,7 @@
 set -euo pipefail
 
 GQL=https://api.runpod.io/graphql
-REST=https://rest.runpod.io/v1
+REST=https://api.runpod.io/v2
 KEY=$(cat ~/.config/runpod/api_key)
 export GPU=${GPU:-NVIDIA A100-SXM4-80GB}
 export GPU_FALLBACK=${GPU_FALLBACK:-NVIDIA A100 80GB PCIe}
@@ -40,14 +43,16 @@ export GPU_COUNT=${GPU_COUNT:-1}
 export PROJECT=${PROJECT:-$(basename "$(pwd)")}
 export NAME=${NAME:-${PROJECT}-auto}
 export CLOUD=${CLOUD:-SECURE}
-export DISK=${DISK:-200}
-# CPU pods (2026-08-13): COMPUTE=CPU creates a CPU-only pod (REST path,
-# computeType CPU) for replay/analysis batch work — many cores, no GPU
-# premium. Same image (its start script owns sshd/env conventions), same
-# inline env. VCPUS + CPUFLAVORS tune the size.
+# CPU pods (2026-08-13): COMPUTE=CPU creates a CPU-only pod (REST path)
+# for batch work — many cores, no GPU premium. Same image (its start script
+# owns sshd/env conventions), same inline env. VCPUS (a power of two) and
+# CPUFLAVORS (tried in order; ids from GET /v2/catalog/cpus) tune the size.
 export COMPUTE=${COMPUTE:-GPU}
 export VCPUS=${VCPUS:-16}
 export CPUFLAVORS=${CPUFLAVORS:-'["cpu5c","cpu3c"]'}
+# Container disk in GB. CPU pods cap it by flavor and size (2026-11-21: at
+# most 40 for cpu3c with 4 vCPUs), so theirs defaults to 40.
+if [ "$COMPUTE" = CPU ]; then export DISK=${DISK:-40}; else export DISK=${DISK:-200}; fi
 # image is fixed — same across projects and pods (its start script owns the
 # sshd/env conventions pod_run.sh relies on)
 export IMAGE=runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04
@@ -118,26 +123,25 @@ PY
 }
 
 if [ "$COMPUTE" = "CPU" ]; then
-    # REST create for CPU pods; env delivered inline exactly as the GPU path
-    body=$(python3 -c '
+    # REST v2 create for CPU pods, one flavor per request, in CPUFLAVORS order;
+    # env delivered inline exactly as the GPU path
+    POD=""
+    for flavor in $(python3 -c 'import json, os; print(" ".join(json.loads(os.environ["CPUFLAVORS"])))'); do
+        body=$(FLAVOR="$flavor" python3 -c '
 import json, os
-env = json.loads(os.environ["ENV_JSON"])
 print(json.dumps({
-    "name": os.environ["NAME"], "computeType": "CPU",
-    "cpuFlavorIds": json.loads(os.environ["CPUFLAVORS"]),
-    "cpuFlavorPriority": "availability",
-    "vcpuCount": int(os.environ["VCPUS"]),
-    "cloudType": os.environ["CLOUD"],
-    "imageName": os.environ["IMAGE"],
-    "containerDiskInGb": int(os.environ.get("DISK", "50")),
-    "volumeInGb": 0,
-    "ports": ["22/tcp", "8888/http"],
-    "supportPublicIp": True,
-    "env": env,
+    "name": os.environ["NAME"], "image": os.environ["IMAGE"],
+    "cpu": {"id": os.environ["FLAVOR"], "vcpuCount": int(os.environ["VCPUS"])},
+    "cloud": os.environ["CLOUD"], "disk": int(os.environ["DISK"]),
+    "ports": ["22/tcp", "8888/http"], "startSsh": True,
+    "env": json.loads(os.environ["ENV_JSON"]),
 }))')
-    resp=$(curl -s -X POST "$REST/pods" -H "Authorization: Bearer $KEY" \
-        -H 'Content-Type: application/json' -d "$body")
-    POD=$(echo "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null)
+        resp=$(curl -sS -X POST "$REST/pods" -H "Authorization: Bearer $KEY" \
+            -H 'Content-Type: application/json' -d "$body" || true)
+        POD=$(echo "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)
+        [ -n "$POD" ] && break
+        echo "no $flavor pod: $(echo "$resp" | head -c 300)" >&2
+    done
 else
     resp=$(create "$GPU")
     POD=$(echo "$resp" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(((d.get("data") or {}).get("podFindAndDeployOnDemand") or {}).get("id",""))')
