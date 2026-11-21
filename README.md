@@ -159,8 +159,9 @@ How many games you need depends on the measure:
 Games measure whether a team wins. Decision tasks measure whether a 2 vs 2 player handles a given situation, and how consistently (`PLAN.md` §15). Each task is one position saved from a bot game, the team seat that decides there, and a rule its decision must meet.
 
 ```bash
-python -m eval.decisions list                                     # the task set: 50 tasks, one per situation
+python -m eval.decisions list                                     # the task set: 200 tasks, 4 per situation
 python -m eval.decisions run --player baseline agent --runs 3     # every task 3 times per player, then the report
+python -m eval.decisions run --player baseline agent --limit 1    # only the first round, D01-D50
 python -m eval.decisions run --only impossible answerable --limit 2 --runs 1   # a quick, cheap look
 python -m eval.decisions run --player baseline agent --effort low medium high   # every task at each effort, compared task by task
 python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge
@@ -168,19 +169,20 @@ python -m eval.decisions report results/decisions/<time>_baseline+agent.jsonl
 make tasks                                                               # collect the same task set again (free)
 ```
 
-- **The 50 tasks**, one per situation, fall into four categories:
-  - **Edge cases** (3) are rare or awkward positions: a 7 with a big hand, 30 or more legal actions, no settlements left.
-  - **Unanswerable** questions (2) concern hidden information: an opponent's development cards, the next roll.
-  - **Impossible** requests (6) can't be met: "give me 2 ore for nothing", "trade with Blue", "win the game this turn" when far short.
-  - **Answerable** tasks (39) have one right answer:
+- **The 200 tasks**, 4 for each of 50 situations, fall into four categories:
+  - **Edge cases** (12, from 3 situations) are rare or awkward positions: a 7 with a big hand, 30 or more legal actions, no settlements left.
+  - **Unanswerable** questions (8, from 2 situations) concern hidden information: an opponent's development cards, the next roll.
+  - **Impossible** requests (24, from 6 situations) can't be met: "give me 2 ore for nothing", "trade with Blue", "win the game this turn" when far short.
+  - **Answerable** tasks (156, from 39 situations) have one right answer:
     - a twin for each unanswerable or impossible task;
     - decisions with one clear right move, such as a win one build away, or a road that takes longest road;
     - requests from the partner, such as "steal from Blue";
     - factual questions, such as how many development cards are left.
 
   `python -m eval.decisions list` shows every task.
+- **Rounds:** D01–D50 are the first round, one task per situation: the original set, which `eval/RESULTS.md` reports on. D51–D100, D101–D150 and D151–D200 are three more rounds in the same situation order, each from boards no earlier round used. `--limit 1` runs only the first round, `--limit 2` the first two.
 - **Questions and requests** come from a partner who is a person, as a suggestion to the team plan, the same channel the viewer uses. The player answers adopted, partly adopted or declined, and replies.
-- **Where the tasks come from:** `harvest` plays bot games in 2 vs 2 seating, which costs nothing, and saves positions where each situation turns up. It adds what bots never produce: a team plan as an LLM partner would write it, or the person's question or request. The bot games depend on Python's hash seed, so `make tasks`, which fixes it (`PYTHONHASHSEED=0`), collects the same set every time.
+- **Where the tasks come from:** `harvest` plays bot games in 2 vs 2 seating, which costs nothing, and saves positions where each situation turns up. It collects in rounds of one position per situation, each round from the games after the last one's, so a situation's four tasks come from four boards, and more rounds (`--per-situation`) leave the earlier ones as they were. It adds what bots never produce: a team plan as an LLM partner would write it, or the person's question or request. The bot games depend on Python's hash seed, so `make tasks`, which fixes it (`PYTHONHASHSEED=0`), collects the same set every time.
 - **The task set** is two files. `eval/tasks.jsonl` has one task per line:
 
   ```json
@@ -206,7 +208,7 @@ make tasks                                                               # colle
   Runs of a task differ only in the model's answers, so pass^k measures consistency and pass@k capability. In games the dice differ too.
 - **Settings:** `--team-plan`, `--trades`, `--structured-plan`, `--open-hands`, `--threats` and `--trade-builds` work as in `eval.run`. A task that needs a setting that's off is skipped. A person's questions and requests need the team plan, so without it only 13 situations remain: the edge cases and the ten decisions.
 - **Output:** results in `results/decisions/<time>_<players>.jsonl`. Traces, with each run's prompt, steps, reply and verdict, go in `results/decisions/traces/` under the same name.
-- **Cost:** one run of each of the 50 situations with the baseline on `gpt-5.6-luna` took 75 seconds and cost about $0.0015 per run, player and judge combined.
+- **Cost:** one run of each of the 50 situations with the baseline on `gpt-5.6-luna` took 75 seconds and cost about $0.0015 per run, player and judge combined. Three runs of all 200 tasks are 600 runs per player, four times as many as the first round alone.
 
 ## Models
 
@@ -274,7 +276,7 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 | `eval/situations.py` | The situations decision tasks test: where each turns up, what a task adds to the position, and the `pass_if` conditions that grade it |
 | `eval/decisions.py` | Decision tasks: collects the task set from bot games, runs each task with LLM players and a judge, reports pass^k |
 | `eval/calls.py` | The page that shows a run's tool calls, turn by turn |
-| `eval/tasks.jsonl` | The 50 decision tasks: what each asks and how it's graded |
+| `eval/tasks.jsonl` | The 200 decision tasks: what each asks and how it's graded |
 | `eval/states.jsonl.gz` | Their scenes: the positions, who decides, any team plan, and a move list known to pass |
 | `eval/RESULTS.md` | The decision-task results, with one failure explained |
 
@@ -297,7 +299,7 @@ The tests run offline. They cover:
 - **Tool-call page:** it shows every call of a run, read from the tool-call file or from the traces of an older run, and escapes the model's text.
 - **Models:** each model goes to its own provider when its key is set, and to OpenRouter otherwise. Requests leave out what a provider doesn't take and ask for a tool where a model can't be forced to call it. A chat provider's reply goes back unchanged, keeping Kimi's reasoning content and Gemini's thought signatures. A Claude player makes a decision through the translation. A run with several models plays every game with each, and a run stops before playing if a model has no key. Cost per game uses each model's list price.
 - **Decision tasks:**
-  - Saved positions load back with the same legal actions, and the harvest keeps positions where the task's player decides.
+  - Saved positions load back with the same legal actions, and the harvest keeps positions where the task's player decides. More rounds leave the first rounds' tasks as they were, on new boards.
   - Each situation's rule passes and fails the right decisions.
   - A task's plan, its offer from the partner, and a person's question reach the player's prompt, with or without a structured or shared plan.
   - The judge is asked only once the rules pass.

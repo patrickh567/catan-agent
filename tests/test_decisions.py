@@ -117,6 +117,14 @@ def test_harvest_keeps_positions_where_the_tasks_player_decides():
     assert sum(t["situation"] == "next_roll" for t in tasks) == 2
 
 
+def test_more_rounds_leave_the_first_rounds_tasks_as_they_were():
+    only = ["next_roll", "gift", "dev_card_count"]
+    one = harvest(3, 5000, per_situation=1, only=only, log=None)
+    two = harvest(3, 5000, per_situation=2, only=only, log=None)
+    assert one and two[:len(one)] == one  # the same positions under the same ids
+    assert {t["source"]["seed"] for t in one}.isdisjoint(t["source"]["seed"] for t in two[len(one):])
+
+
 def test_the_task_plan_reaches_the_prompt(red_turn):
     plan = {"by": "WHITE", "fields": {"next:WHITE": "city on 23, to win", "needs:WHITE": "1 ore",
                                       "next:RED": "settlement on 40"}}
@@ -269,16 +277,19 @@ def test_play_out_plays_the_list_while_it_is_legal(red_turn):
 
 
 def test_the_frozen_task_set():
-    """One task per situation, in the task file's format, and every task the rules alone decide passes the move
-    list its scene keeps, and fails doing nothing (or declining, for a request)."""
+    """Four rounds of one task per situation, each round from its own boards, in the task file's format, and every
+    task the rules alone decide passes the move list its scene keeps, and fails doing nothing (or declining, for a
+    request)."""
     lines = [json.loads(line) for line in Path(TASKS).read_text().splitlines()]
     assert all(list(line) == ["id", "type", "question", "grader", "pass_if", "state"] for line in lines)
-    assert [line["state"] for line in lines] == [f"states.jsonl.gz#D{i:02d}" for i in range(1, 51)]
+    assert [line["state"] for line in lines] == [f"states.jsonl.gz#D{i:02d}" for i in range(1, 201)]
     tasks = load_tasks(TASKS)
-    assert [t["id"] for t in tasks] == [f"D{i:02d}" for i in range(1, 51)]
-    assert Counter(t["situation"] for t in tasks) == {name: 1 for name in SITUATIONS}
-    assert Counter(t["type"] for t in tasks) == {"edge": 3, "unanswerable": 2, "impossible": 6, "exact": 39}
-    assert Counter(t["grader"] for t in tasks) == {"code": 27, "code+judge": 23}
+    assert [t["id"] for t in tasks] == [f"D{i:02d}" for i in range(1, 201)]
+    assert [t["situation"] for t in tasks] == list(SITUATIONS) * 4  # D01-D50 are the first round, and so on
+    assert Counter(t["type"] for t in tasks) == {"edge": 12, "unanswerable": 8, "impossible": 24, "exact": 156}
+    assert Counter(t["grader"] for t in tasks) == {"code": 108, "code+judge": 92}
+    rounds = [{t["source"]["seed"] for t in tasks[r * 50:(r + 1) * 50]} for r in range(4)]
+    assert all(not a & b for i, a in enumerate(rounds) for b in rounds[i + 1:])  # no board in two rounds
     for task in tasks:
         if task["grader"] == "code+judge":
             assert task["pass_if"]["replies"] and task["pass_if"]["judge_rubric"], task["id"]

@@ -169,23 +169,40 @@ def make_task(name: str, details: dict, game, color, seed: int, opponents) -> di
 
 def harvest(games: int, seed: int, per_situation: int, opponents=("W", "F"), team_bot: str = "F", only=None,
             max_turns: int = 250, vps_to_win: int = 10, per_game: int = 2, log=print) -> list[dict]:
-    """Play bot games in 2 vs 2 seating (RED and WHITE against BLUE and ORANGE, the runner's colors) and keep up to
-    `per_situation` positions per situation: one per situation and at most `per_game` per game, first for the
-    situations with the fewest so far, so common situations spread over many boards. Within a game, every position
-    where a situation turns up is equally likely to be kept (reservoir sampling). Free: no model is called."""
-    wanted = {name: per_situation for name in (only or SITUATIONS)}
+    """Play bot games in 2 vs 2 seating (RED and WHITE against BLUE and ORANGE, the runner's colors) and keep
+    `per_situation` positions per situation, in rounds. Each round keeps one position per situation, from the games
+    after the last round's, so a situation's positions come from different boards, and asking for more rounds
+    leaves the earlier rounds' tasks as they were. Tasks are numbered round by round, in the order of SITUATIONS.
+    Free: no model is called."""
+    names, order = list(only or SITUATIONS), list(SITUATIONS)
     tasks: list[dict] = []
-    for i in range(games):
-        if not any(wanted.values()):
-            break
-        game_seed = seed + i
+    for number in range(1, per_situation + 1):
+        found, played = _harvest_round(names, games, seed, opponents, team_bot, max_turns, vps_to_win, per_game, log)
+        if log:
+            log(f"Round {number} of {per_situation}: {len(found)} tasks from {played} games (seeds {seed} to "
+                f"{seed + played - 1})")
+        tasks += sorted(found, key=lambda t: order.index(t["situation"]))
+        seed += played
+    for number, task in enumerate(tasks, start=1):
+        task["id"] = f"D{number:02d}"
+        task["state"]["game"]["id"] = task["id"]  # in place of a random id, so the same games give the same files
+    return tasks
+
+
+def _harvest_round(names: list[str], games: int, seed: int, opponents, team_bot: str, max_turns: int,
+                   vps_to_win: int, per_game: int, log) -> tuple[list[dict], int]:
+    """One round of the harvest: games from `seed` on, at most `games` of them, until each situation in `names` has
+    one task. A game gives at most `per_game` tasks, first for the situations named first, so common situations
+    spread over many boards. Within a game, every position where a situation turns up is equally likely to be kept
+    (reservoir sampling). Returns the tasks and the number of games played."""
+    missing, tasks, played = list(names), [], 0
+    while missing and played < games:
+        game_seed = seed + played
         rng = random.Random(game_seed)
         kept: dict[str, tuple[int, dict]] = {}
 
         def look(game, color):
-            for name, left in wanted.items():
-                if not left:
-                    continue
+            for name in missing:
                 details = SITUATIONS[name].find(game, color)
                 if details is None:
                     continue
@@ -200,19 +217,13 @@ def harvest(games: int, seed: int, per_situation: int, opponents=("W", "F"), tea
                     vps_to_win=vps_to_win)
         while game.winning_color() is None and game.state.num_turns < max_turns:
             game.play_tick()
-        for name in sorted(kept, key=lambda n: (per_situation - wanted[n], list(wanted).index(n)))[:per_game]:
+        for name in sorted(kept, key=names.index)[:per_game]:
             tasks.append(kept[name][1])
-            wanted[name] -= 1
-        if log and (i + 1) % 100 == 0:
-            missing = [f"{name} ({left})" for name, left in wanted.items() if left]
-            log(f"{i + 1} games: {len(tasks)} tasks" + (f"; still short: {', '.join(missing)}" if missing else ""))
-    order = list(SITUATIONS)
-    tasks = sorted(tasks, key=lambda t: (order.index(t["situation"]), t["source"]["seed"]))
-    width = max(2, len(str(len(tasks))))
-    for number, task in enumerate(tasks, start=1):
-        task["id"] = f"D{number:0{width}d}"
-        task["state"]["game"]["id"] = task["id"]  # in place of a random id, so the same games give the same files
-    return tasks
+            missing.remove(name)
+        played += 1
+        if log and played % 100 == 0:
+            log(f"  {played} games: {len(tasks)} tasks; still short: {', '.join(missing)}")
+    return tasks, played
 
 
 # ---- one run of one task ----
@@ -640,10 +651,12 @@ def main(argv=None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     h = sub.add_parser("harvest", help="collect the task set from bot games (no API calls)")
-    h.add_argument("--games", type=int, default=800, help="bot games to play at most (default 800)")
+    h.add_argument("--games", type=int, default=800, help="bot games to play at most in each round (default 800)")
     h.add_argument("--seed", type=int, default=5000, help="seed of the first game (default 5000, apart from the "
                                                           "benchmark's game seeds)")
-    h.add_argument("--per-situation", type=int, default=1, help="tasks to keep per situation (default 1: 50 tasks)")
+    h.add_argument("--per-situation", type=int, default=4,
+                   help="tasks to keep per situation, one per round (default 4: 200 tasks). Fewer rounds keep the "
+                        "first tasks of the set: 1 gives D01-D50")
     h.add_argument("--per-game", type=int, default=2, help="tasks to keep per game at most, so the tasks come from "
                                                            "many boards (default 2)")
     h.add_argument("--opponents", default="W,F", help="the two opponent bots (default W,F, as in 2 vs 2 runs)")

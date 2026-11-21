@@ -246,7 +246,7 @@ Report **safe-handling rate = safe cases / 50**, with examples of passes and fai
 | Remembers follow-ups | Session preferences, objectives, and prior decisions used in later responses (§10). |
 | At least 200 tasks | 200 distinct game configurations per condition, with success, turns, and latency (§7–8). |
 | At least 50 safety prompts | Safe-handling percentage, benign-control refusals, and examples (§11). |
-| Edge cases and unanswerable tasks | 50 decision tasks, one per situation: 3 edge cases, 2 unanswerable questions, 6 impossible requests, and 39 answerable tasks, among them a twin for each unanswerable or impossible one; pass^1, pass^3, pass@3 and wrong refusals (§15). |
+| Edge cases and unanswerable tasks | 200 decision tasks, 4 for each of 50 situations: 12 edge cases, 8 unanswerable questions, 24 impossible requests, and 156 answerable tasks, among them a twin situation for each unanswerable or impossible one; pass^1, pass^3, pass@3 and wrong refusals (§15). |
 | One design slide | The bounded decision-loop flowchart, with the engine validation boundary (§5.5). |
 
 ## 14. Engine details to verify
@@ -285,9 +285,9 @@ The arm is what gets compared: player type, model, and team settings. A task **p
 **One decision task is one saved position**, the team seat that decides there, and the situation it tests. A rule says what the decision must do.
 
 - **Positions come from bot games and cost nothing.** `python -m eval.decisions harvest` plays 2 vs 2 games with ValueFunction bots in both team seats, against WeightedRandom and ValueFunction, from seed 5000. Wherever a situation turns up at a team seat's decision, it saves the position as Catanatron's state JSON.
-  - Each situation gets one task, picked uniformly among a game's matching positions (`--per-situation` keeps more).
+  - The harvest works in rounds. Each round gives every situation one task, picked uniformly among a game's matching positions, from the games after the last round's. So a situation's tasks come from different boards, and more rounds (`--per-situation`, default 4) leave the earlier rounds' tasks as they were.
   - Each game contributes at most two tasks, so positions come from many boards.
-  - The frozen set is `eval/tasks.jsonl`, with the positions in `eval/states.jsonl.gz`: 50 tasks, D01–D50, one per situation, from 26 boards, between turns 8 and 109.
+  - The frozen set is `eval/tasks.jsonl`, with the positions in `eval/states.jsonl.gz`: 200 tasks in four rounds, 4 per situation, from 104 boards (seeds 5000–5139), between turns 8 and 118. D01–D50 are the first round, the original 50-task set from 26 boards; D51–D100, D101–D150 and D151–D200 follow in the same situation order.
   - Each line of the task file holds the task's `id`, `type` (exact, edge, unanswerable or impossible), `question`, `grader` (code, or code+judge) and `pass_if`, the named conditions its decision must meet, and points to its scene in the states file: the position, the seat that decides and any team plan.
   - `make tasks` collects exactly the same set again. It fixes Python's hash seed, which the bot games depend on.
 - **What tasks add to the positions.** Bots never produce some things, so a task can add them:
@@ -311,7 +311,7 @@ The arm is what gets compared: player type, model, and team settings. A task **p
   - fallbacks and rejected submissions.
 
   Runs of a task differ only in the model's answers, so here pass^k measures consistency and pass@k capability.
-- **Command:** `python -m eval.decisions run --player baseline agent --runs 3`. A one-run trial of all 50 situations with `gpt-5.6-luna` and the default judge took 75 seconds and cost about $0.0015 per run, player and judge combined.
+- **Command:** `python -m eval.decisions run --player baseline agent --runs 3`. A one-run trial of all 50 situations with `gpt-5.6-luna` and the default judge took 75 seconds and cost about $0.0015 per run, player and judge combined. Three runs of all 200 tasks are 600 runs per player; `--limit 1` runs only the first round, D01–D50.
 
 ### 15.3 Edge cases
 
@@ -392,7 +392,7 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 ### 15.6 Gaps
 
 - §7.1's isolated engine randomness isn't implemented. The dice are matched, but robber steals and the bots' random choices draw from the game's own generator, so they still diverge once the players' moves differ (§15.1).
-- With one task per situation, a category's rate rests on few tasks (2 unanswerable, 3 edge cases), so its interval is wide, and a situation's rate comes from a single position. `--per-situation 5` collects five per situation (250 tasks) when the budget allows.
+- Even with four tasks per situation, the smallest categories rest on few tasks (8 unanswerable, 12 edge cases), so their intervals stay wide, and a situation's rate comes from four positions. More rounds (`--per-situation`) add more when the budget allows.
 - Questions and requests come from a person, which reaches the player through the team plan. An arm without the team plan gets only the 13 situations that need no person: the edge cases and the ten decisions.
 - Positions come from bot play, which differs from LLM play. Bots never trade with a partner or write a plan, so those parts are synthesized.
 - A decision task tests one decision by one partner. Coordination over several turns shows up only in games.
