@@ -9,7 +9,8 @@
 #   ./pod/push_results.sh <remote:bucket/prefix> [source_dir]
 #   RESULTS_REMOTE=r2:my-bucket/catan-agent ./pod/push_results.sh
 #
-#   RESULTS_REMOTE  default remote when no arg is given (pod_up.sh injects it)
+#   RESULTS_REMOTE  default remote when no arg is given (pod_up.sh injects it;
+#                   otherwise it's read from .env)
 #   DATA_DIR        the tree to push (default: results)
 #
 # Result and trace files are named by the time their run started, so
@@ -21,7 +22,9 @@
 # ~$90/TB to download — the wrong tool for a corpus pulled repeatedly.
 set -euo pipefail
 
-DEST="${1:-${RESULTS_REMOTE:-}}"
+# RESULTS_REMOTE from .env when it isn't in the environment: this repo keeps it there (gitignored)
+dotenv_remote() { sed -n 's/^RESULTS_REMOTE=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'" || true; }
+DEST="${1:-${RESULTS_REMOTE:-$(dotenv_remote)}}"
 SRC="${2:-${DATA_DIR:-results}}"
 if [ -z "$DEST" ]; then
   echo "usage: $0 <remote:bucket/prefix> [source_dir]   (or set RESULTS_REMOTE)" >&2

@@ -258,15 +258,17 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 The `pod/` scripts, copied from kimi-k3-eval, create a RunPod pod, run commands on it and bring results home. They read the RunPod API key from `~/.config/runpod/api_key` and the R2 endpoint from `~/.config/runpod/r2_endpoint`, never from the repo. A CPU pod is enough here: the models are reached over the API.
 
 ```bash
-COMPUTE=CPU ./pod/pod_up.sh                     # prints the pod id and an ssh command
-./pod/pod_run.sh <podId> '<command>'            # a command on the pod, with the pod's secrets exported
-./pod/pod_run.sh -b <podId> '<command>'         # the same in the background; output in ~/pod_run.log there
-./pod/pod_run.sh <podId> 'cd ~/catan-agent && ./pod/push_results.sh'   # results/ to RESULTS_REMOTE
-./pod/pull_results.sh r2:<bucket>/catan-agent   # here: into results/
-./pod/pod_down.sh <podId>                       # terminate the pod; billing stops
+COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an ssh command
+./pod/pod_send.sh <podId> python -m eval.run --player baseline agent --games 20   # the repo, .env, then the job
+./pod/pod_run.sh <podId> 'tail -n 20 ~/pod_run.log'   # follow the job
+./pod/pull_results.sh                             # when it's done: results home, into results/
+./pod/pod_down.sh <podId>                         # terminate the pod; billing stops
 ```
 
-Set `RESULTS_REMOTE` (such as `r2:<bucket>/catan-agent`) when creating the pod, so the pod has it. There is no job script for this repo yet: a pod still needs the repo, the API keys in `.env`, and the requirements. The repo is developed on Python 3.12, and the pod's image has 3.11.
+- **`pod_send.sh`** copies the committed files (not uncommitted changes) and `.env` to `~/catan-agent` on the pod, then starts `pod_job.sh` with the command in the background.
+- **`pod_job.sh`**, on the pod, sets up Python 3.12 and the requirements with `uv` (the image has 3.11), runs the offline tests (`TESTS=0` skips them), runs the command, and pushes `results/` to `RESULTS_REMOTE`, even when the command fails.
+- **`RESULTS_REMOTE`**, the bucket and prefix the results go through, such as `r2:<bucket>/catan-agent`, is read from `.env`, so it stays out of the repo.
+- **`pod_run.sh <podId> '<command>'`** runs any other command on the pod, with the pod's secrets exported (`-b`: in the background, with the output in `~/pod_run.log` there).
 
 ## How a decision works
 
@@ -295,6 +297,7 @@ Set `RESULTS_REMOTE` (such as `r2:<bucket>/catan-agent`) when creating the pod, 
 | `eval/states.jsonl.gz` | Their scenes: the positions, who decides, any team plan, and a move list known to pass |
 | `eval/RESULTS.md` | The decision-task results, with one failure explained |
 | `pod/pod_up.sh`, `pod_run.sh`, `pod_down.sh` | RunPod: create a GPU or CPU pod, run a command on it with its secrets, terminate it |
+| `pod/pod_send.sh`, `pod_job.sh` | Send the repo and `.env` to a pod and run a job there: set up, test, run, push the results |
 | `pod/push_results.sh`, `pull_results.sh` | Copy `results/` from a pod to object storage (R2) and from there home, verified |
 
 ## Tests

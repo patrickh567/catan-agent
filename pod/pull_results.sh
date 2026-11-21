@@ -8,14 +8,16 @@
 #   ./pod/pull_results.sh                                # RESULTS_REMOTE into results/
 #   ./pod/pull_results.sh <remote:bucket/prefix> [dest]
 #
-#   RESULTS_REMOTE  default remote when no arg is given
+#   RESULTS_REMOTE  default remote when no arg is given (otherwise read from .env)
 #   DATA_DIR        local tree to pull into (default: results)
 #
 # Pulls are incremental (identical files skipped) and merge into an existing
 # results/: runs on pods and here are named by the time they started.
 set -euo pipefail
 
-REMOTE="${1:-${RESULTS_REMOTE:-}}"
+# RESULTS_REMOTE from .env when it isn't in the environment: this repo keeps it there (gitignored)
+dotenv_remote() { sed -n 's/^RESULTS_REMOTE=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'" || true; }
+REMOTE="${1:-${RESULTS_REMOTE:-$(dotenv_remote)}}"
 DEST="${2:-${DATA_DIR:-results}}"
 if [ -z "$REMOTE" ]; then
   echo "usage: $0 <remote:bucket/prefix> [dest]   (or set RESULTS_REMOTE)" >&2

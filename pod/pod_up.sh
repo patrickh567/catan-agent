@@ -52,8 +52,9 @@ export CPUFLAVORS=${CPUFLAVORS:-'["cpu5c","cpu3c"]'}
 # sshd/env conventions pod_run.sh relies on)
 export IMAGE=runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04
 # Results bucket the pod pushes to (pod/push_results.sh and pod/pull_results.sh
-# read RESULTS_REMOTE). Per-project — no default: e.g. RESULTS_REMOTE=r2:my-bucket/catan-agent
-export RESULTS_REMOTE=${RESULTS_REMOTE:-}
+# read RESULTS_REMOTE). Per-project, so no default here: this repo keeps it in
+# .env (gitignored), e.g. RESULTS_REMOTE=r2:my-bucket/catan-agent
+export RESULTS_REMOTE=${RESULTS_REMOTE:-$(sed -n 's/^RESULTS_REMOTE=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"'" || true)}
 [ -n "$RESULTS_REMOTE" ] || echo "note: RESULTS_REMOTE not set — pod gets no default results bucket (export it, or pass a remote to pod/push_results.sh explicitly)" >&2
 
 # Container env, built ONCE for both create paths (GPU/GraphQL and CPU/REST) —
