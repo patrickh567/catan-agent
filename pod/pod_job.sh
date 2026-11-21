@@ -27,6 +27,8 @@ uv pip install --quiet --python .venv -r requirements.txt || fail "could not ins
 export PATH="$PWD/.venv/bin:$PATH"
 export CONDA_DEFAULT_ENV=catan-agent  # so the Makefile calls python directly: there is no conda here
 python --version
+echo "== where each model goes"
+python -m catan_agent.models | grep -E '^[a-z]'
 
 if [ "${TESTS:-1}" != 0 ]; then
   echo "== tests $(date -u +%FT%TZ)"
