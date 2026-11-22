@@ -219,7 +219,10 @@ def submit_tool(structured: bool, person_partner: bool) -> dict:
 ANALYZE_RESOURCES = _tool(
     "analyze_resources",
     "Your hand, expected production per resource, what each build still needs and roughly how many rounds "
-    "that takes, your bank trade rates, and your risk of discarding on a 7. No side effects.",
+    "that takes, your bank trade rates, your risk of discarding on a 7, and on your turn after rolling, "
+    "points_this_turn: the lists of builds that score the most victory points this turn (cities, settlements, "
+    "the roads that take longest road, a knight that takes largest army), with the bank trades each needs and "
+    "whether it wins. No side effects.",
 )
 ANALYZE_EXPANSION = _tool(
     "analyze_expansion",
@@ -692,12 +695,13 @@ class AgentPlayer(LLMPlayer):
     def TASK(self) -> str:
         return (f"Use the analysis tools when they would help (they have no side effects; this decision allows "
                 f"{self.budget.model_calls} model calls and {self.budget.analysis_calls} analyses), then call "
-                "submit_actions. Simple decisions can be submitted right away.")
+                "submit_actions. Simple decisions can be submitted right away. On your turn after rolling, "
+                "analyze_resources lists the builds that score the most points this turn.")
 
     def plan(self, game, playable_actions, legal, note, entry):
         offers = self.offers_left(game)
         analyses = {
-            "analyze_resources": lambda args: analyze_resources(game, self.color),
+            "analyze_resources": lambda args: analyze_resources(game, self.color, partner=self.partner),
             "analyze_expansion": lambda args: analyze_expansion(game, self.color, partner=self.partner),
             "analyze_actions": lambda args: analyze_actions(
                 game, self.color, args.get("actions") or [], self._legal_ids(game, legal, args.get("actions") or []),

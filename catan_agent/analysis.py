@@ -9,9 +9,10 @@ holds only buildings and roads, which are public, and longest road is computed o
 from __future__ import annotations
 
 from collections import Counter, deque
+from itertools import combinations
 
 from catanatron.models.decks import starting_devcard_bank
-from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, RESOURCES, SETTLEMENT
+from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, RESOURCES, SETTLEMENT, ActionPrompt, ActionType
 from catanatron.models.player import Color
 from catanatron.state_functions import (
     get_actual_victory_points,
@@ -20,6 +21,7 @@ from catanatron.state_functions import (
     get_player_buildings,
     get_player_freqdeck,
     get_visible_victory_points,
+    player_has_rolled,
     player_key,
     player_num_dev_cards,
     player_num_resource_cards,
@@ -67,8 +69,9 @@ def _fmt(counts: dict) -> str:
     return ", ".join(f"{n} {r}" for r, n in counts.items())
 
 
-def analyze_resources(game, color) -> dict:
-    """Hand, production, what each build still needs, trade rates and discard risk."""
+def analyze_resources(game, color, partner=None) -> dict:
+    """Hand, production, what each build still needs, trade rates, discard risk, and on the player's turn after
+    rolling, the lists of builds that score points this turn."""
     h, prod, rates = hand(game, color), production(game, color), trade_rates(game, color)
     builds = {}
     for name, cost in COSTS.items():
@@ -95,6 +98,8 @@ def analyze_resources(game, color) -> dict:
         "trade_rates": {r: f"{n}:1" for r, n in rates.items()},
         "possible_bank_trades_now": trades or "none",
         "discard_risk": risk,
+        "points_this_turn": (points_this_turn(game, color, partner) if _main_turn(game, color)
+                             else "on your turn, after rolling"),
     }
 
 
@@ -172,6 +177,126 @@ def analyze_expansion(game, color, limit: int = 8, max_roads: int = 3, partner=N
     return {"ranking": "pips minus 2 per road needed",
             "open_spots_within_3_roads": spots[:limit] or "none: extend roads toward open areas, or build cities"}
 
+
+
+def _main_turn(game, color) -> bool:
+    """color's own turn after the roll, free to build (not moving the robber or placing free roads)."""
+    state = game.state
+    return (state.current_color() == color and state.current_prompt == ActionPrompt.PLAY_TURN
+            and not state.is_initial_build_phase and not state.is_road_building and player_has_rolled(state, color))
+
+
+def _bank_trades(h: dict, need: Counter, rates: dict) -> list[str] | None:
+    """Bank trades that turn spare cards into what `need` lacks, best rate first, as action ids; None if the
+    spare cards can't cover it."""
+    left = Counter(h)
+    left.subtract(need)
+    trades = []
+    for get in NAMES:
+        while left[get] < 0:
+            spare = [r for r in NAMES if left[r] >= rates[r]]
+            if not spare:
+                return None
+            give = min(spare, key=lambda r: (rates[r], -left[r], r))
+            left[give] -= rates[give]
+            left[get] += 1
+            trades.append(f"trade:{rates[give]}{give}>{get}")
+    return trades
+
+
+def _roads_to_longest(board, color, max_roads: int) -> list[str] | None:
+    """The fewest new roads, up to max_roads, after which color holds longest road; None if none do.
+    Each try is a copy of the board (buildings and roads only)."""
+    needed = max(5, board.road_length + 1 if board.road_color not in (None, color) else 5)
+    owned = len({edge(*e) for e, c in board.roads.items() if c == color})
+    if owned + max_roads < needed:  # a road can join two stretches, but never make it longer than all of them
+        return None
+    frontier = [(board, [])]
+    for count in range(1, max_roads + 1):
+        nxt = []
+        for b, roads in frontier:
+            for a, z in sorted(b.buildable_edges(color)):
+                copy = b.copy()
+                copy.build_road(color, (a, z))
+                ids = roads + [f"road@{a}-{z}"]
+                if copy.road_color == color:
+                    return ids
+                if count < max_roads:
+                    nxt.append((copy, ids))
+        frontier = nxt
+    return None
+
+
+def points_this_turn(game, color, partner=None, best: int = 3) -> list[dict] | str:
+    """The lists of builds this turn that score the most victory points, from the hand plus bank trades at the
+    player's rates: cities, settlements on spots buildable now or one road away, the fewest roads (up to 2) that
+    take longest road, and a knight that takes largest army. One list per number of points, most first, each with
+    the trades it needs (they come first) and whether it wins. Settlements and cities spend the player's pieces;
+    the cheapest list, then the most production, wins a tie."""
+    state, board = game.state, game.state.board
+    catan_map, graph = board.map, board.buildable_subgraph
+    h, rates, left = hand(game, color), trade_rates(game, color), pieces_left(state, color)
+    road = Counter(COSTS["road"])
+    items = []  # (order, actions, points, cost, spots, pieces used, pips gained, note)
+    for n in get_player_buildings(state, color, SETTLEMENT):
+        items.append((1, [f"city@{n}"], 1, Counter(COSTS["city"]), (), {"city": 1}, node_pips(catan_map, n), ""))
+    buildable = set(board.buildable_node_ids(color))
+    for n in buildable:
+        items.append((4, [f"settlement@{n}"], 1, Counter(COSTS["settlement"]), (n,), {"settlement": 1},
+                      node_pips(catan_map, n), ""))
+    dist, via = _distances(board, color, 1)
+    for n in sorted(board.board_buildable_ids):
+        if dist.get(n) == 1 and n not in buildable:
+            roads = _roads_to(board, via, n)
+            cost = Counter(COSTS["settlement"]) + Counter({r: k * len(roads) for r, k in road.items()})
+            items.append((3, roads + [f"settlement@{n}"], 1, cost, (n,), {"settlement": 1, "road": len(roads)},
+                          node_pips(catan_map, n), ""))
+    if board.road_color != color and left["road"]:
+        roads = _roads_to_longest(board, color, min(2, left["road"]))
+        if roads:
+            source = f" from {_who(board.road_color, color, partner)}" if board.road_color is not None else ""
+            items.append((2, roads, 2, Counter({r: k * len(roads) for r, k in road.items()}), (),
+                          {"road": len(roads)}, 0, f"takes longest road{source}"))
+    holder, size = get_largest_army(state)
+    knights = state.player_state[f"{player_key(state, color)}_PLAYED_KNIGHT"] + 1
+    if (holder != color and knights >= 3 and knights > (size or 0)
+            and any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in game.playable_actions)):
+        items.append((5, ["play_knight"], 2, Counter(), (), {}, 0, "takes largest army (then move the robber)"))
+
+    vp_now = get_actual_victory_points(state, color)
+    by_points: dict[int, tuple] = {}
+    for size_ in range(1, 5):
+        for combo in combinations(items, size_):
+            spots = [s for item in combo for s in item[4]]
+            if len(spots) != len(set(spots)) or any(graph.has_edge(a, b) for a, b in combinations(spots, 2)):
+                continue  # two settlements on one spot, or next to each other
+            used = Counter()
+            for item in combo:
+                used.update(item[5])
+            if (used["city"] > left["city"] or used["road"] > left["road"]
+                    or used["settlement"] > left["settlement"] + used["city"]):  # a city returns a settlement
+                continue
+            cost = Counter()
+            for item in combo:
+                cost.update(item[3])
+            trades = _bank_trades(h, cost, rates)
+            if trades is None:
+                continue
+            points = sum(item[2] for item in combo)
+            rank = (len(trades), sum(cost.values()), -sum(item[6] for item in combo))
+            if points not in by_points or rank < by_points[points][0]:
+                by_points[points] = (rank, trades, sorted(combo, key=lambda item: item[0]))
+    lists = []
+    for points in sorted(by_points, reverse=True)[:best]:
+        _, trades, combo = by_points[points]
+        entry = {"actions": trades + [a for item in combo for a in item[1]], "points": points,
+                 "victory_points": f"{vp_now} -> {vp_now + points}", "bank_trades": len(trades),
+                 "wins": vp_now + points >= game.vps_to_win}
+        notes = [item[7] for item in combo if item[7]]
+        if notes:
+            entry["note"] = "; ".join(notes)
+        lists.append(entry)
+    return lists or "nothing: no settlement, city, longest road or largest army is within reach of your cards"
 
 PIECE_STATS = {"settlement": "SETTLEMENTS_AVAILABLE", "city": "CITIES_AVAILABLE", "road": "ROADS_AVAILABLE"}
 NO_PIECES = {

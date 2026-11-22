@@ -1,14 +1,17 @@
 """The agent's analysis tools on saved decision-task positions (eval/tasks.jsonl), where the facts the agent
-missed in evaluation runs are known: pieces left, longest road, largest army and the cards left in hand."""
+missed in evaluation runs are known: pieces left, longest road, largest army, the cards left in hand, and the
+builds that score points this turn."""
+
+from collections import Counter
 
 from catanatron import Color
 from catanatron.models.enums import SETTLEMENT
 from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import analyze_actions
+from catan_agent.analysis import analyze_actions, analyze_resources
 from eval.decisions import TASKS, load_tasks
-from eval.situations import load
+from eval.situations import grade, load, play_out, points
 
 TASK_SET = load_tasks(TASKS)
 
@@ -73,3 +76,36 @@ def test_a_hand_still_over_the_limit_after_the_list_is_flagged():
     assert kept["discard_risk_after"].startswith("18 cards after this list")
     spent = analyze_actions(game, me, ["city@7", "settlement@49", "end_turn"], legal)
     assert vp_gain(spent) == 2 and spent["discard_risk_after"].startswith("9 cards")
+
+
+POINT_SITUATIONS = ("double_build", "road_for_longest", "settlement_now", "win_this_turn", "spend_big_hand")
+
+
+def outcome(actions: list[str]) -> dict:
+    """A decision that submitted `actions`, as the graders read it."""
+    return {"first": actions[0], "actions": actions, "fallback": None, "rejected": 0, "api_errors": 0,
+            "decision": "", "reply": "", "plan_before": {}, "plan_after": {}, "plan_changed": False,
+            "explanation": ""}
+
+
+def test_points_this_turn_lists_play_out_as_claimed_and_answer_the_point_tasks():
+    # In the 200-task run both players failed these situations most: a second build, the road that takes
+    # longest road, a sure settlement passed over for a development card.
+    seen = Counter()
+    for situation in POINT_SITUATIONS:
+        for task, game, me, _ in positions(situation):
+            lists = analyze_resources(game, me)["points_this_turn"]
+            assert isinstance(lists, list) and lists, task["id"]
+            assert [e["points"] for e in lists] == sorted({e["points"] for e in lists}, reverse=True)
+            for entry in lists:  # each list plays out in the engine and scores what it says
+                before, after = play_out(task, outcome(entry["actions"] + ["end_turn"]))
+                assert points(after, me) - points(before, me) == entry["points"], (task["id"], entry)
+                assert entry["wins"] == (points(after, me) >= game.vps_to_win), (task["id"], entry)
+            assert any(grade(task, outcome(e["actions"] + ["end_turn"]))[0] for e in lists), (task["id"], lists)
+            seen[situation] += 1
+    assert set(seen.values()) == {4}
+
+
+def test_points_this_turn_only_on_the_players_turn_after_rolling():
+    task, game, me, _ = next(positions("discard_keeps_build"))  # a 7: discarding, not building
+    assert analyze_resources(game, me)["points_this_turn"] == "on your turn, after rolling"
