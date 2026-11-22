@@ -104,6 +104,18 @@ def test_a_prompt_the_providers_filter_refuses_counts_as_an_api_error_and_falls_
                                                                            "unknown_parameter")), max_turns=5)
 
 
+def test_a_failing_analysis_tool_is_counted_and_the_game_goes_on(monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug in a tool")
+    for name in ("analyze_resources", "analyze_expansion", "analyze_actions", "analyze_threats"):
+        monkeypatch.setattr(f"catan_agent.players.{name}", broken)
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    play(player, max_turns=60)
+    assert player.stats["tool_errors"] == player.stats["analysis_calls"] > 0
+    errors = [step for entry in player.trace for step in entry["steps"] if step["type"] == "tool_error"]
+    assert errors and "a bug in a tool" in errors[0]["error"]
+
+
 def test_an_illegal_first_action_is_rejected():
     def wrong(meter, **kwargs):
         meter.calls += 1

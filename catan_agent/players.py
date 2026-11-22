@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -749,7 +750,13 @@ class AgentPlayer(LLMPlayer):
                     else:
                         self.used["analysis_calls"] += 1
                         self.stats["analysis_calls"] += 1
-                        result = analyses[call.name](args)
+                        try:
+                            result = analyses[call.name](args)
+                        except Exception as error:  # a bug in one tool shouldn't end the game: counted, traced
+                            self.stats["tool_errors"] += 1
+                            entry["steps"].append({"type": "tool_error", "name": call.name,
+                                                  "error": traceback.format_exc(limit=-4)[-1500:]})
+                            result = {"error": f"{call.name} failed ({type(error).__name__}); decide without it."}
                 else:
                     result = {"error": f"Unknown tool {call.name}."}
                 entry["steps"].append({"type": "tool", "name": call.name, "args": args, "result": result})
