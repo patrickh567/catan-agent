@@ -138,6 +138,8 @@ flowchart TD
 | Fixed analysis workflow | Run `analyze_resources` and `analyze_expansion`; one call proposes up to three candidate plans; `analyze_action` checks each candidate; a second call selects one and optionally updates memory. Two model calls and at most five analysis calls, every time. |
 | Adaptive agent | Chooses which analyses to run and in what order from their results, revises the objective or candidates, and decides when to commit, within the budget. |
 
+**Added control: baseline + re-plans (`--player replan`).** The baseline's one call, with no tools, but the agent's call budget, spent only on planning again when a list is rejected or a later step of it isn't legal. In 200 benchmark games the baseline fell back 5.6 times a game, mostly because a later step of its list wasn't legal and it had no call left; the agent, with calls left, 0.2. So the agent's lead over the baseline mixes the tools with this second chance. This player minus the baseline measures the second chance, and the agent minus this player the tools and the choice of when to use them; `eval.compare` reports each.
+
 All three share the model, observation, history budget, memory schema, executor, fallback, opponents, and dice. The fixed workflow and adaptive agent have the same tools and the same call and token ceilings; actual usage is reported. Extra inference alone does not establish the value of adaptive control.
 
 **Reference arms (no LLM).** Catanatron's WeightedRandom and ValueFunction bots also play the agent's seat on every task. They cost no API calls, calibrate opponent difficulty, exercise the task runner before any API spend, and put the LLM results in context.

@@ -40,13 +40,13 @@ from catanatron.state_functions import get_actual_victory_points
 from catan_agent.fake_llm import FakeModel
 from catan_agent.llm import MODELS
 from catan_agent.models import MissingKey, effort_for, route
-from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer
+from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
 from .compare import SETTINGS, report
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
-PLAYERS = {"baseline": BaselinePlayer, "agent": AgentPlayer}
+PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "agent": AgentPlayer}
 OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...

@@ -29,6 +29,8 @@ from collections import defaultdict
 from catan_agent.models import price
 
 REFERENCE = "baseline"  # among players with the same features, the others are compared with this one
+LADDER = ("baseline", "replan", "agent")  # each adds one thing to the one before: re-plans, then the tools;
+# with all three, each is also compared with the one below it
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # reasoning efforts, least first
 SETTINGS = {  # a player setting the runner can vary: (default, how an arm's name marks the other value, 2 vs 2 only)
     "team_plan": (True, "no team plan", True),
@@ -200,19 +202,27 @@ def report(records: list[dict], prices=None) -> str:
     if costed:
         differences.append(("Cost per game (USD)", lambda rs: _mean(_cost(r, prices) for r in rs), "{:+.3f}"))
     reference = min(names, key=lambda n: (features_on(arms[n][0]), n[0] != REFERENCE, names.index(n)))
-    for name in names:
-        if name == reference:
-            continue
-        by_task = {task(r): r for r in arms[reference]}
-        pairs = [(by_task[task(r)], r) for r in arms[name] if task(r) in by_task]
-        lines += ["", f"{label[name]} minus {label[reference]}, over {len(pairs)} paired games (95% intervals):"]
+
+    def versus(first, second):
+        by_task = {task(r): r for r in arms[first]}
+        pairs = [(by_task[task(r)], r) for r in arms[second] if task(r) in by_task]
+        lines.extend(["", f"{label[second]} minus {label[first]}, over {len(pairs)} paired games (95% intervals):"])
         if len(pairs) < 2:
             lines.append("  Not enough paired games: run both players on the same seeds.")
-            continue
+            return
         for title, stat, fmt in differences:
             estimate, low, high = bootstrap_difference(pairs, stat)
             lines.append(f"  {title:<26}{fmt.format(estimate):>9}   [{fmt.format(low)}, {fmt.format(high)}]")
         lines.append("  An interval that contains 0 means these games can't tell the players apart on that measure.")
+
+    for name in names:
+        if name != reference:
+            versus(reference, name)
+    for lower, upper in zip(LADDER[1:], LADDER[2:]):  # a rung against the one below it, beyond the reference
+        for name in (n for n in names if n[0] == upper):
+            below = next((n for n in names if n[0] == lower and n[2:] == name[2:]), None)
+            if below is not None and below != reference:
+                versus(below, name)
 
     allocation = {}
     for name, rs in arms.items():

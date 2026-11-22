@@ -109,3 +109,14 @@ def test_resume_plays_only_the_missing_games_and_replays_those_with_api_errors(t
     played = {(r["seed"], r["arm"]) for r in load([calls])}
     assert played == {(r["seed"], r["arm"]) for r in records}  # each game's tool calls, once
     assert load([calls.with_name(f"{calls.stem}_api_errors.jsonl")])  # the broken game's, set aside
+
+
+def test_the_replan_baseline_runs_and_each_rung_is_compared_with_the_one_below(tmp_path, capsys):
+    main(["--player", "baseline", "replan", "agent", "--fake", "--games", "2", "--workers", "6",
+          "--vps-to-win", "6", "--out", str(tmp_path)])
+    printed = capsys.readouterr().out
+    [results] = tmp_path.glob("*_baseline+replan+agent.jsonl")
+    assert {r["arm"] for r in load([results])} == {"baseline", "replan", "agent"}
+    assert "Baseline + re-plans minus Baseline (one call), over 2 paired games" in printed
+    assert "Agent (tools) minus Baseline (one call), over 2 paired games" in printed
+    assert "Agent (tools) minus Baseline + re-plans, over 2 paired games" in printed  # the tools' share

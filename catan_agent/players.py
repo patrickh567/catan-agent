@@ -685,6 +685,36 @@ class BaselinePlayer(LLMPlayer):
         return ids
 
 
+class ReplanPlayer(BaselinePlayer):
+    """The baseline with the agent's call budget and no tools, a control for the agent (not one of PLAN.md §6's
+    conditions). Every call is the baseline's one call: the prompt, and a forced submit_actions. The extra calls go
+    only to planning again: when a list is rejected (the error goes back to the model), or when a later step of an
+    accepted list isn't legal or the list runs out (the executor's note says which). The baseline falls back in
+    both cases. So this player minus the baseline is the value of a second chance, and the agent minus this player
+    is the value of the tools and of choosing when to use them."""
+
+    LABEL = "Baseline + re-plans"
+    DEFAULT_BUDGET = Budget(model_calls=Budget().model_calls, analysis_calls=0)
+
+    def plan(self, game, playable_actions, legal, note, entry):
+        items = self.messages(game, playable_actions, note)
+        while self._can_call():
+            resp = self._call(entry, input=items, tools=[self.submit_tool], tool_choice=force("submit_actions"))
+            if resp is None:
+                return None
+            calls = [c for c in function_calls(resp) if c.name == "submit_actions"]
+            args = call_args(calls[0]) if calls else {}
+            ids, error = self.accept(args, legal, entry, game) if calls else (None, "No submit_actions call.")
+            entry["steps"].append({"type": "submit", "actions": args.get("actions"), "error": error, "args": args})
+            if not error:
+                return ids
+            self.stats["rejected_submissions"] += 1
+            items += as_input(resp.output)
+            items.append(tool_output(calls[0].call_id, {"accepted": False, "error": error}) if calls
+                         else {"role": "user", "content": "Call submit_actions with your list."})
+        return None
+
+
 class AgentPlayer(LLMPlayer):
     """A simple adaptive agent: it chooses which analyses to run, then submits (PLAN.md §6)."""
 

@@ -13,7 +13,7 @@ from catanatron.players.weighted_random import WeightedRandomPlayer
 from catan_agent.analysis import analyze_actions
 from catan_agent.boardinfo import edge
 from catan_agent.fake_llm import FakeModel, FakeResponse, legal_ids, submission
-from catan_agent.players import AgentPlayer, BaselinePlayer
+from catan_agent.players import AgentPlayer, BaselinePlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
 from conftest import COLORS, bot_game
@@ -128,6 +128,50 @@ def test_an_account_out_of_credits_stops_the_game_and_a_rate_limit_does_not():
     player = BaselinePlayer(Color.RED, model="fake", responder=limited("Rate limit reached for requests"))
     play(player, max_turns=5)
     assert player.stats["api_errors"] == player.stats["decision_points"] > 0
+
+
+def setup_with(cls, respond):
+    """RED's two setup placements, played by `cls` with the scripted `respond`; returns the player."""
+    player = cls(Color.RED, model="fake", responder=respond)
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    while game.state.is_initial_build_phase:
+        game.play_tick()
+    return player
+
+
+def test_the_replan_baseline_plans_again_where_the_baseline_falls_back():
+    def scripted(meter, **kwargs):
+        """A settlement, then a road that doesn't exist; asked again, a real one. Only submit_actions on offer."""
+        meter.calls += 1
+        assert [tool["name"] for tool in kwargs["tools"]] == ["submit_actions"]
+        prompt = kwargs["input"][1]["content"]
+        legal = legal_ids(prompt)
+        return FakeResponse([submission([legal[0]] if "is not legal now" in prompt else [legal[0], "road@98-99"])])
+
+    baseline, replan = setup_with(BaselinePlayer, scripted), setup_with(ReplanPlayer, scripted)
+    assert baseline.stats["replans"] == replan.stats["replans"] == 2  # each placement's road wasn't legal
+    assert baseline.stats["fallbacks"] == 2 and baseline.meter.calls == 2  # no call left: the fallback road
+    assert replan.stats["fallbacks"] == 0 and replan.meter.calls == 4  # one more call each, and a real road
+    assert replan.stats["analysis_calls"] == 0
+
+
+def test_the_replan_baseline_gets_its_rejected_list_back_and_tries_again():
+    seen = []
+
+    def scripted(meter, **kwargs):
+        meter.calls += 1
+        seen.append(kwargs["input"])
+        if len(seen) % 2:  # each prompt's first answer: a settlement that doesn't exist
+            return FakeResponse([submission(["settlement@999"])])
+        returned = [item for item in kwargs["input"] if isinstance(item, dict)
+                    and item.get("type") == "function_call_output"]
+        assert returned and "settlement@999 is not legal right now" in returned[-1]["output"]
+        return FakeResponse([submission(legal_ids(kwargs["input"][1]["content"])[:1])])
+
+    player = setup_with(ReplanPlayer, scripted)
+    # Four prompts (two settlements, then each one's road, as the list ran out), each first answered wrongly
+    assert player.stats["rejected_submissions"] == 4 and player.meter.calls == 8
+    assert player.stats["fallbacks"] == 0
 
 
 def test_an_illegal_first_action_is_rejected():
