@@ -27,11 +27,23 @@ _clients: dict[tuple, OpenAI] = {}
 _clients_lock = threading.Lock()  # games run in threads
 
 
+def out_of_credits(error: Exception) -> bool:
+    """Whether the provider refused a call because the account can't pay: OpenAI's insufficient_quota, sent as a
+    429 ("You have no credits remaining", or "You exceeded your current quota")."""
+    message = str(error).lower()
+    return (getattr(error, "code", None) == "insufficient_quota" or "insufficient_quota" in message
+            or "no credits remaining" in message or "exceeded your current quota" in message)
+
+
 def recoverable(error: Exception) -> bool:
     """Whether a failed model call should count as an API error for that one call, rather than stop the run:
     a transient failure (after the SDK's own retries), or a prompt the provider's usage-policy filter refused.
     The filter misfires on some positions, where the robber steals and blocks; one flagged prompt once stopped
-    a 1,200-run evaluation at run 955. Setup errors (a bad key or model, a malformed request) still raise."""
+    a 1,200-run evaluation at run 955. Setup errors (a bad key or model, a malformed request) still raise, and so
+    does an account out of credits: a 429 like a rate limit, but no wait fixes it, and a run that played on would
+    fill its games with fallbacks (12 of a 400-game run were, before this)."""
+    if isinstance(error, openai.RateLimitError) and out_of_credits(error):
+        return False
     if isinstance(error, (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)):
         return True
     return isinstance(error, openai.BadRequestError) and (

@@ -116,6 +116,20 @@ def test_a_failing_analysis_tool_is_counted_and_the_game_goes_on(monkeypatch):
     assert errors and "a bug in a tool" in errors[0]["error"]
 
 
+def test_an_account_out_of_credits_stops_the_game_and_a_rate_limit_does_not():
+    def limited(message: str):
+        def respond(meter, **kwargs):
+            response = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+            raise openai.RateLimitError(message, response=response, body={"message": message})
+        return respond
+    with pytest.raises(openai.RateLimitError):  # no wait helps: playing on would fill the game with fallbacks
+        play(BaselinePlayer(Color.RED, model="fake", responder=limited(
+            "Error code: 429 - You have no credits remaining. Add credits to continue using the API")), max_turns=5)
+    player = BaselinePlayer(Color.RED, model="fake", responder=limited("Rate limit reached for requests"))
+    play(player, max_turns=5)
+    assert player.stats["api_errors"] == player.stats["decision_points"] > 0
+
+
 def test_an_illegal_first_action_is_rejected():
     def wrong(meter, **kwargs):
         meter.calls += 1
