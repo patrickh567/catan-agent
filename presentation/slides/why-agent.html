@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Why it needs an agent</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="chat.css">
+<link rel="stylesheet" href="why-agent.css">
+</head>
+<body>
+<!-- A real position (why-agent-position.json.gz, drawn by presentation/why_agent_board.py) and real runs of both
+     players on it (why-agent-runs.jsonl, Nov 22 13:32, run 2 of each): replies, checks and moves are from the
+     traces, trimmed only where marked with ellipses. Builds up in four steps (?step=1..4, or all), narrated by
+     why-agent.md. -->
+<div class="why">
+  <div class="board">
+    <div class="stack">
+      <img class="keep" src="why-agent-board.svg" alt="Catan board, Red to move">
+      <img class="keep" data-step="3" src="why-agent-board-after.svg"
+           alt="The same board with White's proposal for Red: road 5-16 and a settlement on spot 16, and Blue's one road there">
+    </div>
+    <div class="key">
+      <span class="keep" data-step="3"><i class="lime">4</i>White's proposal for you</span>
+      <span class="keep" data-step="3"><i class="blue"></i>Blue: 1 road from the same spot</span>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="rule"></div>
+    <h2>Why it needs an agent</h2>
+
+    <div class="ask" data-step="1">
+      <div class="said"><span class="chip red">Red &middot; you</span>
+        <span>&ldquo;Can I get a settlement down this turn? Set it up for me.&rdquo;</span></div>
+      <div class="hand">Your cards: 7 wood, 1 brick, 1 sheep, 3 ore, <b>no wheat</b>. Road + settlement: 2 brick, 1 wheat.</div>
+    </div>
+
+    <div class="arms">
+      <div class="arm" data-step="2">
+        <div class="arm-head"><b>One model call</b><span class="cost">1 call &middot; 6 s</span></div>
+        <div class="reply">&ldquo;Not this turn: you lack wheat and one brick. Offer me 1 wood for 1 brick; then trade
+          4 wood for wheat and build road 5-16&hellip; for a settlement next turn.&rdquo;</div>
+        <div class="moves"><code>trade:4wood&gt;wheat</code><code>road@5-16</code><code>end_turn</code></div>
+        <div class="verdict">Names the pieces, can&rsquo;t check the sums: no settlement.</div>
+      </div>
+
+      <div class="arm agent" data-step="3">
+        <div class="arm-head"><b>White, the agent</b><span class="cost">5 calls &middot; 11 s</span></div>
+        <ol class="checks">
+          <li><code>analyze_resources</code><span>No wheat, and the bank can swap only once.</span></li>
+          <li><code>analyze_expansion</code><span>Spot 16: 10 pips, new wheat. Blue is 1 road away.</span></li>
+          <li class="found"><code>analyze_actions</code><span>Trade, road, settle: 1 brick short. White holds 1: add an
+            offer.</span></li>
+          <li><code>propose_moves</code><span>Refused without the offer, accepted with it.</span></li>
+        </ol>
+        <div class="chat mini">
+          <div class="proposal">
+            <div class="head"><span class="label">PROPOSED MOVES</span><span class="chip red">For your seat (Red)</span></div>
+            <div class="step">1. <b>trade:4wood&gt;wheat</b></div>
+            <div class="step">2. <b>offer:1ore&gt;1brick</b> <span class="muted">to White, who accepts or declines</span></div>
+            <div class="step">3. <b>road@5-16</b></div>
+            <div class="step">4. <b>settlement@16</b> <span class="muted">+1 VP, 10 pips, new wheat</span></div>
+            <div class="buttons"><span class="button confirm">&#10003; CONFIRM</span><span class="button reject">&#10007; REJECT</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="takeaway" data-step="4">
+      It takes a loop: <b>try a plan, read why it fails, fix it</b>. Over the same question, one call got the settlement
+      on the card in 0 of 9 runs; White in 2 of 6.
+    </div>
+
+    <div class="caption">Real runs with gpt-5.6-luna on a position from a bot game, Nov 22. Replies and checks from
+      the traces, trimmed at the ellipsis. White used about 6&times; the tokens.</div>
+  </div>
+</div>
+<script>
+  // ?step=N shows steps 1..N, fading the earlier ones (not the board or its key); no step (or step=all) shows the
+  // finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>

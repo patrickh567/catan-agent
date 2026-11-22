@@ -66,6 +66,21 @@ def _fmt(counts: dict) -> str:
     return ", ".join(f"{n} {r}" for r, n in counts.items())
 
 
+def _offer_hint(h: dict, cost: dict, missing: dict, partner, partner_hand: dict | None, can_offer: bool) -> str:
+    """When the partner holds what a build lacks: an offer to put before it (2 vs 2, open hands)."""
+    if partner is None or partner_hand is None or not can_offer:
+        return ""
+    if any(partner_hand.get(r, 0) < n for r, n in missing.items()):
+        return ""
+    need = sum(missing.values())
+    spares = [r for r in NAMES if r not in missing and h[r] - cost.get(r, 0) >= need]
+    give = max(spares, key=lambda r: (r not in cost, h[r] - cost.get(r, 0)), default=None)
+    get = "+".join(f"{n}{r}" for r, n in missing.items())
+    offer = f"offer:{need}{give}>{get}" if give else f"offer:<give>>{get}"
+    return (f" ({partner.value} holds {_fmt(missing)}: put an offer such as {offer} before this step; the steps "
+            f"after an offer run once {partner.value} accepts)")
+
+
 def analyze_resources(game, color) -> dict:
     """Hand, production, what each build still needs, trade rates and discard risk."""
     h, prod, rates = hand(game, color), production(game, color), trade_rates(game, color)
@@ -292,6 +307,7 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
     new_roads: set[tuple[int, int]] = set()
     knights = state.player_state[f"{player_key(state, color)}_PLAYED_KNIGHT"]
     offers = 0
+    mate = dict(partner_hand) if partner_hand is not None else None
     steps = []
     for i, raw in enumerate(list(ids)[:15]):
         aid = normalize(raw)
@@ -310,7 +326,8 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
         if cost:
             missing = {r: n - h[r] for r, n in cost.items() if h[r] < n}
             if missing:
-                issues.append(f"can't afford: missing {_fmt(missing)}")
+                issues.append(f"can't afford: missing {_fmt(missing)}"
+                              + _offer_hint(h, cost, missing, partner, mate, offers < offers_left))
             else:
                 for r, n in cost.items():
                     h[r] -= n
@@ -419,8 +436,8 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             missing = {r: n - h[r] for r, n in give.items() if h[r] < n}
             if missing:
                 issues.append(f"you don't have {_fmt(missing)}")
-            if partner_hand is not None:
-                lacking = {r: n - partner_hand.get(r, 0) for r, n in get.items() if partner_hand.get(r, 0) < n}
+            if mate is not None:
+                lacking = {r: n - mate.get(r, 0) for r, n in get.items() if mate.get(r, 0) < n}
                 if lacking:
                     issues.append(f"{partner.value if partner else 'your partner'} doesn't hold {_fmt(lacking)}")
             if not issues:
@@ -428,6 +445,11 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
                     h[r] -= n
                 for r, n in get.items():
                     h[r] += n
+                if mate is not None:
+                    for r, n in give.items():
+                        mate[r] = mate.get(r, 0) + n
+                    for r, n in get.items():
+                        mate[r] -= n
             whom = partner.value if partner is not None else "your partner"
             step["effect"] = (f"if {whom} accepts: -{_fmt(give)}, +{_fmt(get)} (later steps assume they do); "
                               "if not, you are asked again")

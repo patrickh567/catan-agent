@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
-SLIDES = ("flowchart", "demo", "safety", "safety-demo")
+SLIDES = ("overview", "problem", "why-agent", "flowchart", "demo", "safety", "safety-demo")
 WORDS_PER_MINUTE = 150
 
 

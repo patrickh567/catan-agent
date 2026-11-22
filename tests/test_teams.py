@@ -10,7 +10,7 @@ from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_player_freqdeck
 
 from catan_agent.actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
-from catan_agent.analysis import analyze_actions, analyze_threats, hand
+from catan_agent.analysis import analyze_actions, analyze_threats, hand, player_key
 from catan_agent.boardinfo import tile_name
 from catan_agent.compare import load, report
 from catan_agent.fake_llm import FakeModel
@@ -213,6 +213,31 @@ def test_open_hands_show_the_partners_cards_and_check_offers_against_them():
     assert "plus WHITE's resource cards" in red.system_prompt and "ask only for cards they hold" in red.system_prompt
     check = analyze_actions(game, RED, ["offer:1wood>19ore"], set(), partner=WHITE, offers_left=2, partner_hand=partner)
     assert any(issue.startswith("WHITE doesn't hold") for issue in check["steps"][0]["issues"])
+
+
+def test_a_build_short_of_cards_the_partner_holds_points_at_an_offer():
+    game = bot_game(4)
+    while game.state.is_initial_build_phase:
+        game.play_tick()
+    key = player_key(game.state, RED)
+    for r, n in {"WOOD": 2, "BRICK": 0, "SHEEP": 1, "WHEAT": 1, "ORE": 3}.items():
+        game.state.player_state[f"{key}_{r}_IN_HAND"] = n
+    mate = {"wood": 0, "brick": 1, "sheep": 0, "wheat": 0, "ore": 0}
+
+    def issue(ids, **kw):
+        check = analyze_actions(game, RED, ids, {ids[0]}, partner=WHITE, partner_hand=mate, **kw)
+        return next(i for s in check["steps"] for i in s.get("issues", []) if i.startswith("can't afford"))
+
+    assert "WHITE holds 1 brick: put an offer such as offer:1ore>1brick before this step" in issue(
+        ["settlement@0"], offers_left=2)
+    assert issue(["settlement@0"], offers_left=0) == "can't afford: missing 1 brick"  # no offers left
+    # the partner's only brick already went to an earlier offer in the list
+    assert issue(["offer:1ore>1brick", "road@0-1", "settlement@0"], offers_left=2) == "can't afford: missing 1 brick"
+    mate["brick"] = 0
+    assert issue(["settlement@0"], offers_left=2) == "can't afford: missing 1 brick"
+    check = analyze_actions(game, RED, ["offer:1ore>1brick", "settlement@0"], {"offer:1ore>1brick"}, partner=WHITE,
+                            offers_left=2, partner_hand={**mate, "brick": 1})
+    assert not any(i.startswith("can't afford") for s in check["steps"] for i in s.get("issues", []))
 
     game, red, _ = two_partners()  # closed hands, the default
     assert "Your partner WHITE's hand" not in red.messages(game, game.playable_actions, "")[1]["content"]
