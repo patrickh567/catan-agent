@@ -46,6 +46,7 @@ Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (s
 - `--partner` for 2 vs 2 games, with `--team-plan`, `--trades`, `--structured-plan` and `--open-hands` to change its features (see below)
 - `--threats on|off|both`: the agent's `analyze_threats` tool (default on)
 - `--trade-builds on|off|both`: whether the prompt lists the settlements and cities one bank trade away, as the trade and the build to submit (default on)
+- `--knight-robber on|off|both`: whether the prompt lists, when a knight can be played, the robber moves it leads to, with whom each blocks and robs (default on). A list that plays a knight must name the robber move after it, which isn't legal yet
 - `--model` (default `gpt-5.6-luna`, or the first entry of `CATAN_MODELS`); with several names, every game is played with each model (see [Models](#models))
 - `--effort low`; with several, such as `--effort low medium high`, every game is played at each
 - `--max-turns 250`
@@ -283,7 +284,7 @@ COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an
 
 | File | What it does |
 |---|---|
-| `catan_agent/view.py` | The prompt: board, public state, own cards, recent events, legal actions, and the settlements and cities one bank trade away. Built only from public fields. |
+| `catan_agent/view.py` | The prompt: board, public state, own cards, recent events, legal actions, the settlements and cities one bank trade away, and with a knight to play, the robber moves it leads to. Built only from public fields. |
 | `catan_agent/actions.py` | Stable action ids and their one-line descriptions |
 | `catan_agent/analysis.py` | The agent's tools (resources and the builds that score points this turn, expansion, threats, a check of candidate actions). They work from public information and compute effects directly, never running actions on a copy of the game; longest road is computed on a copy of the board, which holds only buildings and roads. |
 | `catan_agent/players.py` | Executor, budgets, fallback, baseline and agent |

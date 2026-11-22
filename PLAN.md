@@ -72,6 +72,7 @@ The observation largely determines whether any condition plays competently, so i
   - `trade:wood*4>brick`: bank 4:1
   - `robber@tile7:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
 - **Builds one bank trade away:** on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`. Such a build isn't legal until after the trade, so the legal actions alone don't show it. It's a setting, on by default: `--trade-builds off` leaves it out, and `both` measures what it adds.
+- **Robber moves after a knight:** when a knight can be played, the robber moves it would lead to, each with whom it blocks and robs. A list that plays a knight must name the robber move that follows, which isn't legal yet; in 200 games the baseline guessed wrong about 140 times, and its fallback then played the engine's first robber move. A setting, on by default: `--knight-robber off|both`.
 
 Stable IDs, rather than per-step indices, let a turn plan name actions that only become legal later in the turn. All conditions share the same history budget.
 

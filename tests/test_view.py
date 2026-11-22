@@ -4,6 +4,7 @@ builds one bank trade away, which the legal actions alone don't show (PLAN.md §
 
 import json
 import random
+import re
 
 from catanatron import Color, RandomPlayer
 from catanatron.models.actions import generate_playable_actions
@@ -100,3 +101,19 @@ def test_builds_one_trade_away_are_listed_after_the_legal_actions():
     actions = generate_playable_actions(game.state)
     assert "settlement@1" in [action_id(game, a) for a in actions]
     assert not any("settlement@1" in line for line in one_trade_builds(game, red, actions))
+
+
+def test_with_a_knight_to_play_the_prompt_lists_the_robber_moves_it_leads_to():
+    # Before, a list that played a knight had to guess the robber move that follows it: the baseline guessed wrong
+    # ~140 times in 200 games, and its fallback then played the engine's first robber move.
+    game = next(g for g in snapshots(range(20), every=1)
+                if any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in g.playable_actions))
+    me = game.state.current_color()
+    text = decision_text(game, me, game.playable_actions)
+    header = "Robber moves after play_knight (not legal yet: list play_knight, then one of these):"
+    assert header in text
+    listed = re.findall(r"^- (robber@\S+): robber to tile", text.split(header)[1], re.M)
+    after = game.copy()
+    after.execute(next(a for a in after.playable_actions if a.action_type == ActionType.PLAY_KNIGHT_CARD))
+    assert sorted(listed) == sorted(action_id(after, a) for a in after.playable_actions)  # just what becomes legal
+    assert header not in decision_text(game, me, game.playable_actions, knight_robber=False)

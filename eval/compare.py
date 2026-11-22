@@ -37,9 +37,10 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "open_hands": (False, "open hands", True),
     "threats": (True, "no threats tool", False),
     "trade_builds": (True, "no trade builds", False),
+    "knight_robber": (True, "no knight robber moves", False),
 }
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
-          "trade_builds": False}
+          "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
 
 

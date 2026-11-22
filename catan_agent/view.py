@@ -7,6 +7,7 @@ tests/test_view.py checks this by changing only hidden information and comparing
 
 from __future__ import annotations
 
+from catanatron.models.actions import robber_possibilities
 from catanatron.models.enums import CITY, DEVELOPMENT_CARDS, SETTLEMENT, Action, ActionPrompt, ActionType
 from catanatron.state_functions import (
     get_actual_victory_points,
@@ -238,8 +239,21 @@ def one_trade_builds(game, color, playable_actions) -> list[str]:
     return lines
 
 
+def knight_robber_moves(game, color, playable_actions, partner=None) -> list[str]:
+    """When a knight can be played: the robber moves it would lead to, as prompt lines (id: what it does). They
+    aren't legal until the knight is played, so the legal actions alone don't show them, yet a list that plays the
+    knight needs one: guessing it, the baseline broke ~140 lists in 200 games, and its fallback then played the
+    engine's first robber move. Catanatron's own move generator reads the state; nothing is played."""
+    if not any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in playable_actions):
+        return []
+    tiles = game.state.board.map.land_tiles
+    moves = sorted(robber_possibilities(game.state, color),
+                   key=lambda a: (tiles[a.value[0]].id, a.value[1].value if a.value[1] else ""))
+    return [f"- {action_id(game, a)}: {describe(game, color, a, partner)}" for a in moves]
+
+
 def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0,
-                  trade_builds: bool = True) -> str:
+                  trade_builds: bool = True, knight_robber: bool = True) -> str:
     state = game.state
     kind = decision_point(game, color)[0]
     if kind == "setup":
@@ -285,4 +299,7 @@ def decision_text(game, color, playable_actions, note: str = "", partner=None, o
         lines.append("Builds one bank trade away, each from your hand as it is now "
                      "(not legal yet: list the trade, then the build):")
         lines += after_trade
+    if knight_robber and (moves := knight_robber_moves(game, color, playable_actions, partner)):
+        lines.append("Robber moves after play_knight (not legal yet: list play_knight, then one of these):")
+        lines += moves
     return "\n".join(lines)
