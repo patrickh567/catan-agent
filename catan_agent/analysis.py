@@ -362,6 +362,32 @@ def dev_card_odds(game, color) -> dict[str, float]:
     return {card.lower(): round(max(n, 0) / total, 2) for card, n in unseen.items()} if total else {}
 
 
+def _owned(building, color, partner) -> str:
+    """A building as the player reads it: \"your settlement\", \"WHITE's city (your partner)\"."""
+    owner, kind = building
+    piece = "city" if kind == CITY else "settlement"
+    if owner == color:
+        return f"your {piece}"
+    return f"{owner.value}'s {piece}" + (" (your partner)" if owner == partner else "")
+
+
+def _spot_problem(board, graph, n, placed: set, color, partner) -> str:
+    """Why spot n can't take a settlement: a building on it, or one next to it (the distance rule)."""
+    def at(node):
+        if node in board.buildings:
+            return _owned(board.buildings[node], color, partner)
+        return "your settlement from earlier in this list" if node in placed else None
+    if n not in graph:
+        return f"there is no spot {n} to build on"
+    if building := at(n):
+        return f"spot {n} is taken: {building}"
+    for m in sorted(graph.neighbors(n)):
+        if building := at(m):
+            return (f"spot {n} is next to {building} on spot {m}: by the distance rule no one can ever settle "
+                    f"there")
+    return "spot is taken or too close to a building"
+
+
 def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
                     partner_hand: dict | None = None) -> dict:
     """Walk a candidate list of action ids in order: cost, problems, and effects of each step.
@@ -381,6 +407,7 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
     new_roads: set[tuple[int, int]] = set()
     knights = state.player_state[f"{player_key(state, color)}_PLAYED_KNIGHT"]
     pieces = pieces_left(state, color)
+    reach = None  # roads to spots within 3 roads, for a settlement that isn't connected yet
     road_board = None if setup else board.copy()  # buildings and roads only: for longest road
     offers = 0
     steps = []
@@ -416,11 +443,22 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
         if kind in ("settlement", "city"):
             n = arg
             if kind == "settlement" and n not in open_spots:
-                issues.append("spot is taken or too close to a building")
+                issues.append(_spot_problem(board, graph, n, settlements, color, partner))
             elif kind == "settlement" and not setup and n not in network:
-                issues.append("not connected to your roads")
+                reach = reach or _distances(board, color, 3)
+                roads = [r for r in _roads_to(board, reach[1], n) if n in reach[0]
+                         and parse_id(r)[1] not in new_roads]
+                issues.append(f"not connected to your roads: build {', '.join(roads)} first" if roads
+                              else "not connected to your roads, and more than 3 roads away")
             elif kind == "city" and n not in settlements:
-                issues.append("needs your settlement on that spot")
+                building = board.buildings.get(n)
+                if building is None:
+                    issues.append(f"no settlement on spot {n}: a city upgrades one of your settlements")
+                elif building[1] == CITY:
+                    issues.append(f"spot {n} is already a city: {_owned(building, color, partner)}")
+                else:
+                    issues.append(f"spot {n} has {_owned(building, color, partner)}: only its owner can "
+                                  "upgrade it to a city")
             for tile in node_tiles(catan_map, n):
                 prod[tile.resource.lower()] += pips(tile.number) / 36
             vp += 1

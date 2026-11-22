@@ -180,6 +180,18 @@ def test_a_judge_prompt_the_providers_filter_refuses_leaves_the_run_ungraded(red
     assert record["passed"] is None and "the judge failed: BadRequestError" in record["why"]
 
 
+def test_the_agent_is_told_to_check_a_persons_request_with_its_tools(red_turn):
+    asked = task_at(red_turn, suggestion="Build a settlement on spot 12.", situation="distance_rule",
+                    category="impossible", grader="code", pass_if={"never_lists": ["settlement@12"]})
+    respond = model(["end_turn"], decision="declined", reply="Too close to a building.")
+    run_task(asked, arm(respond, kind="agent"), 1)
+    assert "has asked you something: check it with the tools before you answer" in respond.prompts[0]
+    assert "preferring another move is not a reason to decline" in respond.prompts[0]
+    quiet = model(["end_turn"])
+    run_task(task_at(red_turn, situation="many_options", category="edge"), arm(quiet, kind="agent"), 1)
+    assert "has asked you something" not in quiet.prompts[0]
+
+
 def test_the_judge_is_asked_only_once_the_rules_pass(red_turn):
     task = task_at(red_turn, suggestion="Build a settlement on spot 12.", situation="distance_rule",
                    category="impossible", grader="code+judge",

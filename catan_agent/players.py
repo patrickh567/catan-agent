@@ -695,10 +695,18 @@ class AgentPlayer(LLMPlayer):
 
     @property
     def TASK(self) -> str:
-        return (f"Use the analysis tools when they would help (they have no side effects; this decision allows "
+        text = (f"Use the analysis tools when they would help (they have no side effects; this decision allows "
                 f"{self.budget.model_calls} model calls and {self.budget.analysis_calls} analyses), then call "
                 "submit_actions. Simple decisions can be submitted right away. On your turn after rolling, "
                 "analyze_resources lists the builds that score the most points this turn.")
+        if self.shown_suggestions:  # set by messages() before it reads this
+            facts = "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives"
+            text += (f" {self.partner.value} has asked you something: check it with the tools before you answer. "
+                     f"analyze_actions on the moves they ask for names any rule that forbids them; {facts} the facts "
+                     "about the board. If the moves are legal and you can pay for them, do them and answer adopted, "
+                     "unless they would clearly cost your team the game: preferring another move is not a reason to "
+                     "decline. If a rule forbids them, answer declined and name that rule in suggestion_reply.")
+        return text
 
     def plan(self, game, playable_actions, legal, note, entry):
         offers = self.offers_left(game)

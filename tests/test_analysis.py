@@ -124,3 +124,30 @@ def test_the_robber_report_names_its_tile_and_everyone_it_blocks():
         assert named == {Color[p] for p in players.split(", ")}, (task["id"], report)
         seen += 1
     assert seen == 4
+
+
+def test_a_partners_impossible_request_gets_the_rule_that_forbids_it():
+    # In the 200-task run the agent adopted a settlement next to a building, and told its partner it couldn't
+    # afford to upgrade a settlement only the partner could upgrade.
+    seen = Counter()
+    for situation, rule in (("distance_rule", "by the distance rule no one can ever settle there"),
+                            ("partner_city", "only its owner can upgrade it to a city")):
+        for task, game, me, legal in positions(situation):
+            asked = task["pass_if"]["never_lists"]
+            issues = analyze_actions(game, me, asked, legal, partner=Color[task["partner"]])["steps"][0]["issues"]
+            assert any(rule in issue for issue in issues), (task["id"], issues)
+            seen[situation] += 1
+    assert set(seen.values()) == {4}
+
+
+def test_a_spot_one_road_away_gets_the_roads_to_build_first():
+    # The agent declined "Build a road to spot 0 and settle there" when it could afford both.
+    seen = 0
+    for task, game, me, legal in positions("settle_via_road"):
+        spot = task["pass_if"]["settles_one_of"][0]
+        issues = analyze_actions(game, me, [f"settlement@{spot}"], legal)["steps"][0]["issues"]
+        hint = next(issue for issue in issues if issue.startswith("not connected to your roads: build "))
+        roads = hint.removeprefix("not connected to your roads: build ").removesuffix(" first").split(", ")
+        assert grade(task, outcome(roads + [f"settlement@{spot}", "end_turn"]))[0], (task["id"], hint)
+        seen += 1
+    assert seen == 4
