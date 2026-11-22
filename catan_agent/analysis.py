@@ -69,6 +69,20 @@ def _fmt(counts: dict) -> str:
     return ", ".join(f"{n} {r}" for r, n in counts.items())
 
 
+def robber_report(game, color, partner=None) -> str:
+    """Where the robber is and whose production it blocks, the player's own and its partner's included."""
+    board = game.state.board
+    tile = board.map.land_tiles[board.robber_coordinate]
+    blocked = Counter()
+    if tile.resource is not None:
+        for node in tile.nodes.values():
+            if building := board.buildings.get(node):
+                blocked[building[0]] += pips(tile.number) * (2 if building[1] == CITY else 1)
+    whom = ", ".join(f"{_who(c, color, partner)} {n}/36 cards per roll"
+                     for c, n in sorted(blocked.items(), key=lambda kv: (-kv[1], kv[0].value)))
+    return f"on tile{tile.id} ({tile_label(tile)}): blocks " + (whom or "nobody")
+
+
 def analyze_resources(game, color, partner=None) -> dict:
     """Hand, production, what each build still needs, trade rates, discard risk, and on the player's turn after
     rolling, the lists of builds that score points this turn."""
@@ -98,6 +112,7 @@ def analyze_resources(game, color, partner=None) -> dict:
         "trade_rates": {r: f"{n}:1" for r, n in rates.items()},
         "possible_bank_trades_now": trades or "none",
         "discard_risk": risk,
+        "robber": robber_report(game, color, partner),
         "points_this_turn": (points_this_turn(game, color, partner) if _main_turn(game, color)
                              else "on your turn, after rolling"),
     }
@@ -612,6 +627,7 @@ def analyze_threats(game, color, partner=None) -> dict:
     out = {"standings": standings,
            "leading_opponent": f"{who(leader)}: {vp[leader]} visible VP, {game.vps_to_win - vp[leader]} from winning",
            "longest_road": longest_road, "largest_army": largest_army,
+           "robber_now": robber_report(game, color, partner),
            "robber_targets": [t for _, t in targets[:3]] or "no tile blocks an opponent without blocking your team"}
     if state.is_initial_build_phase:
         out["leader_can_reach"] = "setup: any open spot is legal"

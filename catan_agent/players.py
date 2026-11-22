@@ -219,7 +219,8 @@ def submit_tool(structured: bool, person_partner: bool) -> dict:
 ANALYZE_RESOURCES = _tool(
     "analyze_resources",
     "Your hand, expected production per resource, what each build still needs and roughly how many rounds "
-    "that takes, your bank trade rates, your risk of discarding on a 7, and on your turn after rolling, "
+    "that takes, your bank trade rates, your risk of discarding on a 7, where the robber is and whose "
+    "production it blocks, and on your turn after rolling, "
     "points_this_turn: the lists of builds that score the most victory points this turn (cities, settlements, "
     "the roads that take longest road, a knight that takes largest army), with the bank trades each needs and "
     "whether it wins. No side effects.",
@@ -232,8 +233,9 @@ ANALYZE_EXPANSION = _tool(
 ANALYZE_THREATS = _tool(
     "analyze_threats",
     "Who is closest to winning and how to slow them: every player's visible victory points and how far each is "
-    "from winning, the longest-road and largest-army races, the robber moves that hurt the leading opponent most "
-    "without blocking your team, and the open spots that opponent can reach soonest. No side effects.",
+    "from winning, the longest-road and largest-army races, where the robber is now and whom it blocks, the "
+    "robber moves that hurt the leading opponent most without blocking your team, and the open spots that "
+    "opponent can reach soonest. No side effects.",
 )
 ANALYZE_ACTIONS = _tool(
     "analyze_actions",

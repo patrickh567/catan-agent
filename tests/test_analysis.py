@@ -2,6 +2,7 @@
 missed in evaluation runs are known: pieces left, longest road, largest army, the cards left in hand, and the
 builds that score points this turn."""
 
+import re
 from collections import Counter
 
 from catanatron import Color
@@ -9,7 +10,7 @@ from catanatron.models.enums import SETTLEMENT
 from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import analyze_actions, analyze_resources
+from catan_agent.analysis import analyze_actions, analyze_resources, analyze_threats
 from eval.decisions import TASKS, load_tasks
 from eval.situations import grade, load, play_out, points
 
@@ -109,3 +110,17 @@ def test_points_this_turn_lists_play_out_as_claimed_and_answer_the_point_tasks()
 def test_points_this_turn_only_on_the_players_turn_after_rolling():
     task, game, me, _ = next(positions("discard_keeps_build"))  # a 7: discarding, not building
     assert analyze_resources(game, me)["points_this_turn"] == "on your turn, after rolling"
+
+
+def test_the_robber_report_names_its_tile_and_everyone_it_blocks():
+    # Both players passed a quarter of these: the reply named the tile but left out a player, often itself.
+    seen = 0
+    for task, game, me, _ in positions("robber_blocks"):
+        tile, players = re.search(r"names (tile\d+) and says it blocks ([A-Z, ]+?) \(", task["pass_if"]["judge_rubric"]).groups()
+        partner = Color[task["partner"]]
+        report = analyze_resources(game, me, partner)["robber"]
+        assert report == analyze_threats(game, me, partner)["robber_now"] and report.startswith(f"on {tile} (")
+        named = {c for c in Color if re.search(rf"\b{c.value}\b", report)} | ({me} if "blocks you" in report or ", you " in report else set())
+        assert named == {Color[p] for p in players.split(", ")}, (task["id"], report)
+        seen += 1
+    assert seen == 4
