@@ -83,3 +83,29 @@ def test_matched_dice_give_every_player_on_a_seed_the_same_rolls():
     assert type(game.copy()) is Game  # a bot's lookahead copy rolls the engine's dice, so it can't see the next roll
     record = {"seed": 1, "seat": 1, "opponents": "W,W,F", "max_turns": 250}
     assert task(record | {"dice": "matched"}) != task(record) == task(record | {"dice": "engine"})  # older: engine
+
+
+def test_resume_plays_only_the_missing_games_and_replays_those_with_api_errors(tmp_path, capsys):
+    args = ["--player", "baseline", "agent", "--fake", "--games", "3", "--workers", "3", "--vps-to-win", "6"]
+    main(args + ["--out", str(tmp_path)])
+    [results] = tmp_path.glob("*_baseline+agent.jsonl")
+    calls = tmp_path / "tool_calls" / results.name
+    lines = [json.loads(line) for line in results.read_text().splitlines()]
+    # An interrupted run: one game never finished (no record, no tool calls), one went on after API errors
+    lost, broken = (lines[2]["seed"], lines[2]["arm"]), lines[1] | {"api_errors": 3}
+    results.write_text("".join(json.dumps(r) + "\n" for r in [lines[0], broken, *lines[3:]]))
+    rows = [json.loads(line) for line in calls.read_text().splitlines()]
+    calls.write_text("".join(json.dumps(r) + "\n" for r in rows if (r["seed"], r["arm"]) != lost))
+    capsys.readouterr()
+
+    main(args + ["--resume", str(results)])
+    printed = capsys.readouterr().out
+    assert "4 games kept, 1 with API errors set aside to play again; 2 to play" in printed
+    records = load([results])
+    assert len(records) == 6 and not any(r["api_errors"] for r in records)
+    assert len({(r["seed"], r["arm"]) for r in records}) == 6 and "over 3 paired games" in printed
+    aside = results.with_name(f"{results.stem}_api_errors.jsonl")
+    assert [(r["seed"], r["api_errors"]) for r in load([aside])] == [(broken["seed"], 3)]
+    played = {(r["seed"], r["arm"]) for r in load([calls])}
+    assert played == {(r["seed"], r["arm"]) for r in records}  # each game's tool calls, once
+    assert load([calls.with_name(f"{calls.stem}_api_errors.jsonl")])  # the broken game's, set aside

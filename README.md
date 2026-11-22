@@ -23,6 +23,7 @@ The code reads API keys from the environment, or from `.env` (copy `.env.example
 python -m eval.run --player baseline                  # 1 game vs WeightedRandom, WeightedRandom, ValueFunction
 python -m eval.run --player agent --games 4 --seed 100
 python -m eval.run --player baseline agent --games 20 --seed 100   # both players on the same 20 games, then a comparison
+python -m eval.run --player baseline agent --games 20 --seed 100 --resume results/<time>_baseline+agent.jsonl   # finish an interrupted run: games with API errors are played again
 python -m eval.run --player agent --fake              # offline stand-in model: no API calls, no cost
 ```
 

@@ -248,6 +248,28 @@ def summarize(records: list[dict]) -> str:
     ])
 
 
+def resume(results_path: Path, calls_path: Path, jobs: list, arm_of) -> tuple[list[dict], list]:
+    """For --resume: the games a results file holds, and the jobs still to play. Games that hit API errors don't
+    count as played: they move, with their tool-call rows, to <name>_api_errors.jsonl files beside them."""
+    held = [json.loads(line) for line in results_path.read_text().splitlines() if line.strip()]
+    kept, failed = [r for r in held if not r.get("api_errors")], [r for r in held if r.get("api_errors")]
+    if failed:
+        lost = {(r["seed"], r["arm"]) for r in failed}
+        for path, rows in ((results_path, held),
+                           (calls_path, [json.loads(line) for line in calls_path.read_text().splitlines()
+                                         if line.strip()] if calls_path.exists() else [])):
+            aside = path.with_name(f"{path.stem}_api_errors.jsonl")
+            with aside.open("a") as f:
+                f.writelines(json.dumps(r) + "\n" for r in rows if (r["seed"], r["arm"]) in lost)
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows if (r["seed"], r["arm"]) not in lost))
+    played = {(r["seed"], r["arm"]) for r in kept}
+    todo = [job for job in jobs if (job[0], arm_of(job)) not in played]
+    print(f"Resuming {results_path}: {len(kept)} games kept"
+          + (f", {len(failed)} with API errors set aside to play again" if failed else "")
+          + f"; {len(todo)} to play")
+    return kept, todo
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Play Catan games: LLM players against Catanatron bots.")
     parser.add_argument("--player", nargs="+", choices=PLAYERS, default=["baseline"],
@@ -303,6 +325,10 @@ def main(argv=None) -> None:
                         help="output tokens per decision point, reasoning included, for every player (default 4000)")
     parser.add_argument("--fake", action="store_true", help="use the offline stand-in model: no API calls")
     parser.add_argument("--out", default="results", help="folder for results and traces")
+    parser.add_argument("--resume", metavar="RESULTS",
+                        help="a results file of an interrupted run with the same settings: play only the games it "
+                             "doesn't hold, add them to it, and report on all. Its games that hit API errors are "
+                             "moved to <name>_api_errors.jsonl beside it and played again")
     args = parser.parse_args(argv)
 
     team = args.partner is not None
@@ -337,10 +363,15 @@ def main(argv=None) -> None:
             overrides |= {"model_calls": args.model_calls, "analysis_calls": args.analysis_calls}
         budgets[kind] = dataclasses.replace(cls.DEFAULT_BUDGET, **{k: v for k, v in overrides.items() if v is not None})
 
-    out = Path(args.out)
+    if args.resume:  # an interrupted run: its folder and name
+        results_path = Path(args.resume)
+        if not results_path.exists():
+            parser.error(f"no results file at {results_path}")
+        out, stamp = results_path.parent, results_path.name.split("_")[0]
+    else:
+        out, stamp = Path(args.out), datetime.now().strftime("%Y%m%d-%H%M%S")
+        results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
     (out / "traces").mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    results_path = out / f"{stamp}_{'+'.join(kinds)}.jsonl"
     calls_path = out / "tool_calls" / results_path.name  # one line per tool call, for every decision
     calls_path.parent.mkdir(exist_ok=True)
     who = " and ".join(PLAYERS[k].LABEL for k in kinds)
@@ -391,8 +422,11 @@ def main(argv=None) -> None:
             for variant in variants[kind]]
     arms = list(dict.fromkeys(kind + variant_suffix(variant) + model_suffix(model) + effort_suffix(effort)
                               for _, _, kind, variant, model, effort in jobs))
-    started = time.perf_counter()
     records = []
+    if args.resume:
+        records, jobs = resume(results_path, calls_path, jobs, lambda job: job[2] + variant_suffix(job[3])
+                               + model_suffix(job[4]) + effort_suffix(job[5]))
+    started = time.perf_counter()
     for done, ((seed, seat, kind, variant, model, effort), (record, player, partner)) in enumerate(
             in_parallel(jobs, args.workers, play), start=1):
         records.append(record)
