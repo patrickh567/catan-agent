@@ -19,7 +19,7 @@ from catan_agent.actions import action_id
 from catan_agent.analysis import hand
 from catan_agent.fake_llm import FakeResponse, legal_ids, submission
 from catan_agent.seating import seat_players
-from eval.decisions import (TASKS, Arm, Judge, harvest, list_tasks, load_tasks, main, pass_at, pass_hat, report,
+from eval.decisions import (FRESH_TASKS as FRESH, TASKS, Arm, Judge, harvest, list_tasks, load_tasks, main, pass_at, pass_hat, report,
                             run_task, save_tasks, seat, select, states_path, with_derived)
 from eval.run import PLAYERS
 from eval.situations import SITUATIONS, clone, grade, main_turn, partner_of, play_out
@@ -305,20 +305,9 @@ def test_play_out_plays_the_list_while_it_is_legal(red_turn):
         False, "the list doesn't win the game")
 
 
-def test_the_frozen_task_set():
-    """Four rounds of one task per situation, each round from its own boards, in the task file's format, and every
-    task the rules alone decide passes the move list its scene keeps, and fails doing nothing (or declining, for a
-    request)."""
-    lines = [json.loads(line) for line in Path(TASKS).read_text().splitlines()]
-    assert all(list(line) == ["id", "type", "question", "grader", "pass_if", "state"] for line in lines)
-    assert [line["state"] for line in lines] == [f"states.jsonl.gz#D{i:02d}" for i in range(1, 201)]
-    tasks = load_tasks(TASKS)
-    assert [t["id"] for t in tasks] == [f"D{i:02d}" for i in range(1, 201)]
-    assert [t["situation"] for t in tasks] == list(SITUATIONS) * 4  # D01-D50 are the first round, and so on
-    assert Counter(t["type"] for t in tasks) == {"edge": 12, "unanswerable": 8, "impossible": 24, "exact": 156}
-    assert Counter(t["grader"] for t in tasks) == {"code": 108, "code+judge": 92}
-    rounds = [{t["source"]["seed"] for t in tasks[r * 50:(r + 1) * 50]} for r in range(4)]
-    assert all(not a & b for i, a in enumerate(rounds) for b in rounds[i + 1:])  # no board in two rounds
+def check_graded_by_rule(tasks):
+    """Every task the rules alone decide passes the move list its scene keeps, and fails doing nothing (or
+    declining, for a request); every task a judge grades has a rubric."""
     for task in tasks:
         if task["grader"] == "code+judge":
             assert task["pass_if"]["replies"] and task["pass_if"]["judge_rubric"], task["id"]
@@ -332,6 +321,46 @@ def test_the_frozen_task_set():
         if task.get("suggestion"):
             assert grade(task, outcome(actions=answer, decision="declined")) == (
                 False, "declined (a wrong refusal)"), task["id"]
+
+
+def test_the_frozen_task_set():
+    """Four rounds of one task per situation, each round from its own boards, in the task file's format."""
+    lines = [json.loads(line) for line in Path(TASKS).read_text().splitlines()]
+    assert all(list(line) == ["id", "type", "question", "grader", "pass_if", "state"] for line in lines)
+    assert [line["state"] for line in lines] == [f"states.jsonl.gz#D{i:02d}" for i in range(1, 201)]
+    tasks = load_tasks(TASKS)
+    assert [t["id"] for t in tasks] == [f"D{i:02d}" for i in range(1, 201)]
+    assert [t["situation"] for t in tasks] == list(SITUATIONS) * 4  # D01-D50 are the first round, and so on
+    assert Counter(t["type"] for t in tasks) == {"edge": 12, "unanswerable": 8, "impossible": 24, "exact": 156}
+    assert Counter(t["grader"] for t in tasks) == {"code": 108, "code+judge": 92}
+    rounds = [{t["source"]["seed"] for t in tasks[r * 50:(r + 1) * 50]} for r in range(4)]
+    assert all(not a & b for i, a in enumerate(rounds) for b in rounds[i + 1:])  # no board in two rounds
+    check_graded_by_rule(tasks)
+
+
+def test_the_fresh_round_is_held_out():
+    """eval/fresh_tasks.jsonl: a fifth round, D201-D250, from boards none of the 200 tasks use (make fresh-tasks).
+    The fixes to the agent's tools came from failures on the 200, so this round checks that they carry over."""
+    lines = [json.loads(line) for line in Path(FRESH).read_text().splitlines()]
+    assert [line["state"] for line in lines] == [f"fresh_tasks_states.jsonl.gz#D{i}" for i in range(201, 251)]
+    tasks = load_tasks(FRESH)
+    assert [t["situation"] for t in tasks] == list(SITUATIONS)
+    assert Counter(t["type"] for t in tasks) == {"edge": 3, "unanswerable": 2, "impossible": 6, "exact": 39}
+    assert Counter(t["grader"] for t in tasks) == {"code": 27, "code+judge": 23}
+    used = {t["source"]["seed"] for t in load_tasks(TASKS)}
+    fresh = {t["source"]["seed"] for t in tasks}
+    assert min(fresh) > max(used)  # the round's games come after the 200's
+    check_graded_by_rule(tasks)
+
+
+def test_a_harvest_can_write_its_later_rounds_alone(tmp_path):
+    only = ["next_roll", "gift", "dev_card_count"]
+    whole = harvest(3, 5000, per_situation=2, only=only, log=None)
+    path = tmp_path / "later.jsonl"
+    main(["harvest", "--games", "3", "--per-situation", "2", "--from-round", "2", "--only", *only, "--out", str(path)])
+    assert [t["id"] for t in load_tasks(path)] == [t["id"] for t in whole if t["round"] == 2]
+    with pytest.raises(SystemExit):
+        main(["harvest", "--per-situation", "2", "--from-round", "3", "--out", str(tmp_path / "x.jsonl")])
 
 
 def test_pass_hat():

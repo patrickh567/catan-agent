@@ -30,7 +30,7 @@ PLAYERS = baseline
 RUNS = 3
 ARGS =
 
-.PHONY: viewer stop calls models check-models decisions tasks
+.PHONY: viewer stop calls models check-models decisions tasks fresh-tasks
 
 viewer: stop
 	$(PYTHON) -m catan_agent.viewer --host $(HOST) --port $(PORT) --open
@@ -62,3 +62,6 @@ decisions:
 
 tasks:
 	PYTHONHASHSEED=0 $(PYTHON) -m eval.decisions harvest --force $(ARGS)
+
+fresh-tasks:  # a fifth round from new boards, D201-D250, held out from the tool fixes
+	PYTHONHASHSEED=0 $(PYTHON) -m eval.decisions harvest --force --per-situation 5 --from-round 5 --out eval/fresh_tasks.jsonl $(ARGS)

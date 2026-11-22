@@ -168,6 +168,8 @@ python -m eval.decisions run --player baseline agent --effort low medium high   
 python -m eval.decisions run --fake --runs 2                      # the offline stand-in model and judge
 python -m eval.decisions report results/decisions/<time>_baseline+agent.jsonl
 make tasks                                                               # collect the same task set again (free)
+python -m eval.decisions run eval/fresh_tasks.jsonl --player baseline agent   # a held-out round from new boards
+make fresh-tasks                                                         # collect that round again (free)
 ```
 
 - **The 200 tasks**, 4 for each of 50 situations, fall into four categories:
@@ -296,6 +298,7 @@ COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an
 | `eval/calls.py` | The page that shows a run's tool calls, turn by turn |
 | `eval/tasks.jsonl` | The 200 decision tasks: what each asks and how it's graded |
 | `eval/states.jsonl.gz` | Their scenes: the positions, who decides, any team plan, and a move list known to pass |
+| `eval/fresh_tasks.jsonl`, `fresh_tasks_states.jsonl.gz` | A held-out fifth round, D201–D250, from boards the 200 don't use: the fixes to the agent's tools came from failures on the 200, and this round checks that they carry over |
 | `eval/RESULTS.md` | The decision-task results, with one failure explained |
 | `pod/pod_up.sh`, `pod_run.sh`, `pod_down.sh` | RunPod: create a GPU or CPU pod, run a command on it with its secrets, terminate it |
 | `pod/pod_send.sh`, `pod_job.sh` | Send the repo and `.env` to a pod and run a job there: set up, test, run, push the results |

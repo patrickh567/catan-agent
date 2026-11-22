@@ -58,6 +58,7 @@ from .run import (BOTS, FLAGS, PARTNER_COLOR, PLAYERS, SWITCH, TEAM_OPPONENT_COL
 from .situations import CATEGORIES, SITUATIONS, TYPES, grade, partner_of
 
 TASKS = "eval/tasks.jsonl"
+FRESH_TASKS = "eval/fresh_tasks.jsonl"  # a held-out fifth round, D201-D250, from new boards (make fresh-tasks)
 JUDGE = "gpt-5.6-terra"  # stronger than the default player model, and the same for every arm
 FAKE_JUDGE = "offline stand-in"
 
@@ -181,6 +182,8 @@ def harvest(games: int, seed: int, per_situation: int, opponents=("W", "F"), tea
         if log:
             log(f"Round {number} of {per_situation}: {len(found)} tasks from {played} games (seeds {seed} to "
                 f"{seed + played - 1})")
+        for task in found:
+            task["round"] = number  # for --from-round; not saved
         tasks += sorted(found, key=lambda t: order.index(t["situation"]))
         seed += played
     for number, task in enumerate(tasks, start=1):
@@ -659,6 +662,9 @@ def main(argv=None) -> None:
     h.add_argument("--per-situation", type=int, default=4,
                    help="tasks to keep per situation, one per round (default 4: 200 tasks). Fewer rounds keep the "
                         "first tasks of the set: 1 gives D01-D50")
+    h.add_argument("--from-round", type=int, default=1, metavar="N",
+                   help="write only round N and later, numbered as in the whole set: --per-situation 5 "
+                        "--from-round 5 gives D201-D250 alone, a held-out round from new boards (make fresh-tasks)")
     h.add_argument("--per-game", type=int, default=2, help="tasks to keep per game at most, so the tasks come from "
                                                            "many boards (default 2)")
     h.add_argument("--opponents", default="W,F", help="the two opponent bots (default W,F, as in 2 vs 2 runs)")
@@ -672,7 +678,8 @@ def main(argv=None) -> None:
     li.add_argument("tasks", nargs="?", default=TASKS)
 
     r = sub.add_parser("run", help="run the tasks with LLM players")
-    r.add_argument("tasks", nargs="?", default=TASKS)
+    r.add_argument("tasks", nargs="?", default=TASKS,
+                   help=f"the task file (default {TASKS}; {FRESH_TASKS} is a held-out round from new boards)")
     r.add_argument("--player", nargs="+", choices=PLAYERS, default=["baseline"])
     r.add_argument("--model", nargs="+", default=[MODELS[0]], help=f"one or more (default {MODELS[0]})")
     r.add_argument("--effort", nargs="+", default=["low"],
@@ -711,13 +718,16 @@ def main(argv=None) -> None:
         if len(opponents) != 2 or any(code not in BOTS for code in opponents):
             parser.error("--opponents needs two of W, F, R, e.g. W,F")
         started = time.perf_counter()
+        if not 1 <= args.from_round <= args.per_situation:
+            parser.error("--from-round must be between 1 and --per-situation")
         tasks = harvest(args.games, args.seed, args.per_situation, opponents, args.team_bot, args.only,
                         per_game=args.per_game)
+        tasks = [t for t in tasks if t["round"] >= args.from_round]
         save_tasks(tasks, out)
-        found = Counter(t["situation"] for t in tasks)
-        short = [f"{name} {found[name]}" for name in (args.only or SITUATIONS) if found[name] < args.per_situation]
+        found, wanted = Counter(t["situation"] for t in tasks), args.per_situation - args.from_round + 1
+        short = [f"{name} {found[name]}" for name in (args.only or SITUATIONS) if found[name] < wanted]
         print(f"{len(tasks)} tasks in {time.perf_counter() - started:.0f}s, written to {out} and {states_path(out)}"
-              + (f"\nFewer than {args.per_situation}: {', '.join(short)} (play more games with --games)"
+              + (f"\nFewer than {wanted}: {', '.join(short)} (play more games with --games)"
                  if short else ""))
         print(f"See them with: python -m eval.decisions list {out}")
         if sys.flags.hash_randomization:
