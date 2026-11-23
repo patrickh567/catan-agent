@@ -94,13 +94,19 @@ def red_turn() -> Game:
 
 
 def test_saved_positions_load_back_with_the_same_choices():
+    # The same moves, though not always in the original game's order: Catanatron lists roads from sets on the
+    # board, and a board rebuilt from its saved form can hold them differently (rarely, in positions the unseeded
+    # bots happen to reach; it once failed a pod run that way). A task only ever plays the loaded position, and
+    # loading it again gives the same order every time.
     game = position(1, lambda g: g.state.num_turns >= 3)
     for _ in range(200):
         if game.winning_color() is not None:
             break
-        copy = clone(game)
+        copy, again = clone(game), clone(game)
         assert copy.state.colors == game.state.colors
-        assert [action_id(copy, a) for a in copy.playable_actions] == [action_id(game, a) for a in game.playable_actions]
+        loaded = [action_id(copy, a) for a in copy.playable_actions]
+        assert sorted(loaded) == sorted(action_id(game, a) for a in game.playable_actions)
+        assert [action_id(again, a) for a in again.playable_actions] == loaded
         game.play_tick()
 
 
