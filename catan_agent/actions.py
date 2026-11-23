@@ -11,7 +11,7 @@ import re
 from catanatron.models.enums import RESOURCES, Action, ActionType
 from catanatron.state_functions import player_num_resource_cards
 
-from .boardinfo import edge, node_summary, pips, tile_label
+from .boardinfo import TILE_ID, edge, node_summary, pips, tile_label, tile_name
 
 NAMES = {r: r.lower() for r in RESOURCES}  # "WOOD" -> "wood"
 RESOURCE_OF = {name: r for r, name in NAMES.items()}  # "wood" -> "WOOD"
@@ -21,7 +21,7 @@ ID_PATTERN = re.compile(
     "roll|end_turn|buy_dev_card|play_knight|play_road_building"
     r"|settlement@\d+|city@\d+|road@\d+-\d+"
     rf"|play_monopoly:{_R}|play_year_of_plenty:{_R}(\+{_R})?"
-    r"|robber@tile\d+(:steal_(red|blue|white|orange))?"
+    r"|robber@[A-S](:steal_(red|blue|white|orange))?"  # tiles by letter, as on the board
     rf"|discard:{_R}|trade:[234]{_R}>{_R}"
     # Trades between partners in 2 vs 2 games
     rf"|offer:{_CARDS}>{_CARDS}|accept_trade|reject_trade|cancel_trade|confirm_trade:(red|blue|white|orange)"
@@ -85,7 +85,7 @@ def action_id(game, action: Action) -> str:
     if t == ActionType.MOVE_ROBBER:
         coordinate, victim = v[0], v[1]
         tile = game.state.board.map.land_tiles[coordinate]
-        return f"robber@tile{tile.id}" + (f":steal_{victim.value.lower()}" if victim else "")
+        return f"robber@{tile_name(tile)}" + (f":steal_{victim.value.lower()}" if victim else "")
     if t == ActionType.DISCARD_RESOURCE:
         return f"discard:{NAMES[v]}"
     if t == ActionType.PLAY_MONOPOLY:
@@ -100,11 +100,14 @@ def action_id(game, action: Action) -> str:
 
 
 def normalize(raw) -> str:
-    """Forgive case, spaces, road direction and card order: ' Road@13-12 ' -> 'road@12-13'."""
+    """Forgive case, spaces, road direction and card order: ' Road@13-12 ' -> 'road@12-13',
+    'robber@tile e' -> 'robber@E'."""
     text = re.sub(r"\s+", "", str(raw)).lower()
     if m := re.fullmatch(r"road@(\d+)-(\d+)", text):
         a, b = edge(int(m[1]), int(m[2]))
         return f"road@{a}-{b}"
+    if m := re.fullmatch(r"robber@(?:tile)?([a-s])(:steal_\w+)?", text):
+        return f"robber@{m[1].upper()}{m[2] or ''}"
     if m := re.fullmatch(r"play_year_of_plenty:(\w+)\+(\w+)", text):
         if m[1] in RESOURCE_OF and m[2] in RESOURCE_OF:
             a, b = sorted((m[1], m[2]), key=lambda r: RESOURCES.index(RESOURCE_OF[r]))
@@ -137,7 +140,7 @@ def parse_id(aid: str):
         return "road", (int(a), int(b))
     if head == "robber":
         tile, _, steal = rest.partition(":steal_")
-        return "robber", (int(tile.removeprefix("tile")), steal.upper() or None)
+        return "robber", (TILE_ID[tile], steal.upper() or None)
     if head == "discard":
         return "discard", RESOURCE_OF[rest]
     if head == "play_monopoly":
@@ -186,7 +189,7 @@ def describe(game, color, action: Action, partner=None) -> str:
         coordinate, victim = v[0], v[1]
         tile = catan_map.land_tiles[coordinate]
         hits = sorted(f"{who(b[0])} ({b[1].lower()})" for n in tile.nodes.values() if (b := board.buildings.get(n)))
-        text = f"robber to tile{tile.id} ({tile_label(tile)}"
+        text = f"robber to tile {tile_name(tile)} ({tile_label(tile)}"
         text += f", {pips(tile.number)} pips)" if tile.number else ")"
         text += "; blocks " + ", ".join(hits) if hits else "; blocks nobody"
         if victim:

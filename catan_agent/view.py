@@ -30,7 +30,7 @@ from catanatron.state_functions import (
 
 from .actions import action_id, cards_text, describe
 from .analysis import COSTS, NAMES, hand, production, trade_rates
-from .boardinfo import edge, node_pips, node_summary, pips, tile_label
+from .boardinfo import TILE_ROWS, edge, node_pips, node_summary, pips, tile_label, tile_name
 
 
 def decision_point(game, color) -> tuple:
@@ -55,10 +55,14 @@ def static_board_text(game, board_analysis: bool = False) -> str:
     pips are printed on its number token; a spot's pip total, a sum, is board analysis."""
     board = game.state.board
     catan_map = board.map
-    tiles = sorted(catan_map.land_tiles.values(), key=lambda t: t.id)
-    labels = [f"tile{t.id} {tile_label(t)}" + (f" ({pips(t.number)} pips)" if t.number else "") for t in tiles]
-    lines = ["BOARD (fixed for the whole game). Pips: how many of the 36 dice outcomes roll a number.", "Tiles:"]
-    lines += ["  " + "; ".join(labels[i:i + 5]) for i in range(0, len(labels), 5)]
+    tiles = sorted(catan_map.land_tiles.values(), key=tile_name)
+    labels = [f"{tile_name(t)} {tile_label(t)}" + (f" ({pips(t.number)} pips)" if t.number else "") for t in tiles]
+    lines = ["BOARD (fixed for the whole game). Pips: how many of the 36 dice outcomes roll a number.",
+             f"Tiles, lettered as on the board ({TILE_ROWS}):"]
+    rows = [3, 4, 5, 4, 3]
+    for i, n in enumerate(rows):
+        start = sum(rows[:i])
+        lines.append("  " + "; ".join(labels[start:start + n]))
     total = "total pips, " if board_analysis else ""
     lines.append(f"Spots (spot: tiles around it, {total}port; neighbours = spots one road away):")
     for n in sorted(catan_map.land_nodes):
@@ -76,6 +80,21 @@ def _tag(c, color, partner) -> str:
     return " (you)" if c == color else " (your partner)" if c == partner else ""
 
 
+def dev_cards(game, color) -> list[str]:
+    """`color`'s development cards in hand, e.g. "knight 1 (playable now)". Hidden from the other players."""
+    state = game.state
+    key = player_key(state, color)
+    cards = []
+    for card in DEVELOPMENT_CARDS:
+        n = state.player_state[f"{key}_{card}_IN_HAND"]
+        if n and card == "VICTORY_POINT":
+            cards.append(f"victory_point {n} (counted automatically)")
+        elif n:
+            playable = "playable now" if player_can_play_dev(state, color, card) else "not playable this turn"
+            cards.append(f"{card.lower()} {n} ({playable})")
+    return cards
+
+
 def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan",
                 partner_hand: dict | None = None, plan_block: str | None = None, board_analysis: bool = False) -> str:
     """The game as `color` sees it. With open hands (2 vs 2), `partner_hand` is the partner's resource
@@ -90,7 +109,7 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
     army_holder, army_size = get_largest_army(state)
     lines = [
         f"GAME STATE: turn {state.num_turns + 1}; you are {color.value}. Seat order: {seats}.",
-        f"Robber on tile{robber.id} ({tile_label(robber)}). Bank: {bank}. "
+        f"Robber on tile {tile_name(robber)} ({tile_label(robber)}). Bank: {bank}. "
         f"Development cards left in the deck: {len(state.development_listdeck)}.",
         "Longest road (2 VP, needs 5+): "
         + (f"{road_holder.value} ({board.road_length})" if road_holder else "nobody")
@@ -116,16 +135,8 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
             f"cities: {_ids(get_player_buildings(state, c, CITY))}; "
             f"roads: {' '.join(f'{a}-{b}' for a, b in roads) or 'none'}")
 
-    me = player_key(state, color)
     h = hand(game, color)
-    cards = []
-    for card in DEVELOPMENT_CARDS:
-        n = state.player_state[f"{me}_{card}_IN_HAND"]
-        if n and card == "VICTORY_POINT":
-            cards.append(f"victory_point {n} (counted automatically)")
-        elif n:
-            playable = "playable now" if player_can_play_dev(state, color, card) else "not playable this turn"
-            cards.append(f"{card.lower()} {n} ({playable})")
+    cards = dev_cards(game, color)
     lines += [
         "",
         "Your hand: " + ", ".join(f"{r} {n}" for r, n in h.items()) + f" ({sum(h.values())} cards)",
@@ -180,7 +191,8 @@ def event_text(record, land_tiles, viewer=None, reveal: bool = False, colors=Non
         return f"{who} bought a development card" + (f" ({result.lower()})" if shown else "")
     if t == ActionType.MOVE_ROBBER:
         coordinate, victim = v[0], v[1]
-        text = f"{who} moved the robber to tile{land_tiles[coordinate].id}"
+        tile = land_tiles[coordinate]
+        text = f"{who} moved the robber to tile {tile_name(tile)} ({tile_label(tile)})"
         if victim:
             text += f" and stole from {'you' if victim == viewer else victim.value}"
             if result and (reveal or viewer in (action.color, victim)):
@@ -283,7 +295,7 @@ def decision_text(game, color, playable_actions, note: str = "", partner=None, o
                 "cards, one discard:<resource> id per card.")
     elif kind == "pre_roll":
         task = ("Before rolling you may play one development card, or just roll, "
-                "e.g. [\"play_knight\", \"robber@tile5:steal_blue\", \"roll\"] or [\"roll\"].")
+                "e.g. [\"play_knight\", \"robber@E:steal_blue\", \"roll\"] or [\"roll\"].")
     elif kind == "turn":
         rolled = _last_roll(state, color)
         if state.current_prompt == ActionPrompt.MOVE_ROBBER:

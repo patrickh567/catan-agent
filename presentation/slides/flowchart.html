@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Design: how it works</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="flowchart.css">
+</head>
+<body>
+<div class="flow">
+  <div class="rule"></div>
+  <h2>How it works</h2>
+
+  <div class="region" data-step="1"></div>
+  <div class="region-label" data-step="1">WHITE &middot; YOUR LLM TEAMMATE</div>
+
+  <svg class="arrows" viewBox="0 0 1920 1080" aria-hidden="true">
+    <defs>
+      <marker id="head" viewBox="0 0 20 20" refX="10" refY="10" markerWidth="24" markerHeight="24"
+              markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M2,2 L19,10 L2,18 z" style="fill: var(--ink); stroke: none"/>
+      </marker>
+      <marker id="head-red" viewBox="0 0 20 20" refX="10" refY="10" markerWidth="26" markerHeight="26"
+              markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M2,2 L19,10 L2,18 z" style="fill: var(--accent); stroke: none"/>
+      </marker>
+    </defs>
+    <path data-step="1" d="M360 345 H590" marker-end="url(#head)"/>
+    <path data-step="1" d="M760 490 V600 H360" marker-end="url(#head)"/>
+    <path data-step="2" d="M960 385 H1010" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="2" d="M925 490 V605 H1010" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1440 385 H1390" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1490 490 V605 H1390" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1740 490 V870" marker-end="url(#head)"/>
+    <path data-step="3" class="confirm" d="M215 690 V945 H550" marker-end="url(#head-red)"/>
+    <path data-step="4" class="state" d="M1610 870 V712" marker-end="url(#head)"/>
+  </svg>
+
+  <div class="box you" data-step="1">
+    <div class="name">You</div>
+    <div class="what">a person playing Red: you chat, read the board, and press <b>Confirm</b></div>
+  </div>
+  <div class="label to-white" data-step="1"><b>message</b></div>
+  <div class="label to-you">
+    <div data-step="1"><b>reply</b></div>
+    <div data-step="2">board marks</div>
+    <div data-step="3">Confirm card</div>
+  </div>
+
+  <div class="box chat" data-step="1">
+    <div class="name">Chat partner</div>
+    <div class="what">answers you right away and suggests moves</div>
+  </div>
+  <div class="box tools" data-step="2">
+    <div class="name">Tools</div>
+    <div class="what">resources &middot; expansion<br>threats &middot; board marks</div>
+  </div>
+  <div class="box plan" data-step="2">
+    <div class="name">Team plan</div>
+    <div class="what">strategy, next moves, needs; you both read it</div>
+  </div>
+  <div class="box turn" data-step="3">
+    <div class="name">Its own turn</div>
+    <div class="what">analyze, then submit moves</div>
+  </div>
+  <div class="box checks" data-step="4">
+    <div class="name">Code checks</div>
+    <div class="what">every reply, before you read it</div>
+  </div>
+
+  <div class="frame" data-step="4"></div>
+  <div class="sees" data-step="4">
+    <div class="name">WHAT WHITE CAN SEE</div>
+    <div class="what">the public board, its own cards, and yours if you share them</div>
+  </div>
+  <div class="label state-label" data-step="4"><b>game<br>state</b></div>
+
+  <div class="label red press" data-step="3">you press<br><b>Confirm</b></div>
+  <div class="label moves" data-step="3"><b>its<br>moves</b></div>
+
+  <div class="box engine" data-step="3">
+    <div class="name">Catanatron game engine</div>
+    <div class="what">the real game: dice, rules, and only legal moves are played</div>
+  </div>
+</div>
+<script>
+  // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished flowchart.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity) el.classList.add("past");
+  }
+</script>
+</body>
+</html>

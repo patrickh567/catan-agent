@@ -1,0 +1,38 @@
+/* The problem slide (problem.html): the title across the top, three points on the left, and on the right what
+   one game leaves you with, today and with an agent teammate. Builds up in steps (?step=1..3, or all). */
+
+.slide.problem { flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+                 padding: 72px 128px; }
+.problem h2 { margin-bottom: 48px; }
+.problem .body { display: flex; align-items: center; gap: 64px; }
+.problem .points { flex: 1 1 0; min-width: 0; }
+.problem .points li { margin-bottom: 40px; }
+.problem .points li:last-child { margin-bottom: 0; }
+.problem .points span { font-size: 32px; line-height: 1.3; }
+.problem .points b { color: var(--ink); }
+.problem .source { margin-top: 48px; font-size: 22px; color: var(--muted); }
+
+.take {
+  flex: 0 0 820px;
+  box-sizing: border-box;
+  padding: 32px 36px 36px;
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: 0 10px 32px rgba(29, 39, 51, 0.12);
+}
+.take .title { margin-bottom: 20px; font-size: 24px; font-weight: 900; letter-spacing: 2px;
+               text-transform: uppercase; color: var(--muted); }
+.take .grid { display: grid; grid-template-columns: 5fr 6fr; }
+.take .head { padding: 14px 22px; font-size: 26px; font-weight: 900; color: var(--muted); }
+.take .cell { display: flex; gap: 14px; padding: 22px 22px; border-top: 2px solid var(--rule);
+              font-size: 29px; line-height: 1.3; color: var(--muted); }
+.take .cell i { flex: 0 0 auto; font-style: normal; font-weight: 900; color: #b0b6bc; }
+.take .agent { background: var(--ink); color: var(--paper); }
+.take .head.agent { border-radius: 16px 16px 0 0; color: #a3e635; }
+.take .cell.agent { border-top-color: rgba(246, 243, 236, 0.14); }
+.take .cell.agent i { color: #a3e635; }
+.take .cell.agent.last { border-radius: 0 0 16px 16px; }
+
+/* Steps: what's coming is hidden; with ?step=N, earlier steps fade so the new part stands out. */
+.future { opacity: 0; }
+.past { opacity: 0.45; }

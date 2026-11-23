@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Playing with White</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="chat.css">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<!-- The board is a real position (presentation/demo_board.py: seeded bot game, turn 70) with the marks drawn by
+     the app's own code. The chat is a mock of the app's chat panel; its text matches that position.
+     Builds up in three steps (?step=1..3, or all), narrated by demo.md. -->
+<div class="demo">
+  <div class="board">
+    <div class="stack">
+      <img class="keep" src="demo-board.svg" alt="Catan board with White's marks for Red">
+      <img class="keep" data-step="3" src="demo-board-mate.svg" alt="The same board with White's own spot marked too">
+    </div>
+    <div class="key">
+      <span class="keep" data-step="1"><i class="lime">1</i>proposed for you</span>
+      <span class="keep" data-step="1"><i class="cyan"></i>pointed out</span>
+      <span class="keep" data-step="3"><i class="mate">W</i>White's own plan</span>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="rule"></div>
+    <h2>Playing with White</h2>
+
+    <div class="chat">
+      <div class="plan" data-step="2">&#9873; Plan: claim the ore spots, then build cities <span class="caret">&#9662;</span></div>
+
+      <div class="you" data-step="1"><span class="text">What should I do this turn?</span></div>
+
+      <div class="partner" data-step="1">
+        <div class="head"><span class="chip white">White &middot; your partner</span></div>
+        Build a road toward the open spot on <b>11 ore, 6 wood, 5 wheat</b>: the best spot left.
+        Settle there next turn, once you have the cards.
+        <div class="onboard">Marked on the board</div>
+        <div class="tools">expansion &middot; resources &middot; propose_moves</div>
+      </div>
+
+      <div class="proposal" data-step="2">
+        <div class="head"><span class="label">PROPOSED MOVES</span><span class="chip red">For your seat (Red)</span></div>
+        <div class="step">1. <b>road@3-4</b> <span class="muted">reaches open spot 4</span></div>
+        <div class="buttons">
+          <span class="button confirm">&#10003; CONFIRM</span><span class="button reject">&#10007; REJECT</span>
+          <span class="muted">Nothing is played until you confirm.</span>
+        </div>
+      </div>
+
+      <div class="you" data-step="3"><span class="text">What are you going for?</span></div>
+
+      <div class="partner" data-step="3">
+        <div class="head"><span class="chip white">White &middot; your partner</span></div>
+        The <b>10 ore, 8 ore, 3 wood</b> spot: ore for our cities, and out of your way.
+        <div class="onboard">Marked on the board</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  // ?step=N shows steps 1..N, fading the earlier ones (not the board or its key); no step (or step=all) shows the
+  // finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>

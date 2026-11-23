@@ -1,0 +1,95 @@
+/* The design flowchart: one slide that builds up in steps (?step=1..4, or all). Uses style.css's colors. */
+
+body { font-family: "Lato", "Segoe UI", "DejaVu Sans", sans-serif; }
+
+.flow { position: relative; width: 1920px; height: 1080px; }
+.flow > * { position: absolute; box-sizing: border-box; }
+
+.flow .rule { left: 80px; top: 60px; margin: 0; }
+.flow h2 { left: 80px; top: 84px; margin: 0; font-size: 72px; }
+
+/* White's side of the table: everything the LLM teammate does. */
+.region {
+  left: 560px; top: 220px; width: 1280px; height: 480px;
+  border: 3px solid var(--rule);
+  border-radius: 36px;
+  background: #ede7da;
+}
+.region-label {
+  left: 600px; top: 236px;
+  font-size: 26px; font-weight: 900; letter-spacing: 3px; color: var(--muted);
+  z-index: 2;
+}
+
+svg.arrows { left: 0; top: 0; width: 1920px; height: 1080px; z-index: 1; overflow: visible; }
+.arrows path { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linejoin: round; }
+.arrows .confirm { stroke: var(--accent); stroke-width: 6; }
+.arrows .state { stroke-dasharray: 14 10; }
+
+.box {
+  padding: 20px 26px;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: 0 8px 26px rgba(29, 39, 51, 0.14);
+  z-index: 2;
+}
+.box .name { font-size: 40px; font-weight: 900; line-height: 1.1; }
+.box .what { margin-top: 8px; font-size: 27px; line-height: 1.3; color: var(--muted); }
+
+.you { left: 80px; top: 290px; width: 270px; height: 390px; border-left: 14px solid var(--accent); }
+.you .name { font-size: 56px; }
+.you .what { margin-top: 14px; font-size: 30px; }
+.you .what b { color: var(--accent); }
+
+.chat  { left: 600px;  top: 290px; width: 350px; height: 190px; }
+.tools { left: 1020px; top: 290px; width: 360px; height: 190px; }
+.turn  { left: 1450px; top: 290px; width: 350px; height: 190px; }
+.plan  { left: 1020px; top: 530px; width: 360px; height: 150px; }
+
+.checks {
+  left: 600px; top: 530px; width: 300px; height: 150px;
+  padding: 16px 22px;
+  border: 4px dashed var(--accent);
+  box-shadow: none;
+}
+.checks .name { font-size: 34px; color: var(--accent); }
+.checks .what { margin-top: 6px; }
+
+/* The information boundary: White works only from what crosses this frame. */
+.frame {
+  left: 560px; top: 220px; width: 1280px; height: 480px;
+  border: 4px dashed var(--accent);
+  border-radius: 36px;
+  z-index: 2;
+}
+.sees {
+  left: 600px; top: 698px; width: 880px; height: 112px;
+  padding: 12px 26px;
+  border: 4px dashed var(--accent);
+  border-top: none;
+  border-radius: 0 0 18px 18px;
+  background: var(--paper);
+  z-index: 2;
+}
+.sees .name { font-size: 26px; font-weight: 900; letter-spacing: 3px; color: var(--accent); }
+.sees .what { margin-top: 6px; font-size: 29px; line-height: 1.25; }
+
+.engine {
+  left: 560px; top: 880px; width: 1280px; height: 130px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.engine .what { color: #c9cfd6; }
+
+.label { font-size: 27px; line-height: 1.3; color: var(--muted); z-index: 2; }
+.label b { color: var(--ink); }
+.label.red b { color: var(--accent); }
+.to-white  { left: 372px; top: 298px; }
+.to-you    { left: 372px; top: 608px; }
+.press     { left: 236px; top: 760px; }
+.state-label { left: 1626px; top: 730px; }
+.moves     { left: 1756px; top: 760px; }
+
+/* Steps: what's coming is hidden; with ?step=N, earlier steps fade so the new part stands out. */
+.future { opacity: 0; }
+.past { opacity: 0.45; }

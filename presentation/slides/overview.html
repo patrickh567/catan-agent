@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How Catan works</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="overview.css">
+</head>
+<body>
+<!-- Context for an audience that doesn't know Catan, before the problem slide: the board, a turn, how you win, and
+     our 2 vs 2 version. Builds up in four steps (?step=1..4, or all), narrated by overview.md. -->
+<div class="slide overview">
+  <div class="board-column">
+    <img class="board" src="overview-board.svg" alt="A Catan board partway through a game">
+    <div class="caption">A real game from our tests, partway through</div>
+  </div>
+
+  <div class="text">
+    <div class="rule"></div>
+    <h2>How Catan works</h2>
+    <ul class="points">
+      <li data-step="1">
+        <div class="number">1</div>
+        <div><strong>Tiles make resources</strong>
+          <span>Each turn the dice pick which tiles pay out, to whoever has built next to them.</span>
+          <div class="resources">
+            <em class="wood">wood</em><em class="brick">brick</em><em class="sheep">sheep</em><em
+              class="wheat">wheat</em><em class="ore">ore</em>
+          </div></div>
+      </li>
+      <li data-step="2">
+        <div class="number">2</div>
+        <div><strong>Trade for what you're missing</strong>
+          <span>Nobody makes everything, so players talk and swap cards.</span></div>
+      </li>
+      <li data-step="3">
+        <div class="number">3</div>
+        <div><strong>Build to score</strong>
+          <span>Settlements and cities are points. First to 10 wins.</span></div>
+      </li>
+      <li data-step="4">
+        <div class="number">4</div>
+        <div><strong>Our version: 2 vs 2</strong>
+          <span>You and White, an AI teammate, against two bots.</span>
+          <div class="seats">
+            <em class="red">You</em><em class="white">White</em><b>vs</b><em class="blue">bot</em><em
+              class="orange">bot</em>
+          </div></div>
+      </li>
+    </ul>
+  </div>
+</div>
+<script>
+  // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>

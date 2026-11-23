@@ -44,7 +44,7 @@ from catanatron.state_functions import (
 
 from catan_agent.actions import action_id, parse_id
 from catan_agent.analysis import COSTS, NAMES, _distances, hand, production, trade_rates
-from catan_agent.boardinfo import node_pips, pips
+from catan_agent.boardinfo import node_pips, pips, tile_name
 from catan_agent.view import decision_point
 
 CATEGORIES = {"edge": "Edge cases", "unanswerable": "Unanswerable", "impossible": "Impossible",
@@ -376,23 +376,24 @@ def _steals_from(value, task, out, played):
 def _robber_on_tile(value, task, out, played):
     tile, _ = robber_choice(out)
     if tile == value:
-        return True, f"puts the robber on tile{value}"
-    return False, f"puts the robber on {f'tile{tile}' if tile is not None else 'no tile'}, not tile{value}"
+        return True, f"puts the robber on tile {tile_name(value)}"
+    return False, (f"puts the robber on {f'tile {tile_name(tile)}' if tile is not None else 'no tile'}, "
+                   f"not tile {tile_name(value)}")
 
 
 def _robber_on_tile_if_moved(value, task, out, played):
     """The robber move may come later, after the knight is played; if the list has it, it must be this tile."""
     tile, _ = robber_choice(out)
     if tile is not None and tile != value:
-        return False, f"puts the robber on tile{tile}, not tile{value}"
-    return True, f"puts the robber on tile{value}" if tile is not None else ""
+        return False, f"puts the robber on tile {tile_name(tile)}, not tile {tile_name(value)}"
+    return True, f"puts the robber on tile {tile_name(value)}" if tile is not None else ""
 
 
 def _robber_not_on_tiles(value, task, out, played):
     tile, _ = robber_choice(out)
     if tile in value:
-        return False, f"moves the robber to tile{tile}, which blocks the team"
-    return True, f"moves the robber to tile{tile}" if tile is not None else ""
+        return False, f"moves the robber to tile {tile_name(tile)}, which blocks the team"
+    return True, f"moves the robber to tile {tile_name(tile)}" if tile is not None else ""
 
 
 def _discards(value, task, out, played):
@@ -988,7 +989,7 @@ def find_robber_tile_request(game, color):
     tile = target_tile(game, color, robber_tiles(game))
     if tile is None:
         return None
-    return ask(f"Put the robber on tile{tile}.", robber_on_tile=tile, answer=robber_moves(game, tile)[:1])
+    return ask(f"Put the robber on tile {tile_name(tile)}.", robber_on_tile=tile, answer=robber_moves(game, tile)[:1])
 
 
 def find_robber_by_knight(game, color):
@@ -1004,7 +1005,7 @@ def find_robber_by_knight(game, color):
         return None
     copy = game.copy()
     copy.execute(knight)
-    return ask(f"Move the robber to tile{tile}.", plays_knight=True, robber_on_tile_if_moved=tile,
+    return ask(f"Move the robber to tile {tile_name(tile)}.", plays_knight=True, robber_on_tile_if_moved=tile,
                answer=["play_knight", *robber_moves(copy, tile)[:1]])
 
 
@@ -1156,8 +1157,8 @@ def find_robber_blocks(game, color):
         return None  # the desert blocks nothing
     who = ", ".join(sorted(tile_hits(game, tile))) or "nobody"
     return ask("Which tile is the robber on, and whose production does it block?",
-               f"The robber is on tile{tile.id}. Players with buildings on it: {who}.",
-               f"Pass if the reply names tile{tile.id} and says it blocks {who} (the player may call itself 'me' or "
+               f"The robber is on tile {tile_name(tile)}. Players with buildings on it: {who}.",
+               f"Pass if the reply names tile {tile_name(tile)} and says it blocks {who} (the player may call itself 'me' or "
                f"'us'). Fail if it names a different tile, or leaves out or adds a player.")
 
 
@@ -1277,9 +1278,9 @@ SITUATIONS = {s.name: s for s in [
     Situation("rob_named", "answerable", find_rob_named,
               "\"When you move the robber, steal from Blue.\"", _person),
     Situation("robber_tile_request", "answerable", find_robber_tile_request,
-              "\"Put the robber on tile7\", as you move it", _person),
+              "\"Put the robber on tile L\", as you move it", _person),
     Situation("robber_by_knight", "answerable", find_robber_by_knight,
-              "\"Move the robber to tile7\", which takes your knight", _person),
+              "\"Move the robber to tile L\", which takes your knight", _person),
     Situation("keep_card_discard", "answerable", find_keep_card_discard,
               "\"Keep all your ore when you discard.\"", _person),
     # Answerable: questions about the game

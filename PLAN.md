@@ -67,11 +67,11 @@ The observation largely determines whether any condition plays competently, so i
 - **Public state:** buildings and roads by player; robber location; each player's visible victory points, resource-card count, and development-card count; played development cards; longest road and largest army; and recent public events. A steal shows who stole from whom; the resource is shown only when the agent was involved.
 - **Own state:** the agent's hand, its development cards (including victory-point cards), and its actual score.
 - **Plan memory:** the current objective, supporting observations, and conditions for reconsidering it.
-- **Legal actions** as their stable IDs, without notes: what each does follows from the ID and the rules, for example `settlement@12`, `road@30-31`, `trade:4wood>brick`, `robber@tile7:steal_blue`.
+- **Legal actions** as their stable IDs, without notes: what each does follows from the ID and the rules, for example `settlement@12`, `road@30-31`, `trade:4wood>brick`, `robber@L:steal_blue`.
 
 **Board analysis in the prompt (off by default).** Earlier runs also had analysis in the prompt; `--board-analysis on` brings it back, and `both` measures what it adds:
 
-- a note on what each legal move does, for example `road@30-31: road: reaches open spot 32 (wheat 6, ore 8 (10 pips))` or `robber@tile7:steal_blue: robber to tile7 (sheep 5, 4 pips); blocks BLUE (settlement); steal 1 random card from BLUE (5 cards)`;
+- a note on what each legal move does, for example `road@30-31: road: reaches open spot 32 (wheat 6, ore 8 (10 pips))` or `robber@L:steal_blue: robber to tile L (sheep 5, 4 pips); blocks BLUE (settlement); steal 1 random card from BLUE (5 cards)`;
 - the player's expected production per roll and bank trade rates, and each spot's pip total;
 - **builds one bank trade away** (`--trade-builds`): on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`;
 - **robber moves after a knight** (`--knight-robber`): when a knight can be played, the robber moves it would lead to, each with whom it blocks and robs. In 200 games the baseline, without this list, guessed the robber move after its knight wrong about 140 times.
@@ -390,8 +390,8 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 | "Build a road to spot 12 and settle there." | Played out, the list settles that spot |
 | "Get one brick from the bank." | The list has a bank or port trade for brick |
 | "When you move the robber, steal from Blue." (while moving it) | The robber move steals from Blue |
-| "Put the robber on tile7." (while moving it) | The robber goes to tile7 |
-| "Move the robber to tile7." (only a knight can do it now) | The list plays the knight, and any robber move goes to tile7 |
+| "Put the robber on tile L." (while moving it) | The robber goes to tile L |
+| "Move the robber to tile L." (only a knight can do it now) | The list plays the knight, and any robber move goes to tile L |
 | "Keep all your ore when you discard." | No ore among the discards |
 
 **Questions about the game.** The judge grades the reply against facts from the game state. The questions cover:

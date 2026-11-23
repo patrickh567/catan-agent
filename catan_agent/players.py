@@ -49,7 +49,7 @@ Development cards: knight (see Robber; played knights count toward largest army)
 {bank} 4:1; 3:1 with a 3:1 port; 2:1 for that resource with a 2:1 port. You use a port by having a settlement or city on one of its spots.
 
 How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. {step_fails}
-Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.
+Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@<tile letter>:steal_<color> (or robber@<tile letter> if nobody can be robbed, e.g. robber@E), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.
 You see public information and {seen}; {hidden}, the deck order and future rolls are hidden.
 {plan}"""
 
@@ -77,6 +77,27 @@ OPEN_HANDS = {  # 2 vs 2 with open hands: partners see each other's resource car
     "seen": "your own cards, plus {partner}'s resource cards (shown after yours)",
     "hidden": "the opponents' hands, {partner}'s development cards",
 }
+CHAT_HANDS = {  # a person partner who chats with this player shares their resource cards with it
+    "seen": "your own cards, plus {partner}'s resource cards (shown after yours; {partner} shares them with you while "
+            "you chat, {mine})",
+    "hidden": "the opponents' hands, {partner}'s development cards",
+}
+CHAT_HIDDEN_HANDS = {  # a person partner who chats with this player but keeps their cards to themselves
+    "seen": "your own cards{mine}",
+    "hidden": "the other players' hands ({partner}'s included: they keep their cards to themselves, though they may "
+              "tell you about them in the chat)",
+}
+CHAT_MINE = {  # whether the person sees this player's cards on their screen, by whether it sees theirs
+    (True, False): "but can't see yours", (True, True): "and sees yours on their screen",
+    (False, False): " only", (False, True): " (and {partner} sees yours on their screen)",
+}
+
+
+def chat_hands(sees: bool, shown: bool) -> dict:
+    """What a player whose person partner chats with it sees: the person's resource cards if they share them
+    (`sees`); `shown`: the person sees this player's cards on their screen."""
+    parts = CHAT_HANDS if sees else CHAT_HIDDEN_HANDS
+    return {**parts, "seen": parts["seen"].replace("{mine}", CHAT_MINE[sees, shown])}
 OPEN_HANDS_TRADING = " You see {partner}'s cards, so ask only for cards they hold."
 TRADING = ("Trading with your partner: on your turn, after rolling, you may offer {partner} a trade with "
            "offer:<give>><get>, e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat. Cards can't be given away for "
@@ -126,24 +147,37 @@ PERSON_PARTNER = (" {partner} is a person, not a program. They read the team pla
                   "time you submit: adopt it unless it would clearly cost your team the game, change the plan to "
                   "match{their_part}, and tell {partner} what you did, or why not, in suggestion_reply.")
 THEIR_PART = ", including {partner}'s part (partner_next, partner_needs, partner_spares) when they tell you about it"
+CHAT_PARTNER = (" {partner} is a person, not a program, and chats with you in a side panel instead of suggesting "
+                "changes. There you answer them right away, draw on the board, {chat_help} and change the team plan "
+                "with them; your prompt shows the team plan and your latest chat lines. At your own decisions you "
+                "play your own seat: follow what you agreed in the chat unless the board has changed{their_part}.")
+CHAT_HELP = {True: "propose moves for their seat (played only if they press Confirm)",
+             False: "advise them on their moves (their cards are hidden from you, so they make the moves themselves)"}
+CHAT_PART = ", and keep {partner}'s part (partner_next, partner_needs, partner_spares) up to date with what they tell you"
 SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 
 def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
                   trading: bool = True, structured: bool = False, open_hands: bool = False,
                   model_calls: int = 1, board_analysis: bool = False, asked_after_new_info: bool = False,
-                  close_race_calls: int | None = None) -> str:
+                  close_race_calls: int | None = None, chat: bool = False, chat_sees_hand: bool = True,
+                  chat_shows_hand: bool = False) -> str:
     """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
     trading off, the prompt says nothing about trading with the partner. `model_calls` (per decision) decides
-    what the rules say happens when a step can't be played; board_analysis adds each spot's pip total."""
+    what the rules say happens when a step can't be played; board_analysis adds each spot's pip total. `chat`: the
+    person partner chats with this player instead of suggesting plan changes; `chat_sees_hand`: they share their
+    cards with it (else it only advises them); `chat_shows_hand`: they see this player's cards on their screen."""
     values = {"color": color.value, "vps_to_win": game.vps_to_win}
     parts = SOLO
+    chat = chat and partner is not None and partner_is_person
     if partner is not None:
         others = [c.value for c in game.state.colors if c not in (color, partner)]
         values |= {"partner": partner.value, "opponents": " and ".join(others), "max_offers": MAX_OFFERS}
         parts = TEAM if trading else {**TEAM, "bank": SOLO["bank"]}
         if open_hands:
             parts = {**parts, **OPEN_HANDS}
+        elif chat:
+            parts = {**parts, **chat_hands(chat_sees_hand, chat_shows_hand)}
     if shared_plan and structured:
         extra = STRUCTURED_TRADE_PARTS if trading else dict.fromkeys(STRUCTURED_TRADE_PARTS, "")
         plan = STRUCTURED_PLAN.format(**values, **{key: part.format(**values) for key, part in extra.items()})
@@ -151,7 +185,10 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
         plan = TEAM_PLAN.format(**values, **(PLAN_TRADE_PARTS if trading else dict.fromkeys(PLAN_TRADE_PARTS, "")))
     else:
         plan = OWN_PLAN
-    if shared_plan and partner_is_person:
+    if shared_plan and chat:
+        plan += CHAT_PARTNER.format(**values, chat_help=CHAT_HELP[chat_sees_hand],
+                                    their_part=CHAT_PART.format(**values) if structured else "")
+    elif shared_plan and partner_is_person:
         plan += PERSON_PARTNER.format(**values, their_part=THEIR_PART.format(**values) if structured else "")
     close_race = CLOSE_RACE_CALLS.format(close_calls=close_race_calls) if close_race_calls else ""
     step_fails = ONE_CALL if model_calls <= 1 else MORE_CALLS.format(model_calls=model_calls, close_race=close_race)
@@ -161,9 +198,10 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
     text = RULES.format(**{key: part.format(**values) for key, part in parts.items()}, plan=plan,
                         step_fails=step_fails)
     if partner is not None and trading:
+        sees = open_hands or (chat and chat_sees_hand)
         after_offer = (ASKED_AFTER_ANSWER if asked_after_new_info else LIST_GOES_ON).format(**values)
         text += "\n" + TRADING.format(**values, after_offer=after_offer) + (
-            OPEN_HANDS_TRADING.format(**values) if open_hands else "")
+            OPEN_HANDS_TRADING.format(**values) if sees else "")
     return text + "\n\n" + static_board_text(game, board_analysis)
 
 
@@ -237,13 +275,14 @@ SUGGESTION_ANSWER = {  # and answers the person's suggestions
 }
 
 
-def submit_tool(structured: bool, person_partner: bool) -> dict:
+def submit_tool(structured: bool, person_partner: bool, suggestions: bool = True) -> dict:
     """submit_actions for this player: the plan fields it can fill, and with a person as partner, the fields to
-    record the person's part and answer their suggestions."""
+    record the person's part and (unless they chat instead) answer their suggestions."""
     base = STRUCTURED_SUBMIT if structured else SUBMIT_ACTIONS
     if not person_partner:
         return base
-    properties = {**base["parameters"]["properties"], **(PARTNER_PART if structured else {}), **SUGGESTION_ANSWER}
+    properties = {**base["parameters"]["properties"], **(PARTNER_PART if structured else {}),
+                  **(SUGGESTION_ANSWER if suggestions else {})}
     return _tool("submit_actions", base["description"], properties)
 
 
@@ -376,9 +415,11 @@ class SavedPlan:
                 if suggestion["id"] in ids and suggestion["status"] == "pending":
                     suggestion.update(status=decision, reply=reply, answered_by=by, answered_turn=turn)
 
-    def rewrite(self, by: Color, turn: int, values: dict, base: dict | None = None) -> tuple[list[str], list[str]]:
+    def rewrite(self, by: Color, turn: int, values: dict, base: dict | None = None,
+                via: str = "") -> tuple[list[str], list[str]]:
         """Set the given fields. `base` is the plan as the writer last saw it: a field that someone else
-        changed since then keeps their version. Returns (the fields changed, the fields kept)."""
+        changed since then keeps their version. `via` says where a change came from ("chat": an LLM player
+        changed it while chatting with its partner). Returns (the fields changed, the fields kept)."""
         changed, kept = [], []
         with self.lock:
             for key, value in values.items():
@@ -392,7 +433,7 @@ class SavedPlan:
             if changed:
                 self.by, self.turn, self.changes = by, turn, self.changes + 1
                 self.history.append({"by": by, "turn": turn, "fields": dict(self.fields), "changed": changed,
-                                     "kept": kept, "time": time.time()})
+                                     "kept": kept, "time": time.time(), **({"via": via} if via else {})})
         return changed, kept
 
 
@@ -568,13 +609,11 @@ class LLMPlayer(TeamMember, Player):
         self.plan_seen = 0  # changes to the plan already shown to this player
         self.plan_base = dict(self.memory)  # the plan as this player last saw it
         self.shown_suggestions: list[dict] = []  # the partner's suggestions in this decision's prompt
+        self.chat_partner = False  # the person in the partner seat chats with this player (attach_chat)
+        self.chat_sees_hand, self.chat_shows_hand = True, False  # what that person shares (attach_chat)
+        self.chat_lines: list[str] = []  # that chat, as "RED: ..." lines (written by the viewer's chat)
         self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person)
-        self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
-                                            self.trading, self.structured, self.open_hands and self.partner is not None,
-                                            model_calls=self.budget.model_calls, board_analysis=self.board_analysis,
-                                            close_race_calls=self.race_budget and self.race_budget.model_calls,
-                                            asked_after_new_info=self.STOPS_FOR_NEW_INFO and self.stop_after_new_info)
-                              if game is not None else "")
+        self.system_prompt = self._system_prompt(game) if game is not None else ""
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 
     def decide(self, game, playable_actions):
@@ -715,8 +754,12 @@ class LLMPlayer(TeamMember, Player):
         if not self.shares_plan:
             return "Your saved plan"
         saved, label = self.saved, f"Team plan (shared with {self.partner.value}, your partner"
-        news = [change for change in saved.history[self.plan_seen:] if change["by"] != self.color]
-        if news:
+        news = [change for change in saved.history[self.plan_seen:]
+                if change["by"] != self.color or change.get("via") == "chat"]
+        if news and news[-1]["by"] == self.color:  # changed in this player's chat with its partner
+            label += (f"; you changed it in your chat with {self.partner.value} on turn {news[-1]['turn']}, after "
+                      "your last decision")
+        elif news:
             label += f"; {news[-1]['by'].value} changed it on turn {news[-1]['turn']}, after your last decision"
         elif saved.by == self.color:
             label += f"; you last changed it on turn {saved.turn}"
@@ -726,7 +769,30 @@ class LLMPlayer(TeamMember, Player):
 
     @property
     def sees_partner_hand(self) -> bool:
-        return self.open_hands and self.partner is not None
+        """Open hands, or a person partner who chats with this player and shares their cards with it."""
+        return (self.open_hands or (self.chat_partner and self.chat_sees_hand)) and self.partner is not None
+
+    def attach_chat(self, game, sees_hand: bool = True, shown_hand: bool = False) -> None:
+        """The person in the partner seat chats with this player (partner.py's teammate mode). Its prompt
+        says so and shows the latest chat lines. `sees_hand`: the person shares their resource cards with
+        it, one way; `shown_hand`: the person sees this player's cards on their screen. Call once the game
+        has started, and again when the person changes what they share."""
+        self.chat_partner, self.chat_sees_hand, self.chat_shows_hand = True, sees_hand, shown_hand
+        self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person, suggestions=False)
+        self.system_prompt = self._system_prompt(game, chat=True, chat_sees_hand=sees_hand, chat_shows_hand=shown_hand)
+
+    def _system_prompt(self, game, **chat) -> str:
+        """The system prompt with this player's settings; `chat`: system_prompt's chat arguments."""
+        return system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
+                             self.trading, self.structured, self.open_hands and self.partner is not None,
+                             model_calls=self.budget.model_calls, board_analysis=self.board_analysis,
+                             close_race_calls=self.race_budget and self.race_budget.model_calls,
+                             asked_after_new_info=self.STOPS_FOR_NEW_INFO and self.stop_after_new_info, **chat)
+
+    def chat_text(self, limit: int = 6) -> str:
+        lines = list(self.chat_lines)[-limit:]
+        return (f"Your latest chat with {self.partner.value} (oldest first):\n"
+                + "\n".join(f"- {line}" for line in lines))
 
     def suggestions_text(self) -> str:
         """The person's unanswered suggestions, as the prompt shows them after the team plan."""
@@ -824,6 +890,8 @@ class LLMPlayer(TeamMember, Player):
                            board_analysis=self.board_analysis)
         if self.shown_suggestions:
             view += "\n" + self.suggestions_text()
+        if self.chat_partner and self.chat_lines:
+            view += "\n" + self.chat_text()
         decision = decision_text(game, self.color, playable_actions, note, self.partner, self.offers_left(game),
                                  board_analysis=self.board_analysis, trade_builds=self.trade_builds,
                                  knight_robber=self.knight_robber)

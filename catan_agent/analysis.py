@@ -29,7 +29,7 @@ from catanatron.state_functions import (
 )
 
 from .actions import cards_id, normalize, parse_id
-from .boardinfo import edge, node_pips, node_summary, node_tiles, pips, tile_label
+from .boardinfo import edge, node_pips, node_summary, node_tiles, pips, tile_label, tile_name
 
 NAMES = [r.lower() for r in RESOURCES]
 COSTS = {
@@ -89,7 +89,22 @@ def robber_report(game, color, partner=None) -> str:
                 blocked[building[0]] += pips(tile.number) * (2 if building[1] == CITY else 1)
     whom = ", ".join(f"{_who(c, color, partner)} {n}/36 cards per roll"
                      for c, n in sorted(blocked.items(), key=lambda kv: (-kv[1], kv[0].value)))
-    return f"on tile{tile.id} ({tile_label(tile)}): blocks " + (whom or "nobody")
+    return f"on tile {tile_name(tile)} ({tile_label(tile)}): blocks " + (whom or "nobody")
+
+
+def _offer_hint(h: dict, cost: dict, missing: dict, partner, partner_hand: dict | None, can_offer: bool) -> str:
+    """When the partner holds what a build lacks: an offer to put before it (2 vs 2, open hands)."""
+    if partner is None or partner_hand is None or not can_offer:
+        return ""
+    if any(partner_hand.get(r, 0) < n for r, n in missing.items()):
+        return ""
+    need = sum(missing.values())
+    spares = [r for r in NAMES if r not in missing and h[r] - cost.get(r, 0) >= need]
+    give = max(spares, key=lambda r: (r not in cost, h[r] - cost.get(r, 0)), default=None)
+    get = "+".join(f"{n}{r}" for r, n in missing.items())
+    offer = f"offer:{need}{give}>{get}" if give else f"offer:<give>>{get}"
+    return (f" ({partner.value} holds {_fmt(missing)}: put an offer such as {offer} before this step; the steps "
+            f"after an offer run once {partner.value} accepts)")
 
 
 def analyze_resources(game, color, partner=None) -> dict:
@@ -357,6 +372,93 @@ def _longest_road_change(holder_before, road_board, color, partner) -> tuple[str
             f"{road_board.road_length})"), 0
 
 
+VARIETY_PIPS = 4  # Catanatron's value function counts each newly produced resource like 4 pips of production
+
+
+def board_supply(catan_map) -> dict[str, int]:
+    """Pips of each resource on the whole board: a low total means a scarce resource."""
+    supply = dict.fromkeys(NAMES, 0)
+    for tile in catan_map.land_tiles.values():
+        if tile.resource is not None:
+            supply[tile.resource.lower()] += pips(tile.number)
+    return supply
+
+
+def _spot_value(catan_map, n: int, have: set[str]) -> tuple[int, list[str]]:
+    new = sorted({t.resource.lower() for t in node_tiles(catan_map, n)} - have)
+    return node_pips(catan_map, n) + VARIETY_PIPS * len(new), new
+
+
+def _beyond(board, near: int, far: int, have: set[str]) -> list[dict]:
+    """Open spots one road past `far`, for a road from `near` to `far` (far itself is next to near)."""
+    found = []
+    for x in board.buildable_subgraph.neighbors(far):
+        if x != near and x in board.board_buildable_ids:
+            value, new = _spot_value(board.map, x, have)
+            found.append({"spot": x, "value": value,
+                          "text": f"spot {x}: {node_summary(board.map, x)}" + (f"; new for you: {'/'.join(new)}" if new else "")})
+    return sorted(found, key=lambda s: (-s["value"], s["spot"]))
+
+
+def analyze_setup(game, color, limit: int = 8) -> dict:
+    """Setup placements. On a settlement step: the best open spots, scored as pips plus 4 per resource you
+    don't produce yet, each with where its roads lead. On the road step: where each legal road leads."""
+    state, board = game.state, game.state.board
+    catan_map = board.map
+    owned = get_player_buildings(state, color, SETTLEMENT) + get_player_buildings(state, color, CITY)
+    have = {t.resource.lower() for n in owned for t in node_tiles(catan_map, n)}
+    numbers = {t.number for n in owned for t in node_tiles(catan_map, n)}
+    facts = {"your_resources_so_far": sorted(have) or "none", "your_numbers": sorted(numbers) or "none",
+             "board_supply_in_pips": board_supply(catan_map) | {"note": "lower = scarcer"}}
+
+    actions = game.playable_actions
+    road_step = (state.is_initial_build_phase and state.current_color() == color and actions
+                 and all(a.action_type == ActionType.BUILD_ROAD for a in actions))
+    if road_step:
+        roads = []
+        for a in actions:
+            near, far = a.value if a.value[0] in owned else a.value[::-1]
+            beyond = _beyond(board, near, far, have)
+            roads.append((sum(s["value"] for s in beyond), {
+                "action": f"road@{edge(near, far)[0]}-{edge(near, far)[1]}",
+                "ends_at": f"spot {far}, which can never be settled (next to your settlement at spot {near})",
+                "best_target": beyond[0]["spot"] if beyond else None,
+                "leads_toward": [s["text"] for s in beyond] or "no open spot beyond",
+            }))
+        roads.sort(key=lambda r: -r[0])
+        return {"phase": f"setup: the road from your new settlement at spot {near}",
+                "how_to_read": "A road's value is the open spots one step past its end (ranked by their combined "
+                               "score); the end spot itself is blocked by your settlement. Best first.",
+                **facts, "roads_best_first": [r for _, r in roads]}
+
+    spots = []
+    for n in board.board_buildable_ids:
+        value, new = _spot_value(catan_map, n, have)
+        have_after = have | {t.resource.lower() for t in node_tiles(catan_map, n)}
+        roads = []
+        for far in sorted(board.buildable_subgraph.neighbors(n)):
+            beyond = _beyond(board, n, far, have_after)
+            text = ("toward " + "; ".join(s["text"] for s in beyond[:2])) if beyond else "no open spot beyond"
+            roads.append((sum(s["value"] for s in beyond), f"road@{edge(n, far)[0]}-{edge(n, far)[1]}", text))
+        roads.sort(key=lambda r: -r[0])
+        spot = {"spot": n, "action": f"settlement@{n}", "score": value, "tiles": node_summary(catan_map, n),
+                "new_resources_for_you": new}
+        repeats = sorted({t.number for t in node_tiles(catan_map, n)} & numbers)
+        if repeats:
+            spot["repeats_your_numbers"] = repeats
+        spot["blocks_spots"] = sorted(board.buildable_subgraph.neighbors(n))
+        spot["roads_best_first"] = {road: text for _, road, text in roads}
+        spots.append((value, roads[0][0] if roads else -1, n, spot))
+    spots.sort(key=lambda s: (-s[0], -s[1], s[2]))
+    phase = ("setup: your first settlement" if not owned else
+             "setup: your second settlement (it also pays one card per tile around it right away)")
+    return {"phase": phase,
+            "ranking": f"score = pips + {VARIETY_PIPS} per resource you don't produce yet (Catanatron's value-function "
+                       "weighting); ties go to the better road. Settling a spot blocks its neighbours (blocks_spots) "
+                       "for everyone; each road is judged by the open spots one step past its end (their combined score).",
+            **facts, "best_open_spots": [s for *_, s in spots[:limit]]}
+
+
 def dev_card_odds(game, color) -> dict[str, float]:
     """Chance of each card on the next draw, from the 25-card deck minus every card played so far
     (public) and the cards in your own hand. Opponents' unplayed cards stay unknown."""
@@ -427,6 +529,7 @@ def _walk_list(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
     reach = None  # roads to spots within 3 roads, for a settlement that isn't connected yet
     road_board = None if setup else board.copy()  # buildings and roads only: for longest road
     offers = 0
+    mate = dict(partner_hand) if partner_hand is not None else None
     steps = []
     for i, raw in enumerate(list(ids)[:15]):
         aid = normalize(raw)
@@ -448,7 +551,8 @@ def _walk_list(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
         if cost:
             missing = {r: n - h[r] for r, n in cost.items() if h[r] < n}
             if missing:
-                issues.append(f"can't afford: missing {_fmt(missing)}")
+                issues.append(f"can't afford: missing {_fmt(missing)}"
+                              + _offer_hint(h, cost, missing, partner, mate, offers < offers_left))
             else:
                 for r, n in cost.items():
                     h[r] -= n
@@ -577,7 +681,7 @@ def _walk_list(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
                 for n in tile.nodes.values():
                     if (b := board.buildings.get(n)) and tile.resource is not None:
                         blocked[b[0].value] += pips(tile.number) * (2 if b[1] == CITY else 1)
-                text = f"blocks tile{tile_id} ({tile_label(tile)}): " + (
+                text = f"blocks tile {tile_name(tile)} ({tile_label(tile)}): " + (
                     ", ".join(f"{who} loses {p}/36 cards per roll" for who, p in blocked.items()) or "nobody")
                 if color.value in blocked:
                     issues.append("this blocks your own production")
@@ -609,15 +713,20 @@ def _walk_list(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
             missing = {r: n - h[r] for r, n in give.items() if h[r] < n}
             if missing:
                 issues.append(f"you don't have {_fmt(missing)}")
-            if partner_hand is not None:
-                lacking = {r: n - partner_hand.get(r, 0) for r, n in get.items() if partner_hand.get(r, 0) < n}
+            if mate is not None:
+                lacking = {r: n - mate.get(r, 0) for r, n in get.items() if mate.get(r, 0) < n}
                 if lacking:
                     issues.append(f"{partner.value if partner else 'your partner'} doesn't hold {_fmt(lacking)}")
-            elif not issues:
+            if not issues:
                 for r, n in give.items():
                     h[r] -= n
                 for r, n in get.items():
                     h[r] += n
+                if mate is not None:
+                    for r, n in give.items():
+                        mate[r] = mate.get(r, 0) + n
+                    for r, n in get.items():
+                        mate[r] -= n
             whom = partner.value if partner is not None else "your partner"
             step["effect"] = (f"if {whom} accepts: -{_fmt(give)}, +{_fmt(get)} (later steps assume they do); "
                               "if not, you are asked again")
@@ -682,11 +791,11 @@ def analyze_threats(game, color, partner=None) -> dict:
             continue  # it blocks nobody, or it blocks your own team
         victims = [c for c in blocked if cards[c]]
         victim = leader if leader in victims else max(victims, key=lambda c: vp[c], default=None)
-        effect = (f"blocks {tile_label(tile)}: " + ", ".join(f"{who(c)} loses {n}/36 cards per roll"
-                                                         for c, n in blocked.most_common()))
+        effect = (f"blocks tile {tile_name(tile)} ({tile_label(tile)}): "
+                  + ", ".join(f"{who(c)} loses {n}/36 cards per roll" for c, n in blocked.most_common()))
         if victim is not None:
             effect += f"; steal from {who(victim)} ({count(cards[victim], 'card')})"
-        action = f"robber@tile{tile.id}" + (f":steal_{victim.value.lower()}" if victim is not None else "")
+        action = f"robber@{tile_name(tile)}" + (f":steal_{victim.value.lower()}" if victim is not None else "")
         targets.append(((-blocked[leader], -sum(blocked.values()), tile.id), {"action": action, "effect": effect}))
     targets.sort(key=lambda t: t[0])  # ties broken by tile id, so the order never depends on how sets iterate
 
@@ -1144,7 +1253,7 @@ def analyze_turns_to_win(game, color, partner=None, partner_hand: dict | None = 
                            if not any((b := board.buildings.get(n)) and b[0] in team for n in t.nodes.values())]
                 if blocked:
                     tile = blocked[0]
-                    report["robber"] = (f"robber@tile{tile.id}" + (f":steal_{leader.value.lower()}"
+                    report["robber"] = (f"robber@{tile_name(tile)}" + (f":steal_{leader.value.lower()}"
                                                                     if player_num_resource_cards(state, leader) else "")
                                         + f" blocks their best {worst} ({tile_label(tile)}), without blocking your team")
             spot = next((int(w.split()[2]) for w, _ in steps if w.startswith("settlement on")), None)

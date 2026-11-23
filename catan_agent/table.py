@@ -3,8 +3,12 @@
 Moves run in a worker thread so the page stays responsive while an LLM thinks. After each move the
 table keeps a frozen copy of the game (`view`) for drawing, so the page never reads the engine's
 state while a move is being applied. A person's moves come from the page (person_move, person_offer);
-the game waits for them, except for steps with no real choice, which the table takes for them. A person
-with an LLM partner suggests changes to the team plan (suggest); two people edit it directly (edit_plan).
+the game waits for them, except for steps with no real choice, which the table takes for them. With one
+person at the table the chat is on by default: the person chats with a partner agent (table.chat, see
+partner_table.py), which can propose moves for their seat that are played only when they confirm. In 2 vs 2
+with an LLM teammate, share_hand and see_partner_hand set what the two see of each other's cards. With
+the chat off, a person with an LLM partner suggests changes to the team plan instead (suggest); two
+people edit it directly (edit_plan).
 No NiceGUI here, so tests can drive it with plain asyncio.
 """
 
@@ -24,8 +28,10 @@ from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.state_functions import get_player_freqdeck
 
 from .actions import action_id, offer_action
-from .fake_llm import FakeModel
-from .llm import MODELS
+from .fake_llm import FakeModel, FakePartner
+from .llm import MODELS, respond
+from .partner import PartnerAgent
+from .partner_table import PartnerChat
 from .players import AgentPlayer, BaselinePlayer, LLMPlayer, PersonPlayer, SavedPlan, TeamMember
 from .seating import seat_in_order
 
@@ -45,6 +51,11 @@ SEAT_TYPES = {
     "Random bot": lambda color, *_: RandomPlayer(color),
 }
 USES_API = {"Agent (LLM)", "Baseline (LLM)"}
+# The chat with a partner, for a game with exactly one person (partner_table.py). Auto: the LLM if any seat
+# already uses the API, else the free offline stand-in. Setup's switch picks LLM or Off (OFFLINE_CHAT stays
+# offline: it's for tests and play --offline).
+OFFLINE_CHAT = "Offline stand-in (free)"
+CHAT_KINDS = ("Off", "Auto", "LLM", OFFLINE_CHAT)
 
 
 @dataclass
@@ -72,10 +83,17 @@ class Table:
         self.error: str | None = None
         self.task: asyncio.Task | None = None
         self._ticking = None
+        self.chat_kind = "Auto"  # one of CHAT_KINDS: a person seated alone gets the chat unless it's turned off
+        self.check_ins = True  # the chat partner speaks up at the start of each of the person's decisions
+        # 2 vs 2, a person with an LLM teammate: what each sees of the other's cards (set_hand_sharing)
+        self.share_hand = True  # the teammate sees the person's cards and legal moves (else it only advises)
+        self.see_partner_hand = False  # the person sees their teammate's cards
+        self.chat: PartnerChat | None = None
 
     def new_game(self) -> None:
         self.running = False
         self.generation += 1
+        self.chat = None
         players = [SEAT_TYPES[s.kind](s.color, self.model, self.effort) for s in self.seats]
         for player in players:
             if isinstance(player, TeamMember):
@@ -88,7 +106,49 @@ class Table:
         self.people = {p.color: p for p in players if isinstance(p, PersonPlayer)}
         self.last_action, self.error = None, None
         self.view = self.game.copy()
+        self.chat = self._new_chat()
         self.version += 1
+
+    def chat_on(self) -> bool:
+        """Whether new games get a chat partner: chat isn't off and exactly one seat is a person."""
+        return self.chat_kind != "Off" and sum(s.kind == HUMAN for s in self.seats) == 1
+
+    def chat_offline(self) -> bool:
+        return self.chat_kind == OFFLINE_CHAT or (
+            self.chat_kind == "Auto" and not any(s.kind in USES_API for s in self.seats))
+
+    def _new_chat(self) -> PartnerChat | None:
+        """The person's chat partner. With an LLM player as their 2 vs 2 partner (sharing the team plan), the
+        chat speaks as that player (teammate mode), which then sees the person's cards if share_hand is on;
+        otherwise it's a coach on the person's side."""
+        if not self.chat_on():
+            return None
+        (person, member), = self.people.items()
+        mate = member.partner  # None unless 2 vs 2
+        teammate = self.llm.get(mate) if member.shares_plan else None
+        offline = self.chat_offline()
+        agent = PartnerAgent(person, model="offline" if offline else self.model, effort=self.effort,
+                             responder=FakePartner() if offline else respond, vps_to_win=self.vps_to_win,
+                             partner=mate, member=member if mate is not None else None, teammate=teammate,
+                             sees_person_hand=self.share_hand, person_sees_partner=self.see_partner_hand)
+        if teammate is not None:
+            teammate.attach_chat(self.game, sees_hand=self.share_hand, shown_hand=self.see_partner_hand)
+        return PartnerChat(self, person, agent, self.check_ins)
+
+    def set_hand_sharing(self, share_hand: bool | None = None, see_partner_hand: bool | None = None) -> None:
+        """Change what a person and their LLM teammate see of each other's cards, in this game (from the
+        teammate's next message or decision on) and in new ones. None keeps a setting."""
+        if share_hand is not None:
+            self.share_hand = bool(share_hand)
+        if see_partner_hand is not None:
+            self.see_partner_hand = bool(see_partner_hand)
+        if self.chat is not None:
+            self.chat.set_sharing(self.share_hand, self.see_partner_hand)
+        self.version += 1
+
+    def shown_partner(self, color) -> bool:
+        """Whether `color`'s cards show on the page because they belong to a person's teammate who shares them."""
+        return self.see_partner_hand and any(p.partner == color for p in self.people.values())
 
     def team(self, color) -> list[Color]:
         """In 2 vs 2 games, the colors of `color`'s team (seats 1 and 3, or 2 and 4)."""
@@ -159,21 +219,26 @@ class Table:
         return (person is not None and not person.offer_closed(game)
                 and any(get_player_freqdeck(game.state, color)))
 
-    def person_move(self, color, aid: str) -> str:
-        """Play one of a person's legal moves, by id. Returns what went wrong, or "" if it was played."""
+    def person_move(self, color, aid: str, by_chat: bool = False) -> str:
+        """Play one of a person's legal moves, by id. Returns what went wrong, or "" if it was played.
+        `by_chat`: a step of a chat proposal the person confirmed (other moves wait until it's played)."""
         if self.busy or self.person_to_move() != color:
             return "It isn't your move."
+        if self.chat is not None and self.chat.executing and not by_chat:
+            return "Your partner's proposal is being played."
         legal = {action_id(self.game, a): a for a in self.game.playable_actions}
         if aid not in legal:
             return f"{aid} isn't legal right now."
         self._apply(legal[aid])
         return ""
 
-    def person_offer(self, color, give, get) -> str:
+    def person_offer(self, color, give, get, by_chat: bool = False) -> str:
         """A person offers their partner a trade: give these cards (counts per resource), get those.
         Returns what went wrong, or "" if the offer was made."""
         if self.busy or self.person_to_move() != color:
             return "It isn't your move."
+        if self.chat is not None and self.chat.executing and not by_chat:
+            return "Your partner's proposal is being played."
         person, give, get = self.people[color], tuple(int(n) for n in give), tuple(int(n) for n in get)
         if len(give) != 5 or len(get) != 5 or min(give + get) < 0:
             return "Give a card count (0 or more) for each of the five resources."
@@ -190,6 +255,8 @@ class Table:
         person = self.people.get(color)
         if person is None or not person.shares_plan or person.partner not in self.llm or self.view is None:
             return "Suggestions go to an LLM partner, in 2 vs 2 games."
+        if self.chat is not None and self.chat.mate is not None:
+            return f"Chat with {person.partner.value.title()} instead: it answers right away and can change the plan."
         text = " ".join(str(text or "").split())[:400]
         if not text:
             return "Write a suggestion first."
@@ -218,6 +285,9 @@ class Table:
         self.last_action = record.action if record is not None else action
         self.view = self.game.copy()
         self.version += 1
+        if self.chat is not None:
+            self.chat.person_moves += action.color == self.chat.person
+            self.chat.expire_proposal()
 
     # ---- the loop ----
 
@@ -250,12 +320,16 @@ class Table:
         self.last_action = record.action if record is not None else None
         self.view = game.copy()  # safe: the worker thread is done with the game
         self.version += 1
+        if self.chat is not None:
+            self.chat.after_move()
         return not self.finished
 
     async def play(self) -> None:
         generation = self.generation
         while self.running and generation == self.generation and not self.finished and not self.error:
             if self.busy or self.waiting_for_person():  # a single step still being decided, or a person's turn
+                if self.chat is not None:
+                    self.chat.maybe_check_in()
                 await asyncio.sleep(0.05)
                 continue
             for_person = self.person_to_move() is not None
@@ -278,4 +352,4 @@ class Table:
         self.version += 1
 
     def uses_api(self) -> bool:
-        return any(s.kind in USES_API for s in self.seats)
+        return any(s.kind in USES_API for s in self.seats) or (self.chat_on() and not self.chat_offline())

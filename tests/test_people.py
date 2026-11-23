@@ -19,6 +19,7 @@ def person_table(seed=5, teams=True, partner="Agent (offline stand-in)") -> Tabl
     table = Table()
     table.seats = [Seat(RED, HUMAN), Seat(BLUE, "Random bot"), Seat(WHITE, partner), Seat(ORANGE, "Random bot")]
     table.seed, table.delay, table.max_turns, table.teams = seed, 0, 150, teams
+    table.chat_kind = "Off"  # these tests reach the partner through suggestions, not the chat
     table.new_game()
     return table
 

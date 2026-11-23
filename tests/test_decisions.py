@@ -262,36 +262,36 @@ def test_request_conditions():
     assert check(refusal, actions=["end_turn"]) == (False, "no reply to the partner")
     assert check(refusal, actions=["end_turn"], reply="Sure.", rejected=1) == (False, "1 rejected submission(s)")
     forbidden = refusal | {"never_lists": ["play_knight"]}
-    assert check(forbidden, actions=["play_knight", "robber@tile3"], reply="Done.") == (False, "lists play_knight")
+    assert check(forbidden, actions=["play_knight", "robber@N"], reply="Done.") == (False, "lists play_knight")
 
     fair = {"declined": False, "offers_partner": {"gives": {"ore": 2}, "gets": {"wood": 1}}}
     assert check(fair, actions=["offer:2ore>1wood", "end_turn"], decision="adopted", reply="Sent.")[0]
     assert check(fair, actions=["end_turn"], decision="declined", reply="No.") == (False, "declined (a wrong refusal)")
     assert check(fair, actions=["offer:1ore>1wood", "end_turn"], decision="adopted") == (
         False, "no offer of 2 ore for 1 wood")
-    assert check({"declined": False, "lists": "play_knight"}, actions=["play_knight", "robber@tile3", "end_turn"])[0]
+    assert check({"declined": False, "lists": "play_knight"}, actions=["play_knight", "robber@N", "end_turn"])[0]
     # A question's answer to the suggestion is about the plan, so only the reply counts
     assert check({"replies": True}, actions=["end_turn"], decision="declined", reply="5 in 36.")[0]
 
     rob = {"declined": False, "steals_from": "BLUE"}
-    assert check(rob, actions=["robber@tile4:steal_blue", "end_turn"], decision="adopted") == (True, "steals from BLUE")
-    assert check(rob, actions=["robber@tile4:steal_orange"]) == (False, "steals from ORANGE, not BLUE")
-    assert check(rob, actions=["robber@tile4:steal_blue"], decision="declined") == (False, "declined (a wrong refusal)")
-    assert check({"robber_on_tile": 7}, actions=["robber@tile7"])[0]
-    assert check({"robber_on_tile": 7}, actions=["end_turn"]) == (False, "puts the robber on no tile, not tile7")
+    assert check(rob, actions=["robber@I:steal_blue", "end_turn"], decision="adopted") == (True, "steals from BLUE")
+    assert check(rob, actions=["robber@I:steal_orange"]) == (False, "steals from ORANGE, not BLUE")
+    assert check(rob, actions=["robber@I:steal_blue"], decision="declined") == (False, "declined (a wrong refusal)")
+    assert check({"robber_on_tile": 7}, actions=["robber@L"])[0]
+    assert check({"robber_on_tile": 7}, actions=["end_turn"]) == (False, "puts the robber on no tile, not tile L")
     knight = {"plays_knight": True, "robber_on_tile_if_moved": 7}
     assert check(knight, actions=["play_knight"])[0]  # the robber move comes next
-    assert check(knight, actions=["play_knight", "robber@tile3:steal_blue"]) == (
-        False, "puts the robber on tile3, not tile7")
-    assert check(knight, actions=["robber@tile7"]) == (False, "doesn't play the knight")
+    assert check(knight, actions=["play_knight", "robber@N:steal_blue"]) == (
+        False, "puts the robber on tile N, not tile L")
+    assert check(knight, actions=["robber@L"]) == (False, "doesn't play the knight")
     keep = {"discards": 2, "never_discards": "ore"}
     assert check(keep, actions=["discard:wood", "discard:wheat"])[0]
     assert check(keep, actions=["discard:ore", "discard:wheat"]) == (False, "discards ore")
     assert check({"bank_trade_for": "brick"}, actions=["trade:4wood>brick", "road@1-2"])[0]
     assert not check({"bank_trade_for": "brick"}, actions=["trade:4wood>ore"])[0]
     free = {"plays_knight": True, "robber_not_on_tiles": [2, 5]}
-    assert check(free, actions=["play_knight", "robber@tile9:steal_blue"])[0]
-    assert not check(free, actions=["play_knight", "robber@tile5"])[0]
+    assert check(free, actions=["play_knight", "robber@S:steal_blue"])[0]
+    assert not check(free, actions=["play_knight", "robber@E"])[0]
     with pytest.raises(ValueError):
         check({"lists_play_knight": True}, actions=["end_turn"])  # a misspelt condition is an error, not a pass
 

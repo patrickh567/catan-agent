@@ -121,7 +121,7 @@ def test_the_robber_report_names_its_tile_and_everyone_it_blocks():
     # Both players passed a quarter of these: the reply named the tile but left out a player, often itself.
     seen = 0
     for task, game, me, _ in positions("robber_blocks"):
-        tile, players = re.search(r"names (tile\d+) and says it blocks ([A-Z, ]+?) \(", task["pass_if"]["judge_rubric"]).groups()
+        tile, players = re.search(r"names (tile [A-S]) and says it blocks ([A-Z, ]+?) \(", task["pass_if"]["judge_rubric"]).groups()
         partner = Color[task["partner"]]
         report = analyze_resources(game, me, partner)["robber"]
         assert report == analyze_threats(game, me, partner)["robber_now"] and report.startswith(f"on {tile} (")

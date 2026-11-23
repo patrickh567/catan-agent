@@ -24,5 +24,7 @@ def test_normalize_forgives_case_spacing_and_order():
     assert normalize("PLAY_YEAR_OF_PLENTY:ore+wood") == "play_year_of_plenty:wood+ore"
     assert normalize("trade:4Wood>Brick") == "trade:4wood>brick"
     assert not is_action_id("settle@12")
-    assert parse_id("robber@tile7:steal_blue") == ("robber", (7, "BLUE"))
+    assert parse_id("robber@L:steal_blue") == ("robber", (7, "BLUE"))  # tile L (id 7), lettered in reading order
+    assert normalize("Robber@tile l:Steal_Blue") == "robber@L:steal_blue"
+    assert normalize("robber@e") == "robber@E" and not is_action_id("robber@tile5")
     assert parse_id("trade:2ore>wheat") == ("trade", (2, "ORE", "WHEAT"))

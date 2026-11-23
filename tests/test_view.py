@@ -27,7 +27,7 @@ from eval.decisions import TASKS, load_tasks
 from conftest import COLORS, snapshots
 
 MEMORY = {"objective": "city on 12", "observations": "", "reconsider_if": ""}
-PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@tile3:steal_blue", "play_knight", "end_turn"]
+PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@N:steal_blue", "play_knight", "end_turn"]
 
 
 def visible(game, me, slow: bool = True) -> tuple:
@@ -59,12 +59,14 @@ def visible(game, me, slow: bool = True) -> tuple:
     )
 
 
-def hide_differently(game, me, rng):
-    """A copy that differs from `game` only in what `me` can't see."""
+def hide_differently(game, me, rng, keep=()):
+    """A copy that differs from `game` only in what `me` can't see. `keep`: other colors whose hidden
+    information `me` is shown as well (a person shares their cards with their chat partner), left as is."""
+    known = {me, *keep}
     copy = game.copy()
     state = copy.state
     for color in state.colors:
-        if color == me:
+        if color in known:
             continue
         key = player_key(state, color)
         cards = [rng.choice(RESOURCES) for _ in range(player_num_resource_cards(state, color))]
@@ -78,11 +80,11 @@ def hide_differently(game, me, rng):
     rng.shuffle(state.development_listdeck)
     for i, record in enumerate(state.action_records):
         action = record.action
-        if action.action_type == ActionType.BUY_DEVELOPMENT_CARD and action.color != me:
+        if action.action_type == ActionType.BUY_DEVELOPMENT_CARD and action.color not in known:
             card = rng.choice(DEVELOPMENT_CARDS)  # Catanatron keeps the card in the action too, not only the result
             state.action_records[i] = ActionRecord(Action(action.color, action.action_type, card), card)
         if (action.action_type == ActionType.MOVE_ROBBER and action.value[1] is not None
-                and me not in (action.color, action.value[1])):
+                and not known & {action.color, action.value[1]}):
             state.action_records[i] = ActionRecord(action, rng.choice(RESOURCES))
     copy.random = state.random = random.Random(rng.random())
     return copy
@@ -164,7 +166,7 @@ def test_by_default_the_prompt_is_the_state_with_no_analysis_of_the_board():
     for system, user in prompts:
         assert not any(part in system or part in user for part in ANALYSIS)
         assert not re.search(r"^  \d+: .*pips", system, re.M)  # no spot's pip total
-        assert re.search(r"^  tile\d+ [a-z]+ \d+ \(\d+ pips\)", system, re.M)  # a tile's pips, as on its token
+        assert re.search(r"^  [A-S] [a-z]+ \d+ \(\d+ pips\)", system, re.M)  # a tile's pips, as on its token
         listed = user.split("Legal actions right now:\n", 1)[1].split("\n\n", 1)[0].splitlines()
         assert listed and all(re.fullmatch(r"- \S+", line) for line in listed)  # each legal id alone
         assert legal_ids(user) == [line[2:] for line in listed]

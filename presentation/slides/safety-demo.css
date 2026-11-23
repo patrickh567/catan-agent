@@ -1,0 +1,64 @@
+/* The safety examples slide (safety-demo.html): three guards, each with a real tested chat beside it. Builds up in
+   steps (?step=1..3, or all). */
+
+.guards {
+  box-sizing: border-box;
+  width: 1920px;
+  height: 1080px;
+  padding: 64px 112px;
+  display: flex;
+  flex-direction: column;
+}
+
+.guards > * { flex: none; }
+.guards .rule { margin-bottom: 24px; }
+.guards h2 { margin: 0; font-size: 72px; }
+.guards .note { margin: 10px 0 34px; font-size: 28px; color: var(--muted); }
+
+.guard {
+  display: grid;
+  grid-template-columns: 680px 1fr;
+  gap: 56px;
+  align-items: center;
+  padding: 26px 0;
+  border-top: 2px solid var(--rule);
+}
+
+.tag {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+.guard strong { display: block; margin-top: 14px; font-size: 40px; font-weight: 900; line-height: 1.15; }
+.guard .why { display: block; margin-top: 8px; font-size: 27px; line-height: 1.35; color: var(--muted); }
+
+.guards .chat { padding: 16px 22px; gap: 10px; font-size: 22px; }
+.guards .partner { width: 100%; padding: 10px 16px; }
+.guards .partner .chip { margin-right: 8px; }
+.guards .you .text { padding: 8px 16px; }
+
+.share {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 14px;
+  border: 2px solid #fbbf24;
+  border-radius: 6px;
+  color: #fcd34d;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.guards .proposal { width: 100%; padding: 8px 16px; display: flex; align-items: center; gap: 16px; }
+.guards .proposal .step { margin: 0; }
+.guards .proposal .buttons { margin: 0 0 0 auto; }
+.guards .button { flex: none; white-space: nowrap; padding: 4px 14px; }
+
+/* Steps: what's coming is hidden; with ?step=N, earlier steps fade so the new part stands out. */
+.future { opacity: 0; }
+.past { opacity: 0.45; }
