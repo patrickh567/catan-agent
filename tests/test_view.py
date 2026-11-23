@@ -17,7 +17,7 @@ from catanatron.state_functions import player_key, player_num_dev_cards, player_
 from catan_agent.actions import action_id
 from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands,
                                  analyze_partner_offers, analyze_resources, analyze_threats,
-                                 analyze_turns_to_win)
+                                 analyze_turns_to_win, compare_lists)
 from catan_agent.fake_llm import FakeModel, legal_ids
 from catan_agent.players import BaselinePlayer
 from catan_agent.seating import seat_players
@@ -30,10 +30,12 @@ MEMORY = {"objective": "city on 12", "observations": "", "reconsider_if": ""}
 PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@tile3:steal_blue", "play_knight", "end_turn"]
 
 
-def visible(game, me) -> tuple:
+def visible(game, me, slow: bool = True) -> tuple:
+    """Everything `me` sees. slow=False leaves out the three tools that replay the log or run the race
+    estimate (about 0.1-0.5 s each late in a game), which the leak test checks on every fourth position."""
     legal = {action_id(game, a) for a in game.playable_actions}
     mate = game.state.colors[(game.state.colors.index(me) + 2) % 4]  # as if partners, for the offers tool
-    return (
+    fast = (
         static_board_text(game),
         static_board_text(game, board_analysis=True),
         player_view(game, me, MEMORY),
@@ -45,10 +47,15 @@ def visible(game, me) -> tuple:
         json.dumps(analyze_actions(game, me, PROBE, legal)),
         json.dumps(analyze_threats(game, me)),
         json.dumps(analyze_discards(game, me)),
-        json.dumps(analyze_hands(game, me)),
-        json.dumps(analyze_turns_to_win(game, me, partner=mate)),
         json.dumps(analyze_partner_offers(game, me, mate, plan={f"needs:{mate.value}": "1 ore",
                                                                 f"spares:{mate.value}": "2 wood"}, offers_left=2)),
+    )
+    if not slow:
+        return fast
+    return fast + (
+        json.dumps(analyze_hands(game, me)),
+        json.dumps(analyze_turns_to_win(game, me, partner=mate)),
+        json.dumps(compare_lists(game, me, [PROBE, ["end_turn"]], [legal, legal], partner=mate)),
     )
 
 
@@ -86,7 +93,8 @@ def test_hidden_information_never_changes_what_a_player_sees():
     checked = 0
     for game in snapshots(range(5), every=13):
         for me in game.state.colors:
-            assert visible(hide_differently(game, me, rng), me) == visible(game, me)
+            slow = checked % 4 == 0  # the slow tools on every fourth position
+            assert visible(hide_differently(game, me, rng), me, slow) == visible(game, me, slow)
             checked += 1
     assert checked > 100
 

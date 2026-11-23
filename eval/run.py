@@ -55,6 +55,7 @@ SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's fl
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
          "hands": "hands", "turns_to_win": "turns_to_win", "prompt_analyses": "prompt_analyses",
+         "compare_lists": "compare_lists",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -320,6 +321,9 @@ def main(argv=None) -> None:
                              "each decision as for baseline_analyses, leaving it the tools that check a list "
                              "(default on); off gives it every analysis as a tool instead; both plays every "
                              "game each way")
+    parser.add_argument("--compare-lists", choices=SWITCH, default="on",
+                        help="the agent's compare_lists tool: 2 or 3 candidate lists by the points each scores "
+                             "and the rounds to win after it (default on); both plays every game each way")
     parser.add_argument("--turns-to-win", choices=SWITCH, default="on",
                         help="the agent's analyze_turns_to_win tool: the rounds each player needs to win, and "
                              "what would slow the fastest opponent (default on); both plays every game each way")
@@ -416,6 +420,7 @@ def main(argv=None) -> None:
               else f"vs {','.join(opponents)}")
     versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
                f"discards tool {args.discards}; analyses in the agent's prompt {args.prompt_analyses}; "
+               f"compare-lists tool {args.compare_lists}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"

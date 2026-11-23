@@ -278,10 +278,11 @@ def test_seat_placement_puts_the_player_where_asked():
 def test_analyze_actions_flags_problems():
     game = bot_game(0)
     me = game.state.current_color()
-    report = analyze_actions(game, me, ["city@0", "road@0-99"], legal_ids=set())
+    report = analyze_actions(game, me, ["city@0", "road@0-99", "settlement@999"], legal_ids=set())
     issues = [issue for step in report["steps"] for issue in step.get("issues", [])]
     assert "not legal right now" in issues
     assert any("no road segment" in issue or "not a valid" in issue for issue in issues)
+    assert "there is no spot 999 to build on" in issues  # a spot that isn't on the board
     assert report["all_steps_ok"] is False
 
 
@@ -307,9 +308,10 @@ def test_the_agent_has_every_tool_without_analyses_in_its_prompt_and_each_settin
                                                **({"prompt_analyses": False} | settings)).tools]
     everything = names()
     assert {"analyze_resources", "analyze_expansion", "analyze_threats", "analyze_hands", "analyze_turns_to_win",
-            "analyze_discards", "analyze_actions", "submit_actions"} <= set(everything)
+            "analyze_discards", "analyze_actions", "compare_lists", "submit_actions"} <= set(everything)
     for setting, tool in (("threats", "analyze_threats"), ("hands", "analyze_hands"),
-                          ("turns_to_win", "analyze_turns_to_win"), ("discards", "analyze_discards")):
+                          ("turns_to_win", "analyze_turns_to_win"), ("discards", "analyze_discards"),
+                          ("compare_lists", "compare_lists")):
         assert set(everything) - set(names(**{setting: False})) == {tool}
 
 
@@ -365,7 +367,7 @@ def test_by_default_the_agent_sees_the_analyses_in_its_prompt_and_is_offered_onl
 
     player = AgentPlayer(Color.RED, model="fake", responder=capture)
     play(player, max_turns=40)
-    assert prompts and all(names == ["analyze_actions", "submit_actions"] for names, _ in prompts)
+    assert prompts and all(names == ["analyze_actions", "compare_lists", "submit_actions"] for names, _ in prompts)
     assert all("ANALYSES of this position" in user and "analyze_resources: {" in user for _, user in prompts)
     assert all("The analyses above are already run for this decision" in user for _, user in prompts)
     # Without them, the agent's prompt and task text are as before the setting existed
@@ -383,3 +385,13 @@ def test_analyze_actions_says_a_monopoly_takes_the_partners_cards_too():
     partner = game.state.colors[(game.state.colors.index(me) + 2) % 4]
     effect = analyze_actions(game, me, ["play_monopoly:ore"], legal_ids=set(), partner=partner)["steps"][0]["effect"]
     assert effect.startswith(f"take every ore the other players hold, {partner.value} (your partner) included")
+
+
+def test_the_agent_is_told_about_compare_lists_unless_it_is_off():
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    assert "compare_lists compares 2 or 3 candidate lists" in player.TASK
+    off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
+    assert "compare_lists" not in off.TASK and [t["name"] for t in off.tools] == ["analyze_actions", "submit_actions"]
+    tools = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=False)
+    tools.point = ("turn", 9)
+    assert "compare_lists scores each by the points and the rounds to win after it" in tools.TASK

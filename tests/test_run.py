@@ -156,3 +156,9 @@ def test_the_analyses_in_the_agents_prompt_are_a_setting_of_the_agent_alone():
     assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no analyses in prompt"]
     for kind in ("baseline", "replan", "baseline_analyses"):
         assert [variant_suffix(v) for v in variants_for(kind, choices, team=False)] == [""]
+
+
+def test_the_compare_lists_tool_is_a_setting_of_the_agent_alone():
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"compare_lists": [True, False]}
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no compare-lists tool"]
+    assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == [""]

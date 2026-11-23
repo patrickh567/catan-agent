@@ -12,7 +12,7 @@ from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
 from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_partner_offers, analyze_resources,
-                                  analyze_threats, analyze_turns_to_win, hand)
+                                  analyze_threats, analyze_turns_to_win, compare_lists, hand)
 from eval.decisions import TASKS, load_tasks
 from eval.situations import grade, load, partner_of, play_out, points
 
@@ -253,3 +253,32 @@ def test_race_plans_reach_the_target_and_keep_to_the_distance_rule():
             assert report["fastest_opponent"]["player"] not in (me.value, game.state.colors[2].value)
         checked += 1
     assert checked > 10
+
+
+def test_compare_lists_puts_a_winning_list_first_and_a_broken_one_last():
+    seen = 0
+    for task, game, me, legal in positions("win_this_turn"):
+        winning = next(e["actions"] for e in analyze_resources(game, me)["points_this_turn"] if e["wins"])
+        broken = ["settlement@999", "end_turn"]
+        report = compare_lists(game, me, [["end_turn"], broken, winning + ["end_turn"]], [legal] * 3,
+                               partner=partner_of(game, me), offers_left=2)
+        first, wrong, win = report["lists"]
+        assert report["best_list"] == 3 and win["your_rounds_to_win_after"] == 0, (task["id"], report)
+        assert first["your_rounds_to_win_after"] >= 1  # after ending the turn, the next build is a turn away
+        assert not wrong["plays_as_written"] and wrong["problems"]
+        assert wrong["your_rounds_to_win_after"].startswith("not estimated")
+        seen += 1
+    assert seen == 4
+
+
+def test_compare_lists_never_scores_a_legal_build_now_worse_than_ending_the_turn():
+    pairs = 0
+    for situation in ("double_build", "settlement_now", "city_now", "spend_big_hand"):
+        for task, game, me, legal in positions(situation):
+            for build in sorted(a for a in legal if a.startswith(("city@", "settlement@"))):
+                report = compare_lists(game, me, [["end_turn"], [build, "end_turn"]], [legal] * 2,
+                                       partner=partner_of(game, me), offers_left=2)
+                wait, now = (e["your_rounds_to_win_after"] for e in report["lists"])
+                assert isinstance(wait, str) or isinstance(now, str) or now <= wait, (task["id"], build, report)
+                pairs += 1
+    assert pairs > 20

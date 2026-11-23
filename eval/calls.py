@@ -24,7 +24,7 @@ from catan_agent.boardsvg import PLAYER_FILL
 from .run import tool_calls
 
 TOOLS = ["analyze_resources", "analyze_expansion", "analyze_threats", "analyze_hands", "analyze_turns_to_win",
-         "analyze_partner_offers", "analyze_discards", "analyze_actions", "submit_actions"]
+         "analyze_partner_offers", "analyze_discards", "analyze_actions", "compare_lists", "submit_actions"]
 PLAN_ARGS = ["strategy", "threats", "my_next", "my_needs", "my_spares", "partner_next", "partner_needs",
              "partner_spares", "objective", "observations", "reconsider_if"]
 DECISIONS = {"setup": "setup", "pre_roll": "before rolling", "turn": "main turn", "discard": "discard",
@@ -123,6 +123,12 @@ def summarize(tool: str, result) -> tuple[str, str]:
         targets = result.get("robber_targets")
         robber = f" · robber: {targets[0]['action']}" if isinstance(targets, list) and targets else ""
         return f"leader: {result.get('leading_opponent', '?')}{robber}", ""
+    if tool == "compare_lists":
+        if "lists" not in result:
+            return result.get("note", ""), ""
+        parts = [f"{e['list']}: {e['victory_points']}, {e['your_rounds_to_win_after']} rounds"
+                 + ("" if e["plays_as_written"] else " (problems)") for e in result["lists"]]
+        return f"best {result['best_list']} · " + "; ".join(parts), ""
     if tool == "analyze_turns_to_win":
         if "players" not in result:
             return result.get("note", ""), ""

@@ -391,7 +391,15 @@ def _spot_problem(board, graph, n, placed: set, color, partner) -> str:
 
 def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
                     partner_hand: dict | None = None) -> dict:
-    """Walk a candidate list of action ids in order: cost, problems, and effects of each step.
+    """Walk a candidate list of action ids in order: cost, problems, and effects of each step (_walk_list)."""
+    return _walk_list(game, color, ids, legal_ids, partner, offers_left, partner_hand)[0]
+
+
+def _walk_list(game, color, ids, legal_ids, partner=None, offers_left: int = 0,
+               partner_hand: dict | None = None) -> tuple[dict, dict]:
+    """Walk a candidate list of action ids in order: cost, problems, and effects of each step. Returns the
+    report, and the position the list leaves (for compare_lists): a copy of the board with its placeable
+    buildings and roads and its robber move, and the hand, points, pieces and knights after it.
     In 2 vs 2 games, `partner` is the partner's color and `offers_left` the trade offers left this turn;
     an offer's effect assumes the partner accepts. With open hands, `partner_hand` is the partner's hand,
     and an offer that asks for cards the partner doesn't hold is flagged."""
@@ -421,6 +429,9 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
         step, issues = {"action": aid}, []
         if i == 0 and aid not in legal_ids:
             issues.append("not legal right now")
+        if kind in ("settlement", "city") and arg not in graph:  # nothing to pay for, place or count
+            steps.append(step | {"issues": issues + [f"there is no spot {arg} to build on"]})
+            continue
         cost = COSTS.get(kind)
         if kind == "road" and (setup or free_roads):
             cost, free_roads = None, max(0, free_roads - 1)
@@ -460,6 +471,11 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
                 else:
                     issues.append(f"spot {n} has {_owned(building, color, partner)}: only its owner can "
                                   "upgrade it to a city")
+            if kind == "city" and n in settlements and road_board is not None:
+                try:
+                    road_board.build_city(color, n)
+                except ValueError:
+                    pass  # a settlement this list couldn't place
             for tile in node_tiles(catan_map, n):
                 prod[tile.resource.lower()] += pips(tile.number) / 36
             vp += 1
@@ -547,6 +563,8 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             if tile is None:
                 issues.append("no such tile")
             else:
+                if road_board is not None:
+                    road_board.robber_coordinate = next(c for c, t in catan_map.land_tiles.items() if t is tile)
                 blocked = Counter()
                 for n in tile.nodes.values():
                     if (b := board.buildings.get(n)) and tile.resource is not None:
@@ -605,7 +623,7 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
     if total > state.discard_limit:
         out["discard_risk_after"] = (f"{total} cards after this list: a 7 before your next turn would make you "
                                      f"discard {total // 2}")
-    return out
+    return out, {"board": road_board, "hand": dict(h), "vp": vp, "pieces": pieces, "knights": knights}
 
 
 def analyze_threats(game, color, partner=None) -> dict:
@@ -953,23 +971,30 @@ def _spot_gain(catan_map, node, robber_tile) -> dict[str, float]:
     return gain
 
 
-def _race_plan(game, c, h: dict, vp: int, odds: dict, max_rounds: float = 30) -> tuple[float | None, list[str], list]:
-    """Rounds of rolls until player c reaches the points to win, building greedily the points that take the
-    fewest rounds each: cities, settlements on open spots within 2 roads (then cities on them), longest road
+def _race_plan(game, c, h: dict, vp: int, odds: dict, board=None, pieces: dict | None = None,
+               knights: int | None = None, max_rounds: float = 30,
+               follow: list[str] | None = None) -> tuple[float | None, list[str], list]:
+    """Rounds of rolls until player c reaches the points to win, building greedily (the faster of two greedy
+    orders, _greedy_race) from cities, settlements on open spots within 2 roads (then cities on them), longest road
     (up to 2 roads), largest army and victory-point cards (development cards, at the deck's odds). Returns the
-    rounds (None if beyond max_rounds), the plan as text, and its steps (what, cost)."""
-    state, board = game.state, game.state.board
+    rounds (None if beyond max_rounds), the plan as text, and its steps (what, cost). `board`, `pieces` and
+    `knights` give another position than the game's, such as the one a candidate list leaves; `follow`, the
+    builds of another plan (option keys, _option_key), tried first in their order as a third plan."""
+    state = game.state
+    board = board if board is not None else state.board
     catan_map = board.map
     robber_tile = catan_map.land_tiles[board.robber_coordinate].id
-    per_round = {r: 4 * p for r, p in production(game, c).items()}
-    rates, left = trade_rates(game, c), pieces_left(state, c)
+    per_round = {r: 4 * p for r, p in _production_on(board, c).items()}
+    rates, left = _rates_on(board, c), dict(pieces or pieces_left(state, c))
     options = []  # (what, cost, points, production gain, spot)
-    for n in get_player_buildings(state, c, SETTLEMENT):
+    for n in sorted(n for n, (owner, kind) in board.buildings.items() if owner == c and kind == SETTLEMENT):
         options.append((f"city on {n}", COSTS["city"], 1, _spot_gain(catan_map, n, robber_tile), None))
-    if left["settlement"]:
+    if left["settlement"] or left["city"]:  # with no settlement left, a city returns one
         dist, _ = _distances(board, c, 2)
         spots = sorted((n for n in board.board_buildable_ids if n in dist),
                        key=lambda n: (-(node_pips(catan_map, n) - 2 * dist[n]), dist[n], n))[:4]
+        named = {int(key.split()[2]) for key in follow or [] if key.startswith("settlement on ")}
+        spots += sorted(n for n in named if n in dist and n in board.board_buildable_ids and n not in spots)
         for n in spots:
             cost = Counter(COSTS["settlement"]) + Counter({r: dist[n] for r in COSTS["road"]})
             roads = f" ({dist[n]} road{'s' if dist[n] != 1 else ''})" if dist[n] else ""
@@ -980,8 +1005,8 @@ def _race_plan(game, c, h: dict, vp: int, odds: dict, max_rounds: float = 30) ->
             options.append((f"longest road ({', '.join(roads)})", {r: len(roads) for r in COSTS["road"]}, 2, {},
                             None))
     holder, size = get_largest_army(state)
-    played = state.player_state[f"{player_key(state, c)}_PLAYED_KNIGHT"]
-    if holder != c and odds.get("knight"):
+    played = knights if knights is not None else state.player_state[f"{player_key(state, c)}_PLAYED_KNIGHT"]
+    if holder != c and not (played >= 3 and played > (size or 0)) and odds.get("knight"):
         knights = max(3, (size or 0) + 1) - played
         cards = knights / odds["knight"]
         options.append((f"largest army ({knights} more knight{'s' if knights != 1 else ''}, about {cards:.0f} "
@@ -990,20 +1015,47 @@ def _race_plan(game, c, h: dict, vp: int, odds: dict, max_rounds: float = 30) ->
         cards = 1 / odds["victory_point"]
         options.append((f"a victory-point card (about {cards:.0f} development cards)",
                         {r: n * cards for r, n in COSTS["dev_card"].items()}, 1, {}, None))
-    rounds, plan, steps, hand_now, settlements = 0.0, [], [], dict(h), left["settlement"]
-    cities = left["city"]
-    while vp < game.vps_to_win:
+    vp_target = game.vps_to_win
+    orders = ["per_point", "soonest"] + ([list(follow)] if follow else [])
+    runs = [_greedy_race(list(options), dict(h), dict(per_round), rates, left, vp, vp_target, board, order, max_rounds)
+            for order in orders]
+    finished = [run for run in runs if run[0] is not None]
+    return min(finished, key=lambda run: run[0]) if finished else runs[0]
+
+
+def _option_key(what: str) -> str:
+    """An option's name without its details: "city on 12", "settlement on 30", "longest road", ..."""
+    found = re.match(r"(city on \d+|settlement on \d+|longest road|largest army|a victory-point card)", what)
+    return found[1] if found else what
+
+
+def _greedy_race(options, hand_now, per_round, rates, left, vp, target, board, order, max_rounds):
+    """One greedy plan for _race_plan: at each step the option with the fewest rounds per point ("per_point"),
+    the fewest rounds ("soonest"), or the next of a list of option keys to follow (then per point). No order is
+    always the fastest, so _race_plan keeps the fastest plan."""
+    rounds, plan, steps = 0.0, [], []
+    settlements, cities = left["settlement"], left["city"]
+    follow = list(order) if isinstance(order, list) else []
+    while vp < target:
         best = None
         for i, (what, cost, points, gain, spot) in enumerate(options):
             if (what.startswith("city") and not cities) or (what.startswith("settlement") and not settlements):
                 continue
             t = rounds_to_afford(hand_now, cost, per_round, rates, max_rounds - rounds)
-            if t is not None and (best is None or (t / points, -points) < (best[0] / best[3], -best[3])):
-                best = (t, i, cost, points)
+            if t is None:
+                continue
+            if follow:
+                key = (follow.index(_option_key(what)) if _option_key(what) in follow else len(follow), t / points)
+            else:
+                key = (t, -points) if order == "soonest" else (t / points, -points)
+            if best is None or key < best[0]:
+                best = (key, t, i, cost, points)
         if best is None:
             return None, plan, steps
-        t, i, cost, points = best
+        _, t, i, cost, points = best
         what, _, _, gain, spot = options.pop(i)
+        if _option_key(what) in follow:
+            follow.remove(_option_key(what))
         rounds += t
         hand_now = {r: hand_now[r] + t * per_round[r] - cost.get(r, 0) for r in NAMES}
         for r in NAMES:  # cover what the build lacked with bank trades from the cards left over
@@ -1096,4 +1148,131 @@ def analyze_turns_to_win(game, color, partner=None, partner_hand: dict | None = 
     out["note"] = ("Rounds at each player's expected production (4 rolls a round, the robber's tile excluded), with "
                    "bank trades at their rates; development-card points at the deck's odds. Opponents' hidden "
                    "victory-point cards aren't counted, and nobody's plans get in each other's way.")
+    return out
+
+
+def _production_on(board, color) -> dict[str, float]:
+    """production(), on any board: expected cards per roll from color's buildings, the robber's tile excluded."""
+    robber_tile = board.map.land_tiles[board.robber_coordinate].id
+    out = dict.fromkeys(NAMES, 0.0)
+    for node, (owner, kind) in board.buildings.items():
+        if owner == color:
+            for tile in node_tiles(board.map, node):
+                if tile.id != robber_tile:
+                    out[tile.resource.lower()] += (2 if kind == CITY else 1) * pips(tile.number) / 36
+    return {r: round(p, 3) for r, p in out.items()}
+
+
+def _rates_on(board, color) -> dict[str, int]:
+    """trade_rates(), on any board."""
+    ports = board.get_player_port_resources(color)
+    rates = dict.fromkeys(NAMES, 3 if None in ports else 4)
+    for resource in ports:
+        if resource is not None:
+            rates[resource.lower()] = 2
+    return rates
+
+
+def _rounds(value) -> float | str:
+    return "more than 30" if value is None or value >= 99 else round(value, 1)
+
+
+def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int = 0,
+                  partner_hand: dict | None = None) -> dict:
+    """Two or three candidate lists side by side: whether each plays as written (analyze_actions' checks), the
+    points it scores, the cards it leaves and the risk on a 7, and the rounds to win after it for the player and
+    for the fastest opponent: analyze_turns_to_win's race, run on the position the list leaves (its buildings,
+    roads and robber move on a copy of the board; the hand, points, pieces and knights after it). Opponents lose
+    longest road or largest army when the list takes it. Also the race if the player ends its turn now.
+    `legal_ids` holds, for each list, the ids that are legal as its first step."""
+    from .hands import PublicReplay
+
+    state, board = game.state, game.state.board
+    if state.is_initial_build_phase:
+        return {"note": "During setup there is one placement to choose: analyze_expansion ranks the open spots."}
+    lists = [list(ids) for ids in lists if ids][:3]
+    if not lists:
+        return {"error": "Give 2 or 3 candidate lists of action ids."}
+    replay, odds = PublicReplay(game, color), dev_card_odds(game, color)
+    team = {color} | ({partner} if partner is not None else set())
+    rivals = [c for c in state.colors if c not in team]
+    rival_hands = {c: {r: sum(p * h[i] for h, p in replay.hands[c].items()) for i, r in enumerate(NAMES)}
+                   for c in rivals}
+    holder, size = get_largest_army(state)
+
+    def fastest(on_board, army_lost_by=None) -> tuple:
+        best = None
+        for c in rivals:
+            vp = get_visible_victory_points(state, c)
+            if board.road_color == c and on_board.road_color != c:
+                vp -= 2  # the list took longest road from them
+            elif on_board.road_color == c and board.road_color != c:
+                vp += 2
+            if c == army_lost_by:
+                vp -= 2
+            rounds, _, _ = _race_plan(game, c, rival_hands[c], vp, odds, board=on_board)
+            rounds = 99 if rounds is None else rounds
+            if best is None or rounds < best[1]:
+                best = (c, rounds)
+        return best
+
+    def mine_after(h, vp, on_board, pieces=None, knights=None, ends_turn=True, follow=None):
+        """The player's rounds to win from a position, and the plan's builds. After its turn ends it builds
+        again only on its next turn, a round later and a round of production richer."""
+        if vp >= game.vps_to_win:
+            return 0.0, []
+        if ends_turn:
+            h = {r: h[r] + 4 * p for r, p in _production_on(on_board, color).items()}
+        rounds, _, steps = _race_plan(game, color, h, vp, odds, board=on_board, pieces=pieces, knights=knights,
+                                      follow=follow)
+        return (None if rounds is None else rounds + (1 if ends_turn else 0)), steps
+
+    now, now_steps = mine_after(hand(game, color), get_actual_victory_points(state, color), board)
+    reference = [_option_key(what) for what, _ in now_steps]  # what ending the turn now would build, in order
+    out = {}
+    if rivals:
+        rival = fastest(board)
+        out["if_you_end_your_turn_now"] = {"your_rounds_to_win": _rounds(now),
+                                           "fastest_opponent": f"{rival[0].value}: {_rounds(rival[1])} rounds"}
+    entries, keys = [], []
+    for i, ids in enumerate(lists):
+        report, after = _walk_list(game, color, ids, legal_ids[i] if i < len(legal_ids) else set(), partner,
+                                   offers_left, partner_hand)
+        entry = {"list": i + 1, "actions": [s["action"] for s in report["steps"]],
+                 "plays_as_written": report["all_steps_ok"], "victory_points": report["victory_points"],
+                 "hand_after": report["hand_after"]}
+        problems = [f"{s['action']}: {'; '.join(s['issues'])}" for s in report["steps"] if s.get("issues")]
+        if problems:
+            entry["problems"] = problems[:3]
+        if "discard_risk_after" in report:
+            entry["discard_risk_after"] = report["discard_risk_after"]
+        if not report["all_steps_ok"]:  # its points and position aren't what it would really leave
+            entry["your_rounds_to_win_after"] = "not estimated: the list doesn't play as written"
+            entries.append(entry)
+            keys.append((True, 99, 0, 0, 0))
+            continue
+        vp_after = int(report["victory_points"].split(" -> ")[1])
+        built = {f"{kind} on {spot}" for kind, spot in (parse_id(a) for a in entry["actions"])
+                 if kind in ("city", "settlement")}
+        rounds, _ = mine_after(after["hand"], vp_after, after["board"], after["pieces"], after["knights"],
+                               ends_turn="end_turn" in entry["actions"],
+                               follow=[key for key in reference if key not in built])
+        entry["your_rounds_to_win_after"] = _rounds(rounds)
+        key = (False, 99 if rounds is None else rounds)
+        if rivals:
+            took_army = (holder in rivals and after["knights"] >= 3 and after["knights"] > (size or 0))
+            rival = fastest(after["board"], holder if took_army else None)
+            entry["fastest_opponent_after"] = f"{rival[0].value}: {_rounds(rival[1])} rounds"
+            key += (-rival[1],)
+        exposed = sum(after["hand"].values())
+        key += (exposed // 2 if exposed > state.discard_limit else 0, -vp_after)  # then a 7's cost, points now
+        entries.append(entry)
+        keys.append(key)
+    out["lists"] = entries
+    out["best_list"] = min(range(len(entries)), key=lambda i: (keys[i], i)) + 1
+    out["note"] = ("Rounds of rolls from now (one turn each), at expected production with bank trades, as "
+                   "analyze_turns_to_win estimates them; a list that wins needs 0, and after a list that ends your "
+                   "turn you build again only on your next turn. Best: plays as written, then the fewest rounds "
+                   "for you, then the most for the fastest opponent, then the fewest cards a 7 would cost "
+                   "you, then the most points now.")
     return out

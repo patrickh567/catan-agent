@@ -30,7 +30,7 @@ from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
 from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands, analyze_partner_offers,
-                       analyze_resources, analyze_threats, analyze_turns_to_win, hand)
+                       analyze_resources, analyze_threats, analyze_turns_to_win, compare_lists, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
@@ -263,6 +263,15 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+COMPARE_LISTS = _tool(
+    "compare_lists",
+    "Compare 2 or 3 candidate lists for this decision side by side: whether each plays as written, the points it "
+    "scores, the cards it leaves and the risk on a 7, and the rounds to win after it for you and for the fastest "
+    "opponent (analyze_turns_to_win's estimate, run on the position each list leaves), with the race if you end "
+    "your turn now. No side effects.",
+    {"lists": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
+               "description": "2 or 3 candidate lists of action ids, each as you would submit it."}},
+)
 ANALYZE_TURNS_TO_WIN = _tool(
     "analyze_turns_to_win",
     "How many rounds of rolls (one turn each) every player needs to reach the points to win, at their expected "
@@ -455,7 +464,7 @@ class TeamMember:
         return None
 
 
-NEEDS_A_LIST = ("analyze_actions",)  # analyses that check a candidate list: none can run before there is one
+NEEDS_A_LIST = ("analyze_actions", "compare_lists")  # analyses of candidate lists: none run before there are some
 
 
 class LLMPlayer(TeamMember, Player):
@@ -470,7 +479,7 @@ class LLMPlayer(TeamMember, Player):
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
-                 turns_to_win: bool = True, prompt_analyses: bool = True):
+                 turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -485,6 +494,7 @@ class LLMPlayer(TeamMember, Player):
         self.hands = hands  # and analyze_hands
         self.turns_to_win = turns_to_win  # and analyze_turns_to_win
         self.prompt_analyses = prompt_analyses  # the agent: the analyses that need no input, in its prompt
+        self.compare_lists = compare_lists  # and its compare_lists tool
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -646,7 +656,8 @@ class LLMPlayer(TeamMember, Player):
         optional += [ANALYZE_TURNS_TO_WIN] if self.turns_to_win else []
         optional += [ANALYZE_DISCARDS] if self.discards else []
         optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
-        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS]
+        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS,
+                *([COMPARE_LISTS] if self.compare_lists else [])]
 
     def analyses(self, game, legal: dict | None) -> dict:
         """Each analysis tool that is on, as a function of a call's arguments, for this decision."""
@@ -666,6 +677,10 @@ class LLMPlayer(TeamMember, Player):
                 game, self.color, args.get("actions") or [],
                 self._legal_ids(game, legal or {}, args.get("actions") or []), partner=self.partner,
                 offers_left=offers, partner_hand=shown),
+            "compare_lists": lambda args: compare_lists(
+                game, self.color, args.get("lists") or [],
+                [self._legal_ids(game, legal or {}, ids) for ids in args.get("lists") or []],
+                partner=self.partner, offers_left=offers, partner_hand=shown),
         }
         return {tool["name"]: functions[tool["name"]] for tool in self.analysis_tools()}
 
@@ -893,9 +908,11 @@ class AgentPlayer(LLMPlayer):
         budget = (f"they have no side effects; this decision allows {self.budget.model_calls} model calls and "
                   f"{self.budget.analysis_calls} analyses")
         if self.prompt_analyses:
+            compare = (", and compare_lists compares 2 or 3 candidate lists by the points each scores and the "
+                       "rounds to win after it") if self.compare_lists else ""
             text = (f"The analyses above are already run for this decision. Use the tools for what they don't cover "
-                    f"({budget}): analyze_actions checks a list step by step. Then call submit_actions. Simple "
-                    "decisions can be submitted right away.")
+                    f"({budget}): analyze_actions checks a list step by step{compare}. Then call submit_actions. "
+                    "Simple decisions can be submitted right away.")
         else:
             text = (f"Use the analysis tools when they would help ({budget}), then call submit_actions. Simple "
                     "decisions can be submitted right away. On your turn after rolling, analyze_resources lists the "
@@ -905,6 +922,9 @@ class AgentPlayer(LLMPlayer):
             if self.offers_partner_tool and self.point and self.point[0] == "turn":
                 text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
                          "build.")
+            if self.compare_lists and self.point and self.point[0] == "turn":
+                text += (" To choose between candidate lists, compare_lists scores each by the points and the "
+                         "rounds to win after it.")
         if self.shown_suggestions:  # set by messages() before it reads this
             facts = ("the analyses above give" if self.prompt_analyses
                      else "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives")

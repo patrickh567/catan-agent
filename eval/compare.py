@@ -44,12 +44,14 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "hands": (True, "no hands tool", False),
     "turns_to_win": (True, "no turns-to-win tool", False),
     "prompt_analyses": (True, "no analyses in prompt", False),
+    "compare_lists": (True, "no compare-lists tool", False),
     "board_analysis": (False, "board analysis", False),
     "trade_builds": (True, "no trade builds", False),
     "knight_robber": (True, "no knight robber moves", False),
 }
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
           "discards": False, "partner_offers": False, "hands": False, "turns_to_win": False, "prompt_analyses": False,
+          "compare_lists": False,
           "board_analysis": True,
           "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
@@ -58,7 +60,7 @@ ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysi
 # tools, and baseline_analyses, in its prompt
 AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands", "turns_to_win")
 TOOL_KINDS = ("agent", "baseline_analyses")
-AGENT_ONLY = ("prompt_analyses",)  # settings of the agent alone
+AGENT_ONLY = ("prompt_analyses", "compare_lists")  # settings of the agent alone
 
 
 def effort_rank(effort) -> int:
