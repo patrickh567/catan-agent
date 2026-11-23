@@ -237,8 +237,10 @@ def test_the_rules_say_what_happens_when_a_step_cant_be_played():
             "list ends before the decision is finished, the rest of the decision is played by default moves "
             "(end_turn when it is legal, otherwise the first legal action listed).") in prompts[BaselinePlayer]
     assert "asked again" not in prompts[BaselinePlayer]
-    for cls in (ReplanPlayer, AgentPlayer):  # four calls: asked again while they last
-        assert "you will be asked again, up to 4 model calls per decision; after that" in prompts[cls]
+    # four calls: asked again while they last (the agent: six in a close race)
+    assert "you will be asked again, up to 4 model calls per decision; after that" in prompts[ReplanPlayer]
+    assert ("you will be asked again, up to 4 model calls per decision (6 once a player is within 2 points of "
+            "winning); after that") in prompts[AgentPlayer]
     # A declined offer promises no new call either
     assert "if not, your list goes on anyway, and a later step that needed the cards won't be legal" \
         in prompts[BaselinePlayer]
@@ -502,3 +504,34 @@ def test_each_decision_knows_whether_the_race_is_close():
     while game.winning_color() is None and game.state.num_turns < 80:
         game.play_tick()
     assert 0 < player.stats["close_race_decisions"] < player.stats["decision_points"]
+
+
+def test_in_a_close_race_a_decision_gets_the_larger_budget():
+    def silent(meter, **kwargs):  # never submits: every decision uses its whole budget of calls
+        meter.calls += 1
+        meter.output_tokens += 100
+        return FakeResponse([])
+
+    def calls_used(**settings):
+        player = AgentPlayer(Color.RED, model="fake", responder=silent, **settings)
+        game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0, vps_to_win=4)
+        while game.winning_color() is None and game.state.num_turns < 30:
+            game.play_tick()
+        return player, set(calls_per_decision_point(player).values())
+    player, used = calls_used()  # with 4 to win, setup isn't a close race and every decision after it is
+    assert used == {4, 6} and player.stats["close_race_decisions"] > 0
+    assert "up to 4 model calls per decision (6 once a player is within 2 points of winning)" in player.system_prompt
+    player, used = calls_used(close_race_budget=False)
+    assert used == {4} and "once a player is within 2 points" not in player.system_prompt
+    for cls in (ReplanPlayer, BaselinePlayer):  # the setting is the agent's
+        other = cls(Color.RED, model="fake", responder=silent)
+        assert other.race_budget is None
+
+
+def test_the_task_text_states_the_decisions_budget():
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    player.point = ("turn", 9)
+    player.point_budget = player.race_budget
+    assert "this decision allows 6 model calls and 10 analyses" in player.TASK
+    player.point_budget = player.budget
+    assert "this decision allows 4 model calls and 6 analyses" in player.TASK

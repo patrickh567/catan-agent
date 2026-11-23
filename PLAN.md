@@ -129,7 +129,7 @@ flowchart TD
     engine --> observe
 ```
 
-**Starting budget per decision point:** four model calls, six analysis calls, and 4,000 generated tokens, counting reasoning tokens. Tune on pilot games, then freeze.
+**Starting budget per decision point:** four model calls, six analysis calls, and 4,000 generated tokens, counting reasoning tokens. Tune on pilot games, then freeze. In a close race (a player within 2 points of winning) the agent gets two more calls, four more analyses and twice the tokens (`--close-race-budget off|both`): its lead over `baseline_analyses` came from close races, and it used all four calls in only 4.9% of its decisions.
 
 ### 5.6 Rules shared by every condition
 

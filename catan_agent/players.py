@@ -93,8 +93,9 @@ DEFAULT_MOVES = "default moves (end_turn when it is legal, otherwise the first l
 ONE_CALL = ("You get one model call per decision: if a step turns out not to be legal when its turn comes, or your "
             "list ends before the decision is finished, the rest of the decision is played by " + DEFAULT_MOVES + ".")
 MORE_CALLS = ("If a step turns out not to be legal when its turn comes, or your list ends before the decision is "
-              "finished, you will be asked again, up to {model_calls} model calls per decision; after that, the rest "
-              "of the decision is played by " + DEFAULT_MOVES + ".")
+              "finished, you will be asked again, up to {model_calls} model calls per decision{close_race}; after "
+              "that, the rest of the decision is played by " + DEFAULT_MOVES + ".")
+CLOSE_RACE_CALLS = " ({close_calls} once a player is within 2 points of winning)"
 NEW_INFO = (" You are also asked again after your partner answers a trade offer and after your robber steals a "
             "card, with what happened, while calls last.")
 OWN_PLAN = ("You can keep a short plan between decisions: when you submit, fill objective, observations and "
@@ -130,7 +131,8 @@ SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
                   trading: bool = True, structured: bool = False, open_hands: bool = False,
-                  model_calls: int = 1, board_analysis: bool = False, asked_after_new_info: bool = False) -> str:
+                  model_calls: int = 1, board_analysis: bool = False, asked_after_new_info: bool = False,
+                  close_race_calls: int | None = None) -> str:
     """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
     trading off, the prompt says nothing about trading with the partner. `model_calls` (per decision) decides
     what the rules say happens when a step can't be played; board_analysis adds each spot's pip total."""
@@ -151,7 +153,8 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
         plan = OWN_PLAN
     if shared_plan and partner_is_person:
         plan += PERSON_PARTNER.format(**values, their_part=THEIR_PART.format(**values) if structured else "")
-    step_fails = ONE_CALL if model_calls <= 1 else MORE_CALLS.format(model_calls=model_calls)
+    close_race = CLOSE_RACE_CALLS.format(close_calls=close_race_calls) if close_race_calls else ""
+    step_fails = ONE_CALL if model_calls <= 1 else MORE_CALLS.format(model_calls=model_calls, close_race=close_race)
     asked_after_new_info = asked_after_new_info and model_calls > 1
     if asked_after_new_info:
         step_fails += NEW_INFO
@@ -502,6 +505,16 @@ class LLMPlayer(TeamMember, Player):
     DEFAULT_BUDGET = Budget()
     TASK = ""
     STOPS_FOR_NEW_INFO = False  # whether the stop_after_new_info setting applies (the agent's)
+    GROWS_IN_CLOSE_RACES = False  # whether the close_race_budget setting applies (the agent's)
+
+    @property
+    def race_budget(self) -> Budget | None:
+        """The budget of a decision in a close race, if larger: two more model calls, four more analyses and
+        twice the generated tokens (6, 10 and 8,000 for the agent's default)."""
+        if not (self.GROWS_IN_CLOSE_RACES and self.close_race_budget):
+            return None
+        b = self.budget
+        return Budget(b.model_calls + 2, b.analysis_calls + 4, b.output_tokens * 2)
 
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
@@ -510,7 +523,7 @@ class LLMPlayer(TeamMember, Player):
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
                  turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
                  stop_after_new_info: bool = True, compare_pointer: bool = True,
-                 close_race_pointer: bool = True, win_chance: bool = True):
+                 close_race_pointer: bool = True, win_chance: bool = True, close_race_budget: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -530,6 +543,7 @@ class LLMPlayer(TeamMember, Player):
         self.compare_pointer = compare_pointer  # and its task text sending it to compare_lists on main turns
         self.close_race_pointer = close_race_pointer  # and, in a close race, to lists that win or slow the leader
         self.win_chance = win_chance  # and compare_lists' chance that an opponent wins on its next turn
+        self.close_race_budget = close_race_budget  # and a larger budget in close races
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -541,6 +555,7 @@ class LLMPlayer(TeamMember, Player):
         self.point = None
         self.news_since: tuple | None = None  # (what, record index) of a step whose result is news
         self.in_close_race = False  # whether some player was within 2 points of winning when this decision began
+        self.point_budget = self.budget  # this decision's budget: larger in a close race (race_budget)
         self.used = Counter()
         self.stats = Counter()
         self.trace: list[dict] = []
@@ -557,6 +572,7 @@ class LLMPlayer(TeamMember, Player):
         self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
                                             self.trading, self.structured, self.open_hands and self.partner is not None,
                                             model_calls=self.budget.model_calls, board_analysis=self.board_analysis,
+                                            close_race_calls=self.race_budget and self.race_budget.model_calls,
                                             asked_after_new_info=self.STOPS_FOR_NEW_INFO and self.stop_after_new_info)
                               if game is not None else "")
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
@@ -575,6 +591,7 @@ class LLMPlayer(TeamMember, Player):
             self.point, self.queue, self.used = point, [], Counter()
             self.news_since = None
             self.in_close_race = close_race(game, self.color)
+            self.point_budget = (self.race_budget or self.budget) if self.in_close_race else self.budget
             self.stats["decision_points"] += 1
             self.stats["close_race_decisions"] += self.in_close_race
         note = self._new_info_note(game)
@@ -815,14 +832,14 @@ class LLMPlayer(TeamMember, Player):
         return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 
     def _can_call(self) -> bool:
-        return (self.used["model_calls"] < self.budget.model_calls
-                and self.budget.output_tokens - self.used["output_tokens"] >= MIN_CALL_TOKENS)
+        return (self.used["model_calls"] < self.point_budget.model_calls
+                and self.point_budget.output_tokens - self.used["output_tokens"] >= MIN_CALL_TOKENS)
 
     def _call(self, entry: dict, **kwargs):
         """One metered model call inside this decision point's budget. None if over budget or the API failed."""
         if not self._can_call():
             return None
-        room = self.budget.output_tokens - self.used["output_tokens"]
+        room = self.point_budget.output_tokens - self.used["output_tokens"]
         extra = {"reasoning": {"effort": self.effort}} if self.effort else {}
         before = self.meter.snapshot()
         self.used["model_calls"] += 1
@@ -968,6 +985,7 @@ class AgentPlayer(LLMPlayer):
     LABEL = "Agent (tools)"
     DEFAULT_BUDGET = Budget()
     STOPS_FOR_NEW_INFO = True
+    GROWS_IN_CLOSE_RACES = True
 
     @property
     def tools(self) -> list[dict]:
@@ -997,8 +1015,8 @@ class AgentPlayer(LLMPlayer):
 
     @property
     def TASK(self) -> str:
-        budget = (f"they have no side effects; this decision allows {self.budget.model_calls} model calls and "
-                  f"{self.budget.analysis_calls} analyses")
+        budget = (f"they have no side effects; this decision allows {self.point_budget.model_calls} model calls "
+                  f"and {self.point_budget.analysis_calls} analyses")
         if self.prompt_analyses:
             compare = (", and compare_lists compares 2 or 3 candidate lists by the points each scores and the "
                        "rounds to win after it") if self.compare_lists else ""
@@ -1040,7 +1058,7 @@ class AgentPlayer(LLMPlayer):
         analyses = {name: run for name, run in self.analyses(game, legal).items() if name in offered}
         items = self.messages(game, playable_actions, note)
         while self._can_call():
-            last = self.used["model_calls"] == self.budget.model_calls - 1
+            last = self.used["model_calls"] == self.point_budget.model_calls - 1
             resp = self._call(entry, input=items, tools=self.tools,
                               tool_choice=force("submit_actions") if last else "auto")
             if resp is None:
@@ -1062,7 +1080,7 @@ class AgentPlayer(LLMPlayer):
                         self.stats["rejected_submissions"] += 1
                     plan = ids
                 elif call.name in analyses:
-                    if self.used["analysis_calls"] >= self.budget.analysis_calls:
+                    if self.used["analysis_calls"] >= self.point_budget.analysis_calls:
                         result = {"error": "No analyses left for this decision. Call submit_actions now."}
                     else:
                         self.used["analysis_calls"] += 1

@@ -49,6 +49,7 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "compare_pointer": (True, "no compare pointer", False),
     "close_race_pointer": (True, "no close-race pointer", False),
     "win_chance": (True, "no win chance", False),
+    "close_race_budget": (True, "no close-race budget", False),
     "board_analysis": (False, "board analysis", False),
     "trade_builds": (True, "no trade builds", False),
     "knight_robber": (True, "no knight robber moves", False),
@@ -56,7 +57,7 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
           "discards": False, "partner_offers": False, "hands": False, "turns_to_win": False, "prompt_analyses": False,
           "compare_lists": False, "stop_after_new_info": False, "compare_pointer": False, "close_race_pointer": False,
-          "win_chance": False,
+          "win_chance": False, "close_race_budget": False,
           "board_analysis": True,
           "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
@@ -66,7 +67,7 @@ ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysi
 AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands", "turns_to_win")
 TOOL_KINDS = ("agent", "baseline_analyses")
 AGENT_ONLY = ("prompt_analyses", "compare_lists", "stop_after_new_info", "compare_pointer",  # the agent alone
-              "close_race_pointer", "win_chance")
+              "close_race_pointer", "win_chance", "close_race_budget")
 
 
 def effort_rank(effort) -> int:
