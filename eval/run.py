@@ -55,7 +55,7 @@ SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's fl
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
          "hands": "hands", "turns_to_win": "turns_to_win", "prompt_analyses": "prompt_analyses",
-         "compare_lists": "compare_lists",
+         "compare_lists": "compare_lists", "stop_after_new_info": "stop_after_new_info",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -161,7 +161,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
         "reasoning_tokens": usage["reasoning_tokens"], "fallbacks": stats["fallbacks"],
         "rejected_submissions": stats["rejected_submissions"], "replans": stats["replans"],
         "api_errors": stats["api_errors"], "tool_errors": stats["tool_errors"],
-        "analyses_in_prompt": stats["analyses_in_prompt"],
+        "analyses_in_prompt": stats["analyses_in_prompt"], "stops_for_new_info": stats["stops_for_new_info"],
         "planned_steps": stats["planned_steps"], "forced": stats["forced"],
         "plan_changes": stats["plan_changes"],
         "decision_seconds_mean": round(statistics.fmean(latencies), 2) if latencies else 0.0,
@@ -321,6 +321,10 @@ def main(argv=None) -> None:
                              "each decision as for baseline_analyses, leaving it the tools that check a list "
                              "(default on); off gives it every analysis as a tool instead; both plays every "
                              "game each way")
+    parser.add_argument("--stop-after-new-info", choices=SWITCH, default="on",
+                        help="the agent: whether its list stops, and it is asked again with what happened, "
+                             "after its partner answers a trade offer and after its robber steals a card, while "
+                             "calls last (default on); both plays every game each way")
     parser.add_argument("--compare-lists", choices=SWITCH, default="on",
                         help="the agent's compare_lists tool: 2 or 3 candidate lists by the points each scores "
                              "and the rounds to win after it (default on); both plays every game each way")
@@ -420,7 +424,7 @@ def main(argv=None) -> None:
               else f"vs {','.join(opponents)}")
     versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
                f"discards tool {args.discards}; analyses in the agent's prompt {args.prompt_analyses}; "
-               f"compare-lists tool {args.compare_lists}; "
+               f"compare-lists tool {args.compare_lists}; asked again after news {args.stop_after_new_info}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"

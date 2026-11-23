@@ -46,7 +46,7 @@ The agent chooses what to inspect next from new evidence. It can check a settlem
 The agent decides once per turn rather than once per engine action. A decision returns the turn's actions in order, for example trade → road → settlement → end turn. An executor commits them one at a time, checking each against the engine's current legal actions, and hands control back to the agent only when:
 
 - the next step is no longer legal;
-- a step reveals new private information (a development card is drawn, or a resource is stolen); or
+- a step reveals new information the rest of the turn may depend on: the partner's answer to a trade offer, or the card the agent's robber stole (a setting of the agent, on by default: `--stop-after-new-info off|both`). A development card drawn doesn't stop the list: it can't be played the turn it's bought, and a victory-point card counts by itself; or
 - the queue runs out before the turn has ended.
 
 | Decision point | When it occurs |

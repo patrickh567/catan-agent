@@ -8,6 +8,7 @@ import openai
 import pytest
 from catanatron import Color, Game, RandomPlayer
 from catanatron.models.enums import Action, ActionType
+from catanatron.state_functions import get_player_freqdeck
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
 
@@ -395,3 +396,60 @@ def test_the_agent_is_told_about_compare_lists_unless_it_is_off():
     tools = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=False)
     tools.point = ("turn", 9)
     assert "compare_lists scores each by the points and the rounds to win after it" in tools.TASK
+
+
+def robber_position_with_choices_after():
+    """A bot-game position where the player to act moves the robber after a 7 and, whatever it steals, still has
+    a choice to make after it (it can pay for a road and has somewhere to build one)."""
+    from catanatron.models.enums import ActionPrompt
+    from conftest import snapshots
+    for game in snapshots(range(40), every=1):
+        state = game.state
+        if state.current_prompt != ActionPrompt.MOVE_ROBBER or state.is_initial_build_phase:
+            continue
+        me = state.current_color()
+        cards = get_player_freqdeck(state, me)  # wood, brick, ...: a road stays affordable whatever is stolen
+        if (any(a.value[1] is not None for a in game.playable_actions) and cards[0] and cards[1]
+                and state.board.buildable_edges(me)):
+            return game.copy()
+    raise AssertionError("no such position in the bot games")
+
+
+def stealing_decisions(cls, **settings):
+    """The first two decisions of `cls` at that position, its list a steal then end_turn: its prompts."""
+    game = robber_position_with_choices_after()
+    me, prompts = game.state.current_color(), []
+
+    def respond(meter, **kwargs):
+        meter.calls += 1
+        prompts.append(kwargs["input"][1]["content"])
+        steal = next((a for a in legal_ids(prompts[-1]) if ":steal_" in a), None)
+        return FakeResponse([submission([steal, "end_turn"] if steal else ["end_turn"])])
+    player = cls(me, model="fake", responder=respond, **settings)
+    game.state.players[game.state.colors.index(me)] = player
+    player.before(game)
+    game.execute(player.decide(game, game.playable_actions))
+    player.decide(game, game.playable_actions)
+    return player, prompts
+
+
+def test_the_agent_is_asked_again_after_its_robber_steals_a_card():
+    agent, prompts = stealing_decisions(AgentPlayer)
+    assert len(prompts) == 2 and agent.stats["stops_for_new_info"] == 1
+    assert re.search(r"Note: You stole 1 (wood|brick|sheep|wheat|ore) from [A-Z]+\. Plan the rest", prompts[1])
+    # Off, or for a player the setting doesn't apply to, the list just goes on
+    for cls, settings in ((AgentPlayer, {"stop_after_new_info": False}), (ReplanPlayer, {})):
+        player, prompts = stealing_decisions(cls, **settings)
+        assert len(prompts) == 1 and not player.stats["stops_for_new_info"], cls
+
+
+def test_only_the_agent_is_told_it_is_asked_again_after_news():
+    def rules(cls, **settings):
+        player = cls(Color.RED, model="fake", responder=FakeModel(), teams=True, **settings)
+        Game(seat_players(0, player, [RandomPlayer(Color.BLUE), RandomPlayer(Color.ORANGE)], 0,
+                          RandomPlayer(Color.WHITE)), seed=0)
+        return player.system_prompt
+    news = "You are also asked again after your partner answers a trade offer and after your robber steals a card"
+    assert news in rules(AgentPlayer) and "either way you are then asked again, with the answer" in rules(AgentPlayer)
+    for text in (rules(AgentPlayer, stop_after_new_info=False), rules(ReplanPlayer), rules(BaselinePlayer)):
+        assert news not in text and "if not, your list goes on anyway" in text

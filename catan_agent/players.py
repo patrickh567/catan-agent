@@ -28,7 +28,7 @@ from catanatron import Color, Player
 from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
-from .actions import action_id, is_action_id, normalize, offer_action, parse_id
+from .actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
 from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands, analyze_partner_offers,
                        analyze_resources, analyze_threats, analyze_turns_to_win, compare_lists, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
@@ -80,10 +80,13 @@ OPEN_HANDS = {  # 2 vs 2 with open hands: partners see each other's resource car
 OPEN_HANDS_TRADING = " You see {partner}'s cards, so ask only for cards they hold."
 TRADING = ("Trading with your partner: on your turn, after rolling, you may offer {partner} a trade with "
            "offer:<give>><get>, e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat. Cards can't be given away for "
-           "nothing, but a lopsided offer is allowed. If {partner} accepts, the trade happens at once and your list "
-           "goes on; if not, your list goes on anyway, and a later step that needed the cards won't be legal. At "
-           "most {max_offers} offers per turn. When {partner} offers you a trade, answer with accept_trade or "
-           "reject_trade. You can't trade with your opponents.")
+           "nothing, but a lopsided offer is allowed. {after_offer} At most {max_offers} offers per turn. When "
+           "{partner} offers you a trade, answer with accept_trade or reject_trade. You can't trade with your "
+           "opponents.")
+LIST_GOES_ON = ("If {partner} accepts, the trade happens at once and your list goes on; if not, your list goes on "
+                "anyway, and a later step that needed the cards won't be legal.")
+ASKED_AFTER_ANSWER = ("If {partner} accepts, the trade happens at once; either way you are then asked again, with "
+                      "the answer, to plan the rest of your turn.")
 # What happens when a step of a list can't be played, by the player's calls per decision: the baseline has one, so
 # the fallback (LLMPlayer.fallback) plays the rest; a player with more calls is asked again while they last.
 DEFAULT_MOVES = "default moves (end_turn when it is legal, otherwise the first legal action listed)"
@@ -92,6 +95,8 @@ ONE_CALL = ("You get one model call per decision: if a step turns out not to be 
 MORE_CALLS = ("If a step turns out not to be legal when its turn comes, or your list ends before the decision is "
               "finished, you will be asked again, up to {model_calls} model calls per decision; after that, the rest "
               "of the decision is played by " + DEFAULT_MOVES + ".")
+NEW_INFO = (" You are also asked again after your partner answers a trade offer and after your robber steals a "
+            "card, with what happened, while calls last.")
 OWN_PLAN = ("You can keep a short plan between decisions: when you submit, fill objective, observations and "
             "reconsider_if to change it, or leave them empty to keep the saved plan.")
 TEAM_PLAN = ("You and {partner} keep one team plan, which you both see: when you submit, fill objective, observations "
@@ -125,7 +130,7 @@ SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
                   trading: bool = True, structured: bool = False, open_hands: bool = False,
-                  model_calls: int = 1, board_analysis: bool = False) -> str:
+                  model_calls: int = 1, board_analysis: bool = False, asked_after_new_info: bool = False) -> str:
     """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
     trading off, the prompt says nothing about trading with the partner. `model_calls` (per decision) decides
     what the rules say happens when a step can't be played; board_analysis adds each spot's pip total."""
@@ -147,10 +152,15 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
     if shared_plan and partner_is_person:
         plan += PERSON_PARTNER.format(**values, their_part=THEIR_PART.format(**values) if structured else "")
     step_fails = ONE_CALL if model_calls <= 1 else MORE_CALLS.format(model_calls=model_calls)
+    asked_after_new_info = asked_after_new_info and model_calls > 1
+    if asked_after_new_info:
+        step_fails += NEW_INFO
     text = RULES.format(**{key: part.format(**values) for key, part in parts.items()}, plan=plan,
                         step_fails=step_fails)
     if partner is not None and trading:
-        text += "\n" + TRADING.format(**values) + (OPEN_HANDS_TRADING.format(**values) if open_hands else "")
+        after_offer = (ASKED_AFTER_ANSWER if asked_after_new_info else LIST_GOES_ON).format(**values)
+        text += "\n" + TRADING.format(**values, after_offer=after_offer) + (
+            OPEN_HANDS_TRADING.format(**values) if open_hands else "")
     return text + "\n\n" + static_board_text(game, board_analysis)
 
 
@@ -473,13 +483,15 @@ class LLMPlayer(TeamMember, Player):
     LABEL = "LLM player"
     DEFAULT_BUDGET = Budget()
     TASK = ""
+    STOPS_FOR_NEW_INFO = False  # whether the stop_after_new_info setting applies (the agent's)
 
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
-                 turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True):
+                 turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
+                 stop_after_new_info: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -495,6 +507,7 @@ class LLMPlayer(TeamMember, Player):
         self.turns_to_win = turns_to_win  # and analyze_turns_to_win
         self.prompt_analyses = prompt_analyses  # the agent: the analyses that need no input, in its prompt
         self.compare_lists = compare_lists  # and its compare_lists tool
+        self.stop_after_new_info = stop_after_new_info  # and asking it again after an answered offer or a steal
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -504,6 +517,7 @@ class LLMPlayer(TeamMember, Player):
         """Catanatron calls this once per game, before the first action, for each player in seat order."""
         self.queue: list[str] = []
         self.point = None
+        self.news_since: tuple | None = None  # (what, record index) of a step whose result is news
         self.used = Counter()
         self.stats = Counter()
         self.trace: list[dict] = []
@@ -519,7 +533,8 @@ class LLMPlayer(TeamMember, Player):
         self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person)
         self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
                                             self.trading, self.structured, self.open_hands and self.partner is not None,
-                                            model_calls=self.budget.model_calls, board_analysis=self.board_analysis)
+                                            model_calls=self.budget.model_calls, board_analysis=self.board_analysis,
+                                            asked_after_new_info=self.STOPS_FOR_NEW_INFO and self.stop_after_new_info)
                               if game is not None else "")
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 
@@ -535,9 +550,12 @@ class LLMPlayer(TeamMember, Player):
         point = decision_point(game, self.color)
         if point != self.point:
             self.point, self.queue, self.used = point, [], Counter()
+            self.news_since = None
             self.stats["decision_points"] += 1
-        note = ""
-        if self.queue:
+        note = self._new_info_note(game)
+        if note:
+            pass  # the queue was dropped: plan again, with what happened
+        elif self.queue:
             step = self.queue.pop(0)
             action = self._resolve(game, legal, step)
             if action is not None:
@@ -603,10 +621,45 @@ class LLMPlayer(TeamMember, Player):
         """The engine action for an id: a legal action, or an offer that can be made now. None if neither."""
         return legal.get(aid) or self._offer(game, aid)
 
+    def _new_info_note(self, game) -> str:
+        """If an offer this player made has been answered, or its robber has stolen, since its last step: the
+        queue is dropped and the note says what happened, so the model plans the rest with it ("" otherwise). Only
+        for a player that stops for new information, with calls left, and with more to do than roll."""
+        if self.news_since is None:
+            return ""
+        kind, index = self.news_since
+        records = game.state.action_records[index:]
+        if not records or (kind == "offer" and game.state.is_resolving_trade):
+            return ""  # not played, or not answered yet
+        self.news_since = None
+        if (not (self.STOPS_FOR_NEW_INFO and self.stop_after_new_info) or not self.queue
+                or [normalize(s) for s in self.queue] == ["roll"] or not self._can_call()):
+            return ""
+        if kind == "steal":
+            victim, stolen = records[0].action.value[1], records[0].result
+            text = (f"You stole 1 {stolen.lower()} from {victim.value}." if stolen
+                    else f"Your robber stole nothing from {victim.value}.")
+        else:
+            confirmed = next((r for r in records if r.action.action_type == ActionType.CONFIRM_TRADE
+                              and r.action.color == self.color), None)
+            if confirmed is not None:
+                give, get = confirmed.action.value[:5], confirmed.action.value[5:10]
+                text = (f"{confirmed.action.value[10].value} accepted your offer: you gave {cards_text(give)} and "
+                        f"got {cards_text(get)}.")
+            else:
+                text = f"{self.partner.value if self.partner else 'Nobody'} declined your offer."
+        self.queue = []
+        self.stats["replans"] += 1
+        self.stats["stops_for_new_info"] += 1
+        return f"{text} Plan the rest of this decision again."
+
     def _take(self, game, action):
         if action.action_type == ActionType.OFFER_TRADE:
             self.offers[game.state.num_turns] += 1
             self.stats["offers"] += 1
+            self.news_since = ("offer", len(game.state.action_records))  # its answer is news
+        elif action.action_type == ActionType.MOVE_ROBBER and action.value[1] is not None:
+            self.news_since = ("steal", len(game.state.action_records))  # so is the card it steals
         return action
 
     def _legal_ids(self, game, legal: dict, ids) -> set[str]:
@@ -889,6 +942,7 @@ class AgentPlayer(LLMPlayer):
 
     LABEL = "Agent (tools)"
     DEFAULT_BUDGET = Budget()
+    STOPS_FOR_NEW_INFO = True
 
     @property
     def tools(self) -> list[dict]:

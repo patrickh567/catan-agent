@@ -418,3 +418,43 @@ def test_the_partner_offers_setting_varies_only_the_agent_in_2_vs_2_with_trading
     assert len(variants_for("baseline", choices, team=True)) == 1
     assert len(variants_for("agent", choices | {"trading": [False]}, team=True)) == 1  # no trades, no offers
     assert len(variants_for("agent", choices, team=False)) == 1
+
+
+def offering(meter, **kwargs):
+    """The stand-in, except that on a main turn's first call it offers WHITE 1 of its most plentiful card."""
+    import re
+    from catan_agent.fake_llm import FakeResponse, submission
+    meter.calls += 1
+    prompt = kwargs["input"][1]["content"]
+    if "DECISION: Your turn (you rolled" in prompt and "Note:" not in prompt:
+        def cards(label):
+            line = prompt.split(label, 1)[1].split("\n", 1)[0]
+            return {r: int(n) for r, n in re.findall(r"(wood|brick|sheep|wheat|ore) (\d+)", line)}
+        hand_now = cards("Your hand:")
+        theirs = cards("Your partner WHITE's hand:") if "Your partner WHITE's hand:" in prompt else None
+        give = max(hand_now, key=hand_now.get)
+        get = next((r for r in hand_now if r != give and (theirs is None or theirs[r])), None)
+        if hand_now[give] and get:  # with open hands, a card the partner holds, so they can accept
+            return FakeResponse([submission([f"offer:1{give}>1{get}", "end_turn"])])
+    return FakeResponse([submission(FakeModel.choose(prompt, kwargs["input"][0]["content"]))])
+
+
+def offers_to(white_model, open_hands=False, **settings):
+    red = AgentPlayer(RED, model="fake", responder=offering, teams=True, open_hands=open_hands, **settings)
+    white = BaselinePlayer(WHITE, model="fake", responder=white_model, teams=True, open_hands=open_hands)
+    game = Game(seat_players(1, red, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, white), seed=1)
+    while game.winning_color() is None and game.state.num_turns < 40:
+        game.play_tick()
+    return red, [e["note"] for e in red.trace if e["note"]]
+
+
+def test_the_agent_is_asked_again_after_its_partner_answers_an_offer():
+    red, notes = offers_to(Refuses())
+    assert red.stats["offers"] and red.stats["stops_for_new_info"] == red.stats["offers"]
+    assert "WHITE declined your offer. Plan the rest of this decision again." in notes
+    red, notes = offers_to(FakeModel(), open_hands=True)  # it accepts offers it can pay for: ask for what it holds
+    accepted = [n for n in notes if n.startswith("WHITE accepted your offer: you gave 1 ")]
+    assert accepted and red.stats["stops_for_new_info"] >= len(accepted)
+    red, notes = offers_to(Refuses(), stop_after_new_info=False)  # off: the list goes on
+    assert red.stats["offers"] and not red.stats["stops_for_new_info"]
+    assert not any("your offer" in n for n in notes)
