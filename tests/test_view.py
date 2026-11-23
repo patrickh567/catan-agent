@@ -16,7 +16,8 @@ from catanatron.state_functions import player_key, player_num_dev_cards, player_
 
 from catan_agent.actions import action_id
 from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands,
-                                 analyze_partner_offers, analyze_resources, analyze_threats)
+                                 analyze_partner_offers, analyze_resources, analyze_threats,
+                                 analyze_turns_to_win)
 from catan_agent.fake_llm import FakeModel, legal_ids
 from catan_agent.players import BaselinePlayer
 from catan_agent.seating import seat_players
@@ -45,6 +46,7 @@ def visible(game, me) -> tuple:
         json.dumps(analyze_threats(game, me)),
         json.dumps(analyze_discards(game, me)),
         json.dumps(analyze_hands(game, me)),
+        json.dumps(analyze_turns_to_win(game, me, partner=mate)),
         json.dumps(analyze_partner_offers(game, me, mate, plan={f"needs:{mate.value}": "1 ore",
                                                                 f"spares:{mate.value}": "2 wood"}, offers_left=2)),
     )

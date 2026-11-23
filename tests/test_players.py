@@ -297,3 +297,14 @@ def test_the_agent_has_the_discards_tool_unless_it_is_off_and_is_pointed_to_it_a
     assert not any("analyze_discards ranks" in user for _, user in tasks if (_, user) not in discards)
     off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), discards=False)
     assert "analyze_discards" not in [t["name"] for t in off.tools]
+
+
+def test_the_agent_has_every_tool_by_default_and_each_setting_removes_its_own():
+    def names(**settings):
+        return [t["name"] for t in AgentPlayer(Color.RED, model="fake", responder=FakeModel(), **settings).tools]
+    everything = names()
+    assert {"analyze_resources", "analyze_expansion", "analyze_threats", "analyze_hands", "analyze_turns_to_win",
+            "analyze_discards", "analyze_actions", "submit_actions"} <= set(everything)
+    for setting, tool in (("threats", "analyze_threats"), ("hands", "analyze_hands"),
+                          ("turns_to_win", "analyze_turns_to_win"), ("discards", "analyze_discards")):
+        assert set(everything) - set(names(**{setting: False})) == {tool}

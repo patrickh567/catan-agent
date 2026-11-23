@@ -52,7 +52,7 @@ PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  #
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
-         "hands": "hands",
+         "hands": "hands", "turns_to_win": "turns_to_win",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -311,6 +311,9 @@ def main(argv=None) -> None:
     parser.add_argument("--hands", choices=SWITCH, default="on",
                         help="the agent's analyze_hands tool: every other player's cards as public events show "
                              "them (default on); both plays every game each way")
+    parser.add_argument("--turns-to-win", choices=SWITCH, default="on",
+                        help="the agent's analyze_turns_to_win tool: the rounds each player needs to win, and "
+                             "what would slow the fastest opponent (default on); both plays every game each way")
     parser.add_argument("--discards", choices=SWITCH, default="on",
                         help="the agent's analyze_discards tool: at a discard, the cards to keep (default on); "
                              "both plays every game each way")
@@ -402,7 +405,8 @@ def main(argv=None) -> None:
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
               f"{args.open_hands}, partner offers tool {args.partner_offers}" if team
               else f"vs {','.join(opponents)}")
-    versus += (f"; threats tool {args.threats}; hands tool {args.hands}; discards tool {args.discards}; "
+    versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
+               f"discards tool {args.discards}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"

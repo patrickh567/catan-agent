@@ -941,3 +941,158 @@ def analyze_hands(game, color, partner=None, partner_hand: dict | None = None) -
             "note": "From public events: production, builds, trades, discards, and the steals you took part in. A "
                     "steal you didn't see is spread over what the victim may have held. can_pay_now and "
                     "a_steal_gets are chances from 0 to 1."}
+
+
+def _spot_gain(catan_map, node, robber_tile) -> dict[str, float]:
+    """Expected cards per round (4 rolls) a settlement on `node` adds, the robber's tile excluded."""
+    gain = dict.fromkeys(NAMES, 0.0)
+    for tile in node_tiles(catan_map, node):
+        if tile.id != robber_tile:
+            gain[tile.resource.lower()] += 4 * pips(tile.number) / 36
+    return gain
+
+
+def _race_plan(game, c, h: dict, vp: int, odds: dict, max_rounds: float = 30) -> tuple[float | None, list[str], list]:
+    """Rounds of rolls until player c reaches the points to win, building greedily the points that take the
+    fewest rounds each: cities, settlements on open spots within 2 roads (then cities on them), longest road
+    (up to 2 roads), largest army and victory-point cards (development cards, at the deck's odds). Returns the
+    rounds (None if beyond max_rounds), the plan as text, and its steps (what, cost)."""
+    state, board = game.state, game.state.board
+    catan_map = board.map
+    robber_tile = catan_map.land_tiles[board.robber_coordinate].id
+    per_round = {r: 4 * p for r, p in production(game, c).items()}
+    rates, left = trade_rates(game, c), pieces_left(state, c)
+    options = []  # (what, cost, points, production gain, spot)
+    for n in get_player_buildings(state, c, SETTLEMENT):
+        options.append((f"city on {n}", COSTS["city"], 1, _spot_gain(catan_map, n, robber_tile), None))
+    if left["settlement"]:
+        dist, _ = _distances(board, c, 2)
+        spots = sorted((n for n in board.board_buildable_ids if n in dist),
+                       key=lambda n: (-(node_pips(catan_map, n) - 2 * dist[n]), dist[n], n))[:4]
+        for n in spots:
+            cost = Counter(COSTS["settlement"]) + Counter({r: dist[n] for r in COSTS["road"]})
+            roads = f" ({dist[n]} road{'s' if dist[n] != 1 else ''})" if dist[n] else ""
+            options.append((f"settlement on {n}{roads}", dict(cost), 1, _spot_gain(catan_map, n, robber_tile), n))
+    if board.road_color != c and left["road"]:
+        roads = _roads_to_longest(board, c, min(2, left["road"]))
+        if roads:
+            options.append((f"longest road ({', '.join(roads)})", {r: len(roads) for r in COSTS["road"]}, 2, {},
+                            None))
+    holder, size = get_largest_army(state)
+    played = state.player_state[f"{player_key(state, c)}_PLAYED_KNIGHT"]
+    if holder != c and odds.get("knight"):
+        knights = max(3, (size or 0) + 1) - played
+        cards = knights / odds["knight"]
+        options.append((f"largest army ({knights} more knight{'s' if knights != 1 else ''}, about {cards:.0f} "
+                        f"development cards)", {r: n * cards for r, n in COSTS["dev_card"].items()}, 2, {}, None))
+    if odds.get("victory_point"):
+        cards = 1 / odds["victory_point"]
+        options.append((f"a victory-point card (about {cards:.0f} development cards)",
+                        {r: n * cards for r, n in COSTS["dev_card"].items()}, 1, {}, None))
+    rounds, plan, steps, hand_now, settlements = 0.0, [], [], dict(h), left["settlement"]
+    cities = left["city"]
+    while vp < game.vps_to_win:
+        best = None
+        for i, (what, cost, points, gain, spot) in enumerate(options):
+            if (what.startswith("city") and not cities) or (what.startswith("settlement") and not settlements):
+                continue
+            t = rounds_to_afford(hand_now, cost, per_round, rates, max_rounds - rounds)
+            if t is not None and (best is None or (t / points, -points) < (best[0] / best[3], -best[3])):
+                best = (t, i, cost, points)
+        if best is None:
+            return None, plan, steps
+        t, i, cost, points = best
+        what, _, _, gain, spot = options.pop(i)
+        rounds += t
+        hand_now = {r: hand_now[r] + t * per_round[r] - cost.get(r, 0) for r in NAMES}
+        for r in NAMES:  # cover what the build lacked with bank trades from the cards left over
+            while hand_now[r] < -1e-9:
+                spare = max(NAMES, key=lambda x: hand_now[x] / rates[x])
+                if hand_now[spare] < rates[spare]:
+                    break
+                hand_now[spare] -= rates[spare]
+                hand_now[r] += 1
+        for r, g in gain.items():
+            per_round[r] += g
+        if what.startswith("settlement"):
+            settlements -= 1
+            near = set(board.buildable_subgraph.neighbors(spot))  # the distance rule, within the plan too
+            options = [o for o in options if o[4] not in near]
+            options.append((f"city on {spot}", COSTS["city"], 1, gain, None))
+        elif what.startswith("city"):
+            cities -= 1
+            settlements += 1
+        vp += points
+        if not plan:
+            plan.append(f"{what}: {_eta(t)}")
+        else:
+            plan.append(f"{what}: " + ("right after" if not t else f"about {t:g} more round{'s' if t != 1 else ''}"))
+        steps.append((what, cost))
+    return rounds, plan, steps
+
+
+def analyze_turns_to_win(game, color, partner=None, partner_hand: dict | None = None) -> dict:
+    """How many rounds of rolls (one turn each) every player needs to reach the points to win, at their expected
+    production with bank trades, building greedily the points that take the fewest rounds; and, for the opponent
+    who needs the fewest, what they're short of and what would slow them. Opponents' points are the visible ones
+    (hidden victory-point cards not counted); their hands are the public estimates of analyze_hands."""
+    from .hands import PublicReplay
+
+    state, board = game.state, game.state.board
+    if state.is_initial_build_phase:
+        return {"note": "Setup isn't over: the race starts after the second placements."}
+    replay, odds = PublicReplay(game, color), dev_card_odds(game, color)
+    team = {color} | ({partner} if partner is not None else set())
+    players, plans = [], {}
+    for c in state.colors:
+        if c == color:
+            h = hand(game, c)
+        elif c == partner and partner_hand is not None:
+            h = dict(partner_hand)
+        else:
+            hands = replay.hands[c]
+            h = {r: sum(p * hh[i] for hh, p in hands.items()) for i, r in enumerate(NAMES)}
+        vp = get_actual_victory_points(state, c) if c == color else get_visible_victory_points(state, c)
+        rounds, plan, steps = _race_plan(game, c, h, vp, odds)
+        plans[c] = (rounds, steps, h)
+        players.append({"player": _who(c, color, partner),
+                        "points": f"{vp}" + ("" if c == color else " visible"),
+                        "rounds_to_win": "more than 30" if rounds is None else round(rounds, 1),
+                        "plan": plan})
+    players.sort(key=lambda p: 99 if isinstance(p["rounds_to_win"], str) else p["rounds_to_win"])
+    out = {"target": game.vps_to_win, "players": players}
+    rivals = [c for c in state.colors if c not in team and plans[c][0] is not None]
+    if rivals:
+        leader = min(rivals, key=lambda c: plans[c][0])
+        rounds, steps, h = plans[leader]
+        report = {"player": leader.value, "rounds_to_win": round(rounds, 1)}
+        if steps:
+            what, cost = steps[0]
+            short = {r: round(n - h[r], 1) for r, n in cost.items() if h[r] < n}
+            report["next_build"] = what
+            if short:
+                worst = max(short, key=short.get)
+                report["short_of"] = short
+                tiles = Counter()
+                for building, mult in ((SETTLEMENT, 1), (CITY, 2)):
+                    for n in get_player_buildings(state, leader, building):
+                        for tile in node_tiles(board.map, n):
+                            if tile.resource.lower() == worst:
+                                tiles[tile] += mult * pips(tile.number)
+                blocked = [t for t, _ in tiles.most_common()
+                           if not any((b := board.buildings.get(n)) and b[0] in team for n in t.nodes.values())]
+                if blocked:
+                    tile = blocked[0]
+                    report["robber"] = (f"robber@tile{tile.id}" + (f":steal_{leader.value.lower()}"
+                                                                    if player_num_resource_cards(state, leader) else "")
+                                        + f" blocks their best {worst} ({tile_label(tile)}), without blocking your team")
+            spot = next((int(w.split()[2]) for w, _ in steps if w.startswith("settlement on")), None)
+            if spot is not None:
+                mine, _ = _distances(board, color, 3)
+                report["their_spot"] = (f"they plan a settlement on {spot}"
+                                        + (f"; you are {mine[spot]} road(s) from it" if spot in mine else ""))
+        out["fastest_opponent"] = report
+    out["note"] = ("Rounds at each player's expected production (4 rolls a round, the robber's tile excluded), with "
+                   "bank trades at their rates; development-card points at the deck's odds. Opponents' hidden "
+                   "victory-point cards aren't counted, and nobody's plans get in each other's way.")
+    return out

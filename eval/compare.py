@@ -41,17 +41,18 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "discards": (True, "no discards tool", False),
     "partner_offers": (True, "no partner offers tool", True),
     "hands": (True, "no hands tool", False),
+    "turns_to_win": (True, "no turns-to-win tool", False),
     "board_analysis": (False, "board analysis", False),
     "trade_builds": (True, "no trade builds", False),
     "knight_robber": (True, "no knight robber moves", False),
 }
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
-          "discards": False, "partner_offers": False, "hands": False, "board_analysis": True, "trade_builds": False,
-          "knight_robber": False}
+          "discards": False, "partner_offers": False, "hands": False, "turns_to_win": False, "board_analysis": True,
+          "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
 ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysis: they apply only with it on
 # Settings that turn one of the agent's tools on or off: no other player has them
-AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands")
+AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands", "turns_to_win")
 
 
 def effort_rank(effort) -> int:

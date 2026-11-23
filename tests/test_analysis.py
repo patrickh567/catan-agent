@@ -4,6 +4,7 @@ builds that score points this turn."""
 
 import re
 from collections import Counter
+from itertools import combinations
 
 from catanatron import Color
 from catanatron.models.enums import SETTLEMENT
@@ -11,7 +12,7 @@ from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
 from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_partner_offers, analyze_resources,
-                                  analyze_threats, hand)
+                                  analyze_threats, analyze_turns_to_win, hand)
 from eval.decisions import TASKS, load_tasks
 from eval.situations import grade, load, partner_of, play_out, points
 
@@ -222,3 +223,33 @@ def test_offers_follow_the_team_plan_and_open_hands():
     spent = analyze_partner_offers(game, me, mate, plan={}, offers_left=0)
     assert spent["note"] == "No offers left this turn." and "offers" not in spent
     assert analyze_partner_offers(game, me, None) == {"note": "Only partners trade, in 2 vs 2 games."}
+
+
+def test_a_player_who_can_win_this_turn_needs_no_rounds():
+    seen = 0
+    for task, game, me, _ in positions("win_this_turn"):
+        report = analyze_turns_to_win(game, me, partner=partner_of(game, me))
+        mine = next(p for p in report["players"] if p["player"] == "you")
+        assert mine["rounds_to_win"] == 0 and mine["plan"][0].endswith(": now"), (task["id"], mine)
+        seen += 1
+    assert seen == 4
+
+
+def test_race_plans_reach_the_target_and_keep_to_the_distance_rule():
+    checked = 0
+    for game in snapshots(range(4), every=29):
+        if game.state.is_initial_build_phase:
+            assert "note" in analyze_turns_to_win(game, game.state.colors[0])
+            continue
+        me = game.state.colors[0]
+        report = analyze_turns_to_win(game, me, partner=game.state.colors[2])
+        rounds = [99 if isinstance(p["rounds_to_win"], str) else p["rounds_to_win"] for p in report["players"]]
+        assert rounds == sorted(rounds) and all(r >= 0 for r in rounds)
+        graph = game.state.board.buildable_subgraph
+        for p in report["players"]:
+            spots = [int(m[1]) for step in p["plan"] if (m := re.match(r"settlement on (\d+)", step))]
+            assert not any(graph.has_edge(a, b) for a, b in combinations(spots, 2)), p
+        if "fastest_opponent" in report:
+            assert report["fastest_opponent"]["player"] not in (me.value, game.state.colors[2].value)
+        checked += 1
+    assert checked > 10

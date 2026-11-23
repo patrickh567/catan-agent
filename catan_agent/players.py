@@ -29,7 +29,7 @@ from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
 from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands, analyze_partner_offers,
-                       analyze_resources, analyze_threats, hand)
+                       analyze_resources, analyze_threats, analyze_turns_to_win, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
@@ -262,6 +262,14 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+ANALYZE_TURNS_TO_WIN = _tool(
+    "analyze_turns_to_win",
+    "How many rounds of rolls (one turn each) every player needs to reach the points to win, at their expected "
+    "production with bank trades, and the builds that get them there, cheapest points first; then, for the "
+    "opponent who needs the fewest, their next build, what they're short of, the robber move that blocks it "
+    "without blocking your team, and the spot they plan to settle. Estimates from public information. No side "
+    "effects.",
+)
 ANALYZE_HANDS = _tool(
     "analyze_hands",
     "Every other player's resource cards as public events show them (production, builds, trades, discards and "
@@ -457,7 +465,8 @@ class LLMPlayer(TeamMember, Player):
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
-                 discards: bool = True, partner_offers: bool = True, hands: bool = True):
+                 discards: bool = True, partner_offers: bool = True, hands: bool = True,
+                 turns_to_win: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -470,6 +479,7 @@ class LLMPlayer(TeamMember, Player):
         self.discards = discards  # and its analyze_discards tool
         self.partner_offers = partner_offers  # and analyze_partner_offers (2 vs 2, with trading)
         self.hands = hands  # and analyze_hands
+        self.turns_to_win = turns_to_win  # and analyze_turns_to_win
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -770,6 +780,7 @@ class AgentPlayer(LLMPlayer):
     def tools(self) -> list[dict]:
         optional = [ANALYZE_THREATS] if self.threats else []
         optional += [ANALYZE_HANDS] if self.hands else []
+        optional += [ANALYZE_TURNS_TO_WIN] if self.turns_to_win else []
         optional += [ANALYZE_DISCARDS] if self.discards else []
         optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
         return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS, self.submit_tool]
@@ -813,6 +824,10 @@ class AgentPlayer(LLMPlayer):
             analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
         if self.discards:
             analyses["analyze_discards"] = lambda args: analyze_discards(game, self.color, partner=self.partner)
+        if self.turns_to_win:
+            analyses["analyze_turns_to_win"] = lambda args: analyze_turns_to_win(
+                game, self.color, partner=self.partner,
+                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
         if self.hands:
             analyses["analyze_hands"] = lambda args: analyze_hands(
                 game, self.color, partner=self.partner,
