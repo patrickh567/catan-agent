@@ -526,7 +526,7 @@ class LLMPlayer(TeamMember, Player):
                  close_race_pointer: bool = False, win_chance: bool = False, close_race_budget: bool = False):
         super().__init__(color)
         self.model = model or MODELS[0]
-        self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
+        self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Kimi, Claude via Anthropic)
         self.budget = budget or self.DEFAULT_BUDGET
         self.responder = responder  # respond(meter, **kwargs); tests pass an offline stand-in
         self.teams = teams  # 2 vs 2: the partner is the player in the opposite seat

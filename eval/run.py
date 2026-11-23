@@ -378,7 +378,7 @@ def main(argv=None) -> None:
                              "python -m catan_agent.models lists them and the API keys they need")
     parser.add_argument("--effort", nargs="+", default=["low"],
                         help="reasoning effort, one or more (default low); with several, each game is played at "
-                             "each. Pass '' to omit. Claude and Kimi use their own")
+                             "each. Pass '' to omit. Kimi, and Claude through Anthropic, use their own")
     parser.add_argument("--max-turns", type=int, default=250, help="end a game after this many turns (all players)")
     parser.add_argument("--model-calls", type=int, help="agent's model calls per decision point (default 4)")
     parser.add_argument("--analysis-calls", type=int, help="agent's analyses per decision point (default 6)")

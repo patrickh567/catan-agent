@@ -146,6 +146,18 @@ def test_requests_are_adapted_to_each_provider_and_model(keys):
     assert (gemini["reasoning_effort"], gemini["tool_choice"]) == ("low", "auto")
 
 
+def test_claude_takes_the_effort_through_openrouter_and_is_asked_for_tools_there(keys):
+    keys("OPENROUTER_API_KEY")
+    for name in ("claude-haiku-5-5", "claude-sonnet-5-5", "anthropic/claude-fable-5.2"):
+        sent = adapt(route(name), request(name))
+        assert sent["reasoning"] == {"effort": "low"} and effort_for(name, "low") == "low"
+        # A forced call would turn Claude's reasoning off: the call asks for the tool instead.
+        assert sent["tool_choice"] == "auto" and sent["input"][-1]["content"] == "Call submit_actions now."
+    assert adapt(route("kimi-k3"), request("kimi-k3")).get("reasoning") is None  # Kimi sets its own everywhere
+    keys("ANTHROPIC_API_KEY")  # through Anthropic's compatibility layer, which ignores an effort: Claude's own
+    assert effort_for("claude-haiku-5-5", "low") == "" and route("claude-haiku-5-5").force == "named"
+
+
 def test_a_chat_provider_round_trip_keeps_what_it_needs_to_see_again(keys, monkeypatch):
     keys("GEMINI_API_KEY")
     fake = scripted(

@@ -711,7 +711,7 @@ def main(argv=None) -> None:
     r.add_argument("--model", nargs="+", default=[MODELS[0]], help=f"one or more (default {MODELS[0]})")
     r.add_argument("--effort", nargs="+", default=["low"],
                    help="reasoning effort, one or more (default low); with several, every task is run at each. "
-                        "Claude and Kimi use their own")
+                        "Kimi, and Claude through Anthropic, use their own")
     r.add_argument("--runs", type=int, default=3, help="runs of each task per arm (default 3, for pass^3)")
     r.add_argument("--judge", default=JUDGE, help=f"the model that grades replies (default {JUDGE}); none to "
                                                   "leave those runs ungraded")

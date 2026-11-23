@@ -245,9 +245,9 @@ python -m catan_agent.models --check    # a short tool-call exchange with each m
 | `gpt-5.4-nano` | OpenAI | $0.20 / $0.02 / $1.25 | |
 | `gpt-5.6-terra` | OpenAI | $2 / $0.20 / $12 | |
 | `gpt-5.6-sol` | OpenAI | $4 / $0.40 / $20 | promotional price through at least Nov 21, 2026; normally $5 / $30 |
-| `claude-haiku-5-5` | Anthropic | $0.10 / $0.01 / $0.50 | its own effort (medium) |
-| `claude-sonnet-5-5` | Anthropic | $2 / $0.10 / $10 | its own effort (high); no forced tool calls |
-| `claude-opus-5-5` | Anthropic | $4 / $0.20 / $20 | its own effort (medium); no forced tool calls |
+| `claude-haiku-5-5` | Anthropic | $0.10 / $0.01 / $0.50 | its own effort (medium) through Anthropic; tool calls asked for, not forced, where it takes `--effort` |
+| `claude-sonnet-5-5` | Anthropic | $2 / $0.10 / $10 | its own effort (high) through Anthropic; no forced tool calls |
+| `claude-opus-5-5` | Anthropic | $4 / $0.20 / $20 | its own effort (medium) through Anthropic; no forced tool calls |
 | `deepseek-v4.1-flash` | DeepSeek | $0.30 / $0.006 / $1.20 | DeepSeek's peak price; half off-peak |
 | `kimi-k3` | Moonshot | $3 / $0.30 / $15 | always reasons, at its own effort |
 | `gemini-3.8-flash` | Google | $0.75 / $0.075 / $3.75 | Google's price doubles on Jan 1, 2027 |
@@ -266,8 +266,8 @@ Prices are as the providers listed them on 2026-11-17; check their pages before 
 
 **Differences to know when comparing:**
 
-- **Effort:** `--effort` applies to the OpenAI, DeepSeek and Gemini models. Claude (Anthropic's compatibility layer ignores the setting) and Kimi use their own: Claude Sonnet 5.5 high, Opus and Haiku 5.5 medium. Their results show the effort as empty.
-- **Forced tool calls:** the baseline's call, and the agent's last call in a decision, force `submit_actions`. Claude Sonnet and Opus 5.5 reject forced calls, Kimi takes only "required", and Google's compatibility layer documents only "auto". Their forced calls end with a message asking for `submit_actions` instead. A model that answers in text anyway falls back, so check fallbacks per game.
+- **Effort:** `--effort` applies to the OpenAI, DeepSeek and Gemini models, and to Claude through OpenRouter. Through Anthropic's compatibility layer, which ignores the setting, Claude uses its own: Sonnet 5.5 high, Opus and Haiku 5.5 medium. Kimi always uses its own. Results show an effort the model set itself as empty. Given an effort, Claude decides for itself whether to reason: on a short probability question with a tool to call, Haiku 5.5 reasoned at low effort and Sonnet 5.5 only at high. Through OpenRouter without an effort (`--effort ''`), Claude doesn't reason.
+- **Forced tool calls:** the baseline's call, and the agent's last call in a decision, force `submit_actions`. Claude Sonnet and Opus 5.5 reject forced calls, and a forced call turns Claude's reasoning off, so Haiku 5.5 isn't forced either where it takes `--effort`. Kimi takes only "required", and Google's compatibility layer documents only "auto". Their forced calls end with a message asking for `submit_actions` instead. A model that answers in text anyway falls back, so check fallbacks per game.
 - **Tool arguments:** only OpenAI, and OpenRouter where the model supports it, hold tool arguments to the schema. Elsewhere a malformed list is rejected and counted under rejected lists.
 - **Caching:** Anthropic's compatibility layer doesn't cache prompts, so every Claude input token through Anthropic is billed at the full price.
 - **Thinking counts against the output budget** (`--output-tokens`, 4,000 per decision by default). Models that think at length, such as Kimi K3 and Claude Sonnet at high effort, may run out and fall back. Raise it for every model in a comparison, or report how often each falls back.

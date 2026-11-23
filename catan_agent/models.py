@@ -81,7 +81,9 @@ class Model:
     ids: dict  # provider -> that provider's name for the model: its own provider, and OpenRouter
     prices: dict  # provider -> (input, cached input, output), USD per million tokens
     force: str = "named"  # the strongest forced tool call the model itself accepts
-    effort: bool = True  # False: the model sets its own reasoning effort, and --effort is ignored
+    effort: bool = True  # False: the model sets its own reasoning effort on every route, and --effort is ignored
+    reasons_when_forced: bool = True  # False: a forced tool call turns its reasoning off (Claude Haiku), so where
+    #                                   an effort is sent, the call asks for the tool instead of forcing it
     note: str = ""
 
 
@@ -97,11 +99,14 @@ MODEL_LIST = [
     _model("gpt-5.6-sol", "GPT-5.6 Sol", "openai", "gpt-5.6-sol", "openai/gpt-5.6-sol", (4.00, 0.40, 20.00),
            note="promotional price through at least 2026-11-21, normally $5 / $30"),
     _model("claude-haiku-5-5", "Claude Haiku 5.5", "anthropic", "claude-haiku-5-5", "anthropic/claude-haiku-5.5",
-           (0.10, 0.01, 0.50), effort=False, note="own effort (default medium); prompts up to 100K tokens"),
+           (0.10, 0.01, 0.50), reasons_when_forced=False,
+           note="own effort through Anthropic (default medium); forced tool calls only there, as they turn its "
+                "reasoning off; prompts up to 100K tokens"),
     _model("claude-sonnet-5-5", "Claude Sonnet 5.5", "anthropic", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5",
-           (2.00, 0.10, 10.00), force="auto", effort=False, note="own effort (default high); no forced tool calls"),
+           (2.00, 0.10, 10.00), force="auto", note="own effort through Anthropic (default high); no forced tool calls"),
     _model("claude-opus-5-5", "Claude Opus 5.5", "anthropic", "claude-opus-5-5", "anthropic/claude-opus-5.5",
-           (4.00, 0.20, 20.00), force="auto", effort=False, note="own effort (default medium); no forced tool calls"),
+           (4.00, 0.20, 20.00), force="auto",
+           note="own effort through Anthropic (default medium); no forced tool calls"),
     _model("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek", "deepseek-flash", "deepseek/deepseek-v4.1-flash",
            (0.30, 0.006, 1.20), (0.051, 0.018, 0.567), note="DeepSeek's peak price; half off-peak"),
     _model("kimi-k3", "Kimi K3", "moonshot", "kimi-k3", "moonshotai/kimi-k3", (3.00, 0.30, 15.00),
@@ -116,7 +121,7 @@ MODELS = [m.strip() for m in os.getenv("CATAN_MODELS", "").split(",") if m.strip
 # Names that aren't in MODEL_LIST: the provider by prefix, and what the model is assumed to accept.
 PREFIXES = (("claude-", "anthropic"), ("deepseek-", "deepseek"), ("kimi-", "moonshot"), ("moonshot-", "moonshot"),
             ("gemini-", "google"))
-OWN_EFFORT = ("claude-", "anthropic/", "kimi-", "moonshot-", "moonshotai/")  # set their own reasoning effort
+OWN_EFFORT = ("kimi-", "moonshot-", "moonshotai/")  # set their own reasoning effort on every route
 NO_NAMED_FORCE = {"claude-": "auto", "anthropic/": "auto", "kimi-": "required", "moonshot-": "required",
                   "moonshotai/": "required"}  # most current Claude models reject forced tool calls
 
@@ -148,11 +153,21 @@ def find(name: str) -> Model | None:
     return BY_NAME.get(name)
 
 
-def takes_effort(name: str) -> bool:
-    """Whether the model takes a reasoning effort from the request. Claude (through Anthropic's compatibility
-    layer) and Kimi set their own."""
+def own_effort(name: str) -> bool:
+    """Whether the model sets its own reasoning effort on every route (Kimi)."""
     model = find(name)
-    return model.effort if model is not None else not name.startswith(OWN_EFFORT)
+    return not model.effort if model is not None else name.startswith(OWN_EFFORT)
+
+
+def takes_effort(name: str) -> bool:
+    """Whether the model's requests carry a reasoning effort, on the route it would take (the first one tried,
+    when no key is set). Kimi sets its own everywhere. Claude sets its own through Anthropic's compatibility
+    layer, which ignores the setting, and takes one through OpenRouter."""
+    if own_effort(name):
+        return False
+    tried = candidates(name)
+    provider = next((p for p, _ in tried if PROVIDERS[p].api_key()), tried[0][0])
+    return PROVIDERS[provider].effort is not None
 
 
 def effort_for(name: str, effort: str) -> str:
@@ -183,11 +198,14 @@ def route(name: str) -> Route:
         provider = PROVIDERS[provider_name]
         if provider.api_key():
             model = find(name)
+            effort = None if own_effort(name) else provider.effort
             own_force = model.force if model is not None else next(
                 (force for prefix, force in NO_NAMED_FORCE.items() if name.startswith(prefix)), "named")
+            if effort and model is not None and not model.reasons_when_forced:
+                own_force = "auto"  # forcing the call would turn its reasoning off
             return Route(name, provider, model_id,
                          force=min(own_force, provider.force, key=FORCE_ORDER.index),
-                         effort=provider.effort if takes_effort(name) else None,
+                         effort=effort,
                          prices=model.prices.get(provider.name) if model is not None else None)
     raise MissingKey(f"{name} needs {needs(name)}. Add it to .env (see .env.example).")
 
