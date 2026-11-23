@@ -46,7 +46,7 @@ Robber: on a roll of 7, everyone holding more than 7 cards discards half, and th
 Development cards: knight (see Robber; played knights count toward largest army), road building (build 2 roads for free), year of plenty (take any 2 resource cards from the bank), monopoly (name a resource: {monopoly_from} gives you all their cards of it), victory point (1 VP, counted automatically). Play at most one per turn, never on the turn you bought it.
 {bank} 4:1; 3:1 with a 3:1 port; 2:1 for that resource with a 2:1 port. You use a port by having a settlement or city on one of its spots.
 
-How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. If a step turns out not to be legal, you will be asked again.
+How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. {step_fails}
 Action ids: roll, end_turn, settlement@<spot>, city@<spot>, road@<spot>-<spot>, buy_dev_card, play_knight, play_road_building, play_monopoly:<resource>, play_year_of_plenty:<resource>+<resource>, robber@tile<id>:steal_<color> (or robber@tile<id> if nobody can be robbed), discard:<resource>, trade:<count><give>><get> (e.g. trade:4wood>brick). Resources: wood, brick, sheep, wheat, ore.
 You see public information and {seen}; {hidden}, the deck order and future rolls are hidden.
 {plan}"""
@@ -79,9 +79,17 @@ OPEN_HANDS_TRADING = " You see {partner}'s cards, so ask only for cards they hol
 TRADING = ("Trading with your partner: on your turn, after rolling, you may offer {partner} a trade with "
            "offer:<give>><get>, e.g. offer:1wood>2ore or offer:1wood+1brick>1wheat. Cards can't be given away for "
            "nothing, but a lopsided offer is allowed. If {partner} accepts, the trade happens at once and your list "
-           "goes on; if not, a later step that needed the cards fails and you are asked again. At most {max_offers} "
-           "offers per turn. When {partner} offers you a trade, answer with accept_trade or reject_trade. You can't "
-           "trade with your opponents.")
+           "goes on; if not, your list goes on anyway, and a later step that needed the cards won't be legal. At "
+           "most {max_offers} offers per turn. When {partner} offers you a trade, answer with accept_trade or "
+           "reject_trade. You can't trade with your opponents.")
+# What happens when a step of a list can't be played, by the player's calls per decision: the baseline has one, so
+# the fallback (LLMPlayer.fallback) plays the rest; a player with more calls is asked again while they last.
+DEFAULT_MOVES = "default moves (end_turn when it is legal, otherwise the first legal action listed)"
+ONE_CALL = ("You get one model call per decision: if a step turns out not to be legal when its turn comes, or your "
+            "list ends before the decision is finished, the rest of the decision is played by " + DEFAULT_MOVES + ".")
+MORE_CALLS = ("If a step turns out not to be legal when its turn comes, or your list ends before the decision is "
+              "finished, you will be asked again, up to {model_calls} model calls per decision; after that, the rest "
+              "of the decision is played by " + DEFAULT_MOVES + ".")
 OWN_PLAN = ("You can keep a short plan between decisions: when you submit, fill objective, observations and "
             "reconsider_if to change it, or leave them empty to keep the saved plan.")
 TEAM_PLAN = ("You and {partner} keep one team plan, which you both see: when you submit, fill objective, observations "
@@ -114,9 +122,11 @@ SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 
 def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
-                  trading: bool = True, structured: bool = False, open_hands: bool = False) -> str:
+                  trading: bool = True, structured: bool = False, open_hands: bool = False,
+                  model_calls: int = 1) -> str:
     """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
-    trading off, the prompt says nothing about trading with the partner."""
+    trading off, the prompt says nothing about trading with the partner. `model_calls` (per decision) decides
+    what the rules say happens when a step can't be played."""
     values = {"color": color.value, "vps_to_win": game.vps_to_win}
     parts = SOLO
     if partner is not None:
@@ -134,7 +144,9 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
         plan = OWN_PLAN
     if shared_plan and partner_is_person:
         plan += PERSON_PARTNER.format(**values, their_part=THEIR_PART.format(**values) if structured else "")
-    text = RULES.format(**{key: part.format(**values) for key, part in parts.items()}, plan=plan)
+    step_fails = ONE_CALL if model_calls <= 1 else MORE_CALLS.format(model_calls=model_calls)
+    text = RULES.format(**{key: part.format(**values) for key, part in parts.items()}, plan=plan,
+                        step_fails=step_fails)
     if partner is not None and trading:
         text += "\n" + TRADING.format(**values) + (OPEN_HANDS_TRADING.format(**values) if open_hands else "")
     return text + "\n\n" + static_board_text(game)
@@ -453,7 +465,8 @@ class LLMPlayer(TeamMember, Player):
         self.shown_suggestions: list[dict] = []  # the partner's suggestions in this decision's prompt
         self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person)
         self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
-                                            self.trading, self.structured, self.open_hands and self.partner is not None)
+                                            self.trading, self.structured, self.open_hands and self.partner is not None,
+                                            model_calls=self.budget.model_calls)
                               if game is not None else "")
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 

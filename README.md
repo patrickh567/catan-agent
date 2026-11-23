@@ -281,7 +281,7 @@ COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an
 
 1. A decision point is a setup placement, the moment before a roll when a development card could be played, the main turn, or a discard.
 2. At each decision point the player submits an ordered list of action ids, such as `["trade:4wood>brick", "road@12-13", "settlement@13", "end_turn"]`.
-3. The executor plays the list one engine action at a time. It asks the model again only if a step is no longer legal or the list runs out early.
+3. The executor plays the list one engine action at a time. If a step is no longer legal or the list runs out early, it asks the model again while the decision point's calls last; the baseline has one call, so it never asks again. Each player's prompt says which.
 4. Calls, analyses and output tokens are capped per decision point. When the cap is hit, or the answer is unusable, a deliberately weak fixed fallback plays instead: end the turn, otherwise the engine's first option.
 
 | File | What it does |

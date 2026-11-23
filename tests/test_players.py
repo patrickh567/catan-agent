@@ -221,6 +221,25 @@ def test_the_rules_say_what_each_development_card_does():
     assert describe(game, Color.RED, monopoly) == "monopoly: take every ore the other players hold"
 
 
+def test_the_rules_say_what_happens_when_a_step_cant_be_played():
+    prompts = {}
+    for cls in (BaselinePlayer, ReplanPlayer, AgentPlayer):
+        player = cls(Color.RED, model="fake", responder=FakeModel(), teams=True)
+        Game(seat_players(0, player, [RandomPlayer(Color.BLUE), RandomPlayer(Color.ORANGE)], 0,
+                          RandomPlayer(Color.WHITE)), seed=0)
+        prompts[cls] = player.system_prompt
+    # The baseline has one call per decision, so it is never asked again: the fallback plays the rest
+    assert ("You get one model call per decision: if a step turns out not to be legal when its turn comes, or your "
+            "list ends before the decision is finished, the rest of the decision is played by default moves "
+            "(end_turn when it is legal, otherwise the first legal action listed).") in prompts[BaselinePlayer]
+    assert "asked again" not in prompts[BaselinePlayer]
+    for cls in (ReplanPlayer, AgentPlayer):  # four calls: asked again while they last
+        assert "you will be asked again, up to 4 model calls per decision; after that" in prompts[cls]
+    # A declined offer promises no new call either
+    assert "if not, your list goes on anyway, and a later step that needed the cards won't be legal" \
+        in prompts[BaselinePlayer]
+
+
 def test_the_rules_state_the_piece_limits():
     # Catanatron's supply: 15 roads, 5 settlements, 4 cities, and a city returns its settlement
     player = BaselinePlayer(Color.RED, model="fake", responder=FakeModel())
