@@ -387,3 +387,33 @@ def test_the_table_plays_a_2_vs_2_game():
 
     asyncio.run(play())
     assert table.finished and table.error is None
+
+
+def test_the_agent_has_the_partner_offers_tool_in_2_vs_2_with_trading_unless_it_is_off():
+    def agent(**settings):
+        player = AgentPlayer(RED, model="fake", responder=FakeModel(), teams=True, **settings)
+        Game(seat_players(0, player, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, RandomPlayer(WHITE)), seed=0)
+        return player
+
+    def names(player):
+        return [t["name"] for t in player.tools]
+    player = agent()
+    assert "analyze_partner_offers" in names(player)
+    player.point = ("turn", 9)
+    assert "analyze_partner_offers lists offers to WHITE" in player.TASK
+    player.point = ("pre_roll", 9)
+    assert "analyze_partner_offers" not in player.TASK
+    assert "analyze_partner_offers" not in names(agent(partner_offers=False))
+    assert "analyze_partner_offers" not in names(agent(trading=False))
+    solo = AgentPlayer(RED, model="fake", responder=FakeModel())
+    Game(seat_players(0, solo, [RandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 0), seed=0)
+    assert "analyze_partner_offers" not in names(solo)
+
+
+def test_the_partner_offers_setting_varies_only_the_agent_in_2_vs_2_with_trading():
+    choices = {"team_plan": [True], "trading": [True], "structured_plan": [True], "open_hands": [False],
+               "partner_offers": [True, False]}
+    assert len(variants_for("agent", choices, team=True)) == 2
+    assert len(variants_for("baseline", choices, team=True)) == 1
+    assert len(variants_for("agent", choices | {"trading": [False]}, team=True)) == 1  # no trades, no offers
+    assert len(variants_for("agent", choices, team=False)) == 1

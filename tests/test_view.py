@@ -15,8 +15,8 @@ from catanatron.serialization import state_from_json
 from catanatron.state_functions import player_key, player_num_dev_cards, player_num_resource_cards
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_resources,
-                                 analyze_threats)
+from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_partner_offers,
+                                 analyze_resources, analyze_threats)
 from catan_agent.fake_llm import FakeModel, legal_ids
 from catan_agent.players import BaselinePlayer
 from catan_agent.seating import seat_players
@@ -31,6 +31,7 @@ PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@tile3:steal_blue", "play_k
 
 def visible(game, me) -> tuple:
     legal = {action_id(game, a) for a in game.playable_actions}
+    mate = game.state.colors[(game.state.colors.index(me) + 2) % 4]  # as if partners, for the offers tool
     return (
         static_board_text(game),
         static_board_text(game, board_analysis=True),
@@ -43,6 +44,8 @@ def visible(game, me) -> tuple:
         json.dumps(analyze_actions(game, me, PROBE, legal)),
         json.dumps(analyze_threats(game, me)),
         json.dumps(analyze_discards(game, me)),
+        json.dumps(analyze_partner_offers(game, me, mate, plan={f"needs:{mate.value}": "1 ore",
+                                                                f"spares:{mate.value}": "2 wood"}, offers_left=2)),
     )
 
 

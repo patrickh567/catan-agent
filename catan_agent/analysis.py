@@ -8,6 +8,7 @@ holds only buildings and roads, which are public, and longest road is computed o
 
 from __future__ import annotations
 
+import re
 from collections import Counter, deque
 from itertools import combinations
 
@@ -27,7 +28,7 @@ from catanatron.state_functions import (
     player_num_resource_cards,
 )
 
-from .actions import normalize, parse_id
+from .actions import cards_id, normalize, parse_id
 from .boardinfo import edge, node_pips, node_summary, node_tiles, pips, tile_label
 
 NAMES = [r.lower() for r in RESOURCES]
@@ -782,3 +783,125 @@ def analyze_discards(game, color, partner=None, best: int = 3) -> dict:
             "ranking": "rounds of rolls (4 rolls each, at your production) until the hand left pays for your next "
                        "settlement or city, then the other, then a development card, then a road, with bank trades "
                        "at your rates"}
+
+
+def _plan_cards(text: str) -> dict[str, int]:
+    """The cards a team-plan field names, e.g. "1 ore, 2 wheat", or "wheat" for one; "none" names none."""
+    found = Counter()
+    for count, name in re.findall(r"(?:\b(\d+)\s*)?\b(wood|brick|sheep|wheat|ore)\b", (text or "").lower()):
+        found[name] += int(count) if count else 1
+    return dict(found)
+
+
+def _builds_this_turn(game, color) -> list[tuple[str, str, dict, list[str]]]:
+    """The builds the player has pieces and a place for this turn, points first: (kind, what, cost, the ids that
+    build it). A city on its best settlement, a settlement on its best spot buildable now or one road away (the
+    road in the cost), and a development card."""
+    state, board = game.state, game.state.board
+    catan_map, left = board.map, pieces_left(state, color)
+    out = []
+    mine = get_player_buildings(state, color, SETTLEMENT)
+    if left["city"] and mine:
+        spot = max(mine, key=lambda n: (node_pips(catan_map, n), -n))
+        out.append(("city", f"a city on {spot}", dict(COSTS["city"]), [f"city@{spot}"]))
+    if left["settlement"]:
+        now = sorted(board.buildable_node_ids(color), key=lambda n: (-node_pips(catan_map, n), n))
+        if now:
+            out.append(("settlement", f"a settlement on {now[0]}", dict(COSTS["settlement"]),
+                        [f"settlement@{now[0]}"]))
+        elif left["road"]:
+            dist, via = _distances(board, color, 1)
+            near = sorted((n for n in board.board_buildable_ids if dist.get(n) == 1),
+                          key=lambda n: (-node_pips(catan_map, n), n))
+            if near:
+                roads = _roads_to(board, via, near[0])
+                cost = Counter(COSTS["settlement"]) + Counter({r: len(roads) for r in COSTS["road"]})
+                out.append(("settlement", f"a settlement on {near[0]} (after {', '.join(roads)})", dict(cost),
+                            roads + [f"settlement@{near[0]}"]))
+    if state.development_listdeck:
+        out.append(("dev_card", "a development card", dict(COSTS["dev_card"]), ["buy_dev_card"]))
+    return out
+
+
+def _offer_id(give: dict, get: dict) -> str:
+    return (f"offer:{cards_id(tuple(give.get(r, 0) for r in NAMES))}>"
+            f"{cards_id(tuple(get.get(r, 0) for r in NAMES))}")
+
+
+def analyze_partner_offers(game, color, partner=None, plan: dict | None = None, partner_hand: dict | None = None,
+                           offers_left: int = 0, best: int = 4) -> dict:
+    """Offers to the partner that would let either partner build. For you: the 1 or 2 cards a build this turn
+    lacks, asked for cards that build doesn't use, those the partner said they need first. For the partner: the
+    cards they said they need, if you can spare them, for one card back. Built from your hand, the team plan's
+    needs and spares, and the partner's card count (their hand only with open hands)."""
+    state = game.state
+    if partner is None:
+        return {"note": "Only partners trade, in 2 vs 2 games."}
+    plan, name = plan or {}, partner.value
+    said = {part: plan.get(f"{part}:{name}", "") for part in ("next", "needs", "spares")}
+    spares, needs = _plan_cards(said["spares"]), _plan_cards(said["needs"])
+    out = {"partner": {"cards": player_num_resource_cards(state, partner),
+                       **{part: text or "not set" for part, text in said.items()}}}
+    if partner_hand is not None:
+        out["partner"]["hand"] = partner_hand
+    if not _main_turn(game, color):
+        out["note"] = "Offers can be made only on your turn, after rolling."
+        return out
+    if offers_left <= 0:
+        out["note"] = "No offers left this turn."
+        return out
+    h, builds = hand(game, color), _builds_this_turn(game, color)
+
+    def holds(get: dict) -> bool:  # the partner's hand with open hands; else only their card count
+        if partner_hand is not None:
+            return all(partner_hand.get(r, 0) >= n for r, n in get.items())
+        return out["partner"]["cards"] >= sum(get.values())
+
+    rank = {"city": 0, "settlement": 1, "partner": 2, "dev_card": 3}  # points first; their build before a card
+    offers, keep = [], {}
+    for kind, what, cost, ids in builds:
+        missing = {r: n - h[r] for r, n in cost.items() if h[r] < n}
+        if not missing:
+            keep = keep or cost  # affordable already: keep its cards
+            continue
+        if sum(missing.values()) > 2 or not holds(missing):
+            continue
+        spare = Counter({r: h[r] - cost.get(r, 0) for r in NAMES if h[r] > cost.get(r, 0) and r not in missing})
+        if not spare:
+            continue
+        wanted = [r for r in NAMES if needs.get(r) and spare[r]]
+        give = Counter()
+        for r in wanted + sorted((r for r in NAMES if spare[r] and r not in wanted), key=lambda r: (-spare[r], r)):
+            while spare[r] and sum(give.values()) < sum(missing.values()):
+                give[r] += 1
+                spare[r] -= 1
+        listed = all(spares.get(r, 0) >= n for r, n in missing.items())
+        source = (f"{name} holds it" if partner_hand is not None else
+                  f"{name} listed it among their spares" if listed else f"not among the spares {name} listed")
+        why = f"you get the {_fmt(missing)} {what} needs, for {_fmt(dict(give))}"
+        if any(needs.get(r) for r in give):
+            why += f", which {name} said they need"
+        offers.append((not (listed or partner_hand is not None), rank[kind],
+                       {"action": _offer_id(give, missing), "then": ids, "why": why, "partner": source}))
+        keep = keep or cost
+    can = {r: n for r, n in needs.items() if h[r] - keep.get(r, 0) >= n}
+    if can:  # what they said they need, for one card back: one you lack yourself, among their spares, first
+        lacking = {r for _, _, cost, _ in builds for r, n in cost.items() if h[r] < n}
+        back = sorted((r for r in NAMES if r not in can),
+                      key=lambda r: (not spares.get(r), r not in lacking, h[r], r))
+        if back and holds({back[0]: 1}):
+            choice = back[0]
+            offers.append((not spares.get(choice), rank["partner"], {
+                "action": _offer_id(can, {choice: 1}), "then": [],
+                "why": f"gives {name} the {_fmt(can)} they said they need for {said['next'] or 'their next build'}, "
+                       f"for 1 {choice}",
+                "partner": f"{name} listed {choice} among their spares" if spares.get(choice)
+                           else f"{name} didn't list {choice} as a spare"}))
+    offers.sort(key=lambda o: (o[0], o[1]))
+    out["offers_left"] = offers_left
+    out["offers"] = [o for *_, o in offers[:best]] or (
+        "none: no build is 1 or 2 cards short with cards left to give, and the team plan names nothing "
+        f"{name} needs that you can spare")
+    out["note"] = (f"If {name} accepts, the trade happens at once and your list goes on with the build; if not, "
+                   "the build won't be legal.")
+    return out

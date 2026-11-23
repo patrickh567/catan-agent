@@ -28,8 +28,8 @@ from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
-from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_resources, analyze_threats,
-                       hand)
+from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_partner_offers,
+                       analyze_resources, analyze_threats, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
@@ -262,6 +262,13 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+ANALYZE_PARTNER_OFFERS = _tool(
+    "analyze_partner_offers",
+    "On your turn after rolling, in 2 vs 2: offers to your partner that would let either of you build. For you, "
+    "the 1 or 2 cards a city, settlement or development card lacks, asked for cards that build doesn't use, with "
+    "the build ids to list after the offer; for your partner, the cards the team plan says they need, if you can "
+    "spare them. Each says whether your partner listed the cards asked for among their spares. No side effects.",
+)
 ANALYZE_DISCARDS = _tool(
     "analyze_discards",
     "When you must discard after a 7: the ways to discard the cards asked that keep your next builds closest, "
@@ -442,7 +449,7 @@ class LLMPlayer(TeamMember, Player):
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
-                 discards: bool = True):
+                 discards: bool = True, partner_offers: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -453,6 +460,7 @@ class LLMPlayer(TeamMember, Player):
         self.structured_plan, self.open_hands = structured_plan, open_hands
         self.threats = threats  # the agent's analyze_threats tool
         self.discards = discards  # and its analyze_discards tool
+        self.partner_offers = partner_offers  # and analyze_partner_offers (2 vs 2, with trading)
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -753,7 +761,13 @@ class AgentPlayer(LLMPlayer):
     def tools(self) -> list[dict]:
         optional = [ANALYZE_THREATS] if self.threats else []
         optional += [ANALYZE_DISCARDS] if self.discards else []
+        optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
         return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS, self.submit_tool]
+
+    @property
+    def offers_partner_tool(self) -> bool:
+        """Whether analyze_partner_offers is on offer: its setting, in a 2 vs 2 game with trading."""
+        return self.partner_offers and self.partner is not None and self.trading
 
     @property
     def TASK(self) -> str:
@@ -763,6 +777,9 @@ class AgentPlayer(LLMPlayer):
                 "analyze_resources lists the builds that score the most points this turn.")
         if self.discards and self.point and self.point[0] == "discard":
             text += " To choose your discards, analyze_discards ranks the cards to keep."
+        if self.offers_partner_tool and self.point and self.point[0] == "turn":
+            text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
+                     "build.")
         if self.shown_suggestions:  # set by messages() before it reads this
             facts = "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives"
             text += (f" {self.partner.value} has asked you something: check it with the tools before you answer. "
@@ -786,6 +803,10 @@ class AgentPlayer(LLMPlayer):
             analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
         if self.discards:
             analyses["analyze_discards"] = lambda args: analyze_discards(game, self.color, partner=self.partner)
+        if self.offers_partner_tool:
+            analyses["analyze_partner_offers"] = lambda args: analyze_partner_offers(
+                game, self.color, self.partner, plan=dict(self.memory), offers_left=offers,
+                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
         items = self.messages(game, playable_actions, note)
         while self._can_call():
             last = self.used["model_calls"] == self.budget.model_calls - 1

@@ -51,7 +51,7 @@ OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
-         "open_hands": "open_hands", "threats": "threats", "discards": "discards",
+         "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -92,6 +92,7 @@ def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
         variant = dict(zip(choices, combo))
         for name, (default, _, team_only) in SETTINGS.items():
             if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
+                    or (name == "partner_offers" and not variant.get("trading", True))
                     or (name in AGENT_TOOLS and kind != "agent")
                     or (name in ANALYSIS_LISTS and not variant.get("board_analysis", SETTINGS["board_analysis"][0]))):
                 variant[name] = default
@@ -302,6 +303,10 @@ def main(argv=None) -> None:
                              "game each way")
     parser.add_argument("--threats", choices=SWITCH, default="on",
                         help="the agent's analyze_threats tool (default on); both plays every game each way")
+    parser.add_argument("--partner-offers", choices=SWITCH, default="on",
+                        help="with --partner: the agent's analyze_partner_offers tool, offers to the partner that "
+                             "would let either of you build (default on; it needs --trades on); both plays "
+                             "every game each way")
     parser.add_argument("--discards", choices=SWITCH, default="on",
                         help="the agent's analyze_discards tool: at a discard, the cards to keep (default on); "
                              "both plays every game each way")
@@ -349,7 +354,8 @@ def main(argv=None) -> None:
         parser.error("--partner must be same, W, F or R")
     choices = {name: SWITCH[getattr(args, FLAGS[name])] for name in SETTINGS}
     if not team and any(SETTINGS[name][2] and choices[name] != [SETTINGS[name][0]] for name in SETTINGS):
-        parser.error("--team-plan, --trades, --structured-plan and --open-hands are for 2 vs 2 games: add --partner")
+        parser.error("--team-plan, --trades, --structured-plan, --open-hands and --partner-offers are for 2 vs 2 "
+                     "games: add --partner")
     variants = {kind: variants_for(kind, choices, team) for kind in dict.fromkeys(args.player)}
     opponents = (args.opponents or ("W,F" if team else "W,W,F")).upper().split(",")
     if len(opponents) != (2 if team else 3) or any(code not in BOTS for code in opponents):
@@ -390,7 +396,8 @@ def main(argv=None) -> None:
     who = " and ".join(PLAYERS[k].LABEL for k in kinds)
     versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
-              f"{args.open_hands}" if team else f"vs {','.join(opponents)}")
+              f"{args.open_hands}, partner offers tool {args.partner_offers}" if team
+              else f"vs {','.join(opponents)}")
     versus += f"; threats tool {args.threats}; discards tool {args.discards}; board analysis {args.board_analysis}"
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"

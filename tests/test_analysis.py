@@ -10,9 +10,10 @@ from catanatron.models.enums import SETTLEMENT
 from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import analyze_actions, analyze_discards, analyze_resources, analyze_threats, hand
+from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_partner_offers, analyze_resources,
+                                  analyze_threats, hand)
 from eval.decisions import TASKS, load_tasks
-from eval.situations import grade, load, play_out, points
+from eval.situations import grade, load, partner_of, play_out, points
 
 from conftest import snapshots
 
@@ -185,3 +186,39 @@ def test_each_discard_option_discards_what_is_asked_from_the_cards_held():
     assert checked > 5
     calm = next(g for g in snapshots([1], every=5) if not g.state.is_discarding and g.state.num_turns > 10)
     assert analyze_discards(calm, calm.state.current_color())["discarding_now"] is False
+
+
+def test_an_offer_to_the_partner_completes_the_build_one_card_short_in_every_trade_task():
+    seen = 0
+    for task, game, me, legal in positions("trade_to_build"):
+        mate = partner_of(game, me)
+        report = analyze_partner_offers(game, me, mate, plan={}, offers_left=2)
+        mine = [o for o in report["offers"] if o["then"]]
+        assert mine, (task["id"], report)
+        for offer in mine:  # each checks out step by step, assuming the partner accepts (offers are never among
+            # the legal actions: the agent adds one it can make, as here)
+            steps = analyze_actions(game, me, [offer["action"], *offer["then"]], legal | {offer["action"]},
+                                    partner=mate, offers_left=2)
+            assert steps["all_steps_ok"], (task["id"], offer, steps)
+        assert any(grade(task, outcome([o["action"], *o["then"], "end_turn"]))[0] for o in mine), task["id"]
+        seen += 1
+    assert seen == 4
+
+
+def test_offers_follow_the_team_plan_and_open_hands():
+    task, game, me, legal = next(positions("trade_to_build"))  # D24: RED is one sheep short of a settlement
+    mate, held = partner_of(game, me), hand(game, me)
+    name = mate.value
+    listed = analyze_partner_offers(game, me, mate, plan={f"spares:{name}": "1 sheep", f"needs:{name}": "1 wood"},
+                                    offers_left=2)["offers"]
+    first = listed[0]
+    assert first["then"] == ["settlement@1"] and first["action"].endswith(">1sheep")
+    assert first["partner"] == f"{name} listed it among their spares" and "1wood" in first["action"]  # their need
+    gift = next(o for o in listed if not o["then"])  # the wood they need, for one card back
+    assert gift["action"].startswith("offer:1wood>") and held["wood"] >= 1
+    # With open hands, nothing is asked that the partner doesn't hold: an empty hand can pay for no offer
+    nothing = analyze_partner_offers(game, me, mate, plan={}, offers_left=2, partner_hand=dict.fromkeys(held, 0))
+    assert isinstance(nothing["offers"], str)
+    spent = analyze_partner_offers(game, me, mate, plan={}, offers_left=0)
+    assert spent["note"] == "No offers left this turn." and "offers" not in spent
+    assert analyze_partner_offers(game, me, None) == {"note": "Only partners trade, in 2 vs 2 games."}
