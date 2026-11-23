@@ -229,6 +229,21 @@ def test_the_rules_state_the_piece_limits():
             "your supply.") in player.system_prompt
 
 
+def test_the_rules_state_the_setup_order_and_the_second_settlements_cards():
+    player = BaselinePlayer(Color.RED, model="fake", responder=FakeModel())
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    assert "then, in reverse seat order, a second settlement and road" in player.system_prompt
+    assert "Your second settlement gives you one card from each tile around it" in player.system_prompt
+    # As Catanatron plays it: seat order, then reversed, so the last seat places twice in a row
+    placers = []
+    while game.state.is_initial_build_phase:
+        if game.state.current_prompt.name == "BUILD_INITIAL_SETTLEMENT":
+            placers.append(game.state.current_color())
+        game.play_tick()
+    seats = game.state.colors
+    assert placers == [*seats, *reversed(seats)]
+
+
 def test_seat_placement_puts_the_player_where_asked():
     for seed in range(12):
         for seat in range(4):
