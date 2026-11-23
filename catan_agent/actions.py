@@ -209,7 +209,9 @@ def describe(game, color, action: Action, partner=None) -> str:
     if t == ActionType.DISCARD_RESOURCE:
         return f"discard 1 {NAMES[v]}"
     if t == ActionType.PLAY_MONOPOLY:
-        return f"monopoly: take every {NAMES[v]} the opponents hold"
+        # Catanatron takes the resource from every other player, so in 2 vs 2 from the partner too
+        mine = f", your partner {partner.value}'s included" if partner is not None else ""
+        return f"monopoly: take every {NAMES[v]} the other players hold{mine}"
     if t == ActionType.PLAY_YEAR_OF_PLENTY:
         return "year of plenty: take " + " and ".join(NAMES[r] for r in v) + " from the bank"
     texts = {

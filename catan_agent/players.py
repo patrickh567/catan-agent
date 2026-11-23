@@ -42,7 +42,7 @@ Costs: road = wood + brick; settlement = wood + brick + sheep + wheat; city = 2 
 Production: each roll of a tile's number gives every settlement on that tile 1 card and every city 2, except on the tile under the robber.
 Building: a settlement needs an open spot (no building on it or on a neighbouring spot) connected to your roads, except during setup. Roads extend from your own roads and buildings and cannot pass {blocking}.
 Robber: on a roll of 7, everyone holding more than 7 cards discards half, and the roller moves the robber onto a tile, blocking it, and steals a random card from a player with a building there. A knight does the same, without the discards.
-Development cards: play at most one per turn, never on the turn you bought it. Victory-point cards count automatically.
+Development cards: knight (see Robber; played knights count toward largest army), road building (build 2 roads for free), year of plenty (take any 2 resource cards from the bank), monopoly (name a resource: {monopoly_from} gives you all their cards of it), victory point (1 VP, counted automatically). Play at most one per turn, never on the turn you bought it.
 {bank} 4:1; 3:1 with a 3:1 port; 2:1 for that resource with a 2:1 port. You use a port by having a settlement or city on one of its spots.
 
 How you play: at each decision you submit an ordered list of action ids, and they are played in order. The first id must be one of the legal actions listed. Later ids may be actions that only become legal after the earlier steps (e.g. road@12-13 and then settlement@13), so plan the whole decision; on your turn, list everything you want to do, ending with end_turn. If a step turns out not to be legal, you will be asked again.
@@ -57,6 +57,7 @@ SOLO = {
     "bank": "Trading: with the bank only,",
     "seen": "your own cards only",
     "hidden": "opponents' hands",
+    "monopoly_from": "every other player",
 }
 TEAM = {
     "header": "You are playing Settlers of Catan 2 vs 2, as {color}. You and {partner}, sitting opposite you, are a "
@@ -67,6 +68,7 @@ TEAM = {
     "bank": "Trading with the bank:",
     "seen": "your own cards only",
     "hidden": "the other players' hands (your partner's included)",
+    "monopoly_from": "every other player, {partner} included,",  # Catanatron's monopoly takes from all three
 }
 OPEN_HANDS = {  # 2 vs 2 with open hands: partners see each other's resource cards
     "seen": "your own cards, plus {partner}'s resource cards (shown after yours)",

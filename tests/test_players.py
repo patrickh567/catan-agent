@@ -7,9 +7,11 @@ import httpx
 import openai
 import pytest
 from catanatron import Color, Game, RandomPlayer
+from catanatron.models.enums import Action, ActionType
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
 
+from catan_agent.actions import describe
 from catan_agent.analysis import analyze_actions
 from catan_agent.boardinfo import edge
 from catan_agent.fake_llm import FakeModel, FakeResponse, legal_ids, submission
@@ -197,6 +199,26 @@ def test_the_prompt_states_the_games_points_to_win():
     game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0, vps_to_win=6)
     game.play_tick()
     assert "The first player to 6 victory points wins." in prompts[0]
+
+
+def test_the_rules_say_what_each_development_card_does():
+    solo = BaselinePlayer(Color.RED, model="fake", responder=FakeModel())
+    Game(seat_players(0, solo, [RandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    for effect in ("knight (see Robber; played knights count toward largest army)",
+                   "road building (build 2 roads for free)",
+                   "year of plenty (take any 2 resource cards from the bank)",
+                   "monopoly (name a resource: every other player gives you all their cards of it)",
+                   "victory point (1 VP, counted automatically)"):
+        assert effect in solo.system_prompt
+    # Catanatron's monopoly takes from every other player: in 2 vs 2, from the partner too
+    team = BaselinePlayer(Color.RED, model="fake", responder=FakeModel(), teams=True)
+    game = Game(seat_players(0, team, [RandomPlayer(Color.BLUE), RandomPlayer(Color.ORANGE)], 0,
+                             RandomPlayer(Color.WHITE)), seed=0)
+    assert "every other player, WHITE included, gives you all their cards of it" in team.system_prompt
+    monopoly = Action(Color.RED, ActionType.PLAY_MONOPOLY, "ORE")
+    assert describe(game, Color.RED, monopoly, Color.WHITE) == \
+        "monopoly: take every ore the other players hold, your partner WHITE's included"
+    assert describe(game, Color.RED, monopoly) == "monopoly: take every ore the other players hold"
 
 
 def test_seat_placement_puts_the_player_where_asked():
