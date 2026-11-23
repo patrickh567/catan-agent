@@ -43,7 +43,7 @@ from catan_agent.models import MissingKey, effort_for, route
 from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
-from .compare import ANALYSIS_LISTS, SETTINGS, report
+from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, report
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "agent": AgentPlayer}
@@ -85,13 +85,13 @@ def variant_suffix(variant: dict | None = None) -> str:
 def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
     """Every combination of the settings' chosen values that plays differently for this player type:
     without a partner the 2 vs 2 settings don't apply, without a team plan its form doesn't matter, only
-    the agent has the threats tool, and without board analysis its two lists don't matter."""
+    the agent has tools, and without board analysis its two lists don't matter."""
     out = []
     for combo in itertools.product(*choices.values()):
         variant = dict(zip(choices, combo))
         for name, (default, _, team_only) in SETTINGS.items():
             if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
-                    or (name == "threats" and kind != "agent")
+                    or (name in AGENT_TOOLS and kind != "agent")
                     or (name in ANALYSIS_LISTS and not variant.get("board_analysis", SETTINGS["board_analysis"][0]))):
                 variant[name] = default
         if variant not in out:
@@ -423,7 +423,7 @@ def main(argv=None) -> None:
         record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner, args.dice)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
-                   if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")
+                   if (team or not SETTINGS[name][2]) and (name not in AGENT_TOOLS or kind == "agent")
                    and (name not in ANALYSIS_LISTS or variant.get("board_analysis"))}
         if team:
             record["partner"] = args.partner

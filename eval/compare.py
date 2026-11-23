@@ -46,6 +46,7 @@ LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_ha
           "board_analysis": True, "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
 ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysis: they apply only with it on
+AGENT_TOOLS = ("threats",)  # settings that turn one of the agent's tools on or off: no other player has them
 
 
 def effort_rank(effort) -> int:
@@ -71,9 +72,9 @@ def kind(record) -> str:
 
 def setting(record, name):
     """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, the
-    threats tool for anything but the agent, and the board analysis's two lists without board analysis."""
+    agent's tools for any other player, and the board analysis's two lists without board analysis."""
     team_only = SETTINGS[name][2]
-    if (team_only and "teammate" not in record) or (name == "threats" and kind(record) != "agent"):
+    if (team_only and "teammate" not in record) or (name in AGENT_TOOLS and kind(record) != "agent"):
         return None
     if name in ANALYSIS_LISTS and not setting(record, "board_analysis"):
         return None
