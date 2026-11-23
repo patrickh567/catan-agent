@@ -221,6 +221,14 @@ def test_the_rules_say_what_each_development_card_does():
     assert describe(game, Color.RED, monopoly) == "monopoly: take every ore the other players hold"
 
 
+def test_the_rules_state_the_piece_limits():
+    # Catanatron's supply: 15 roads, 5 settlements, 4 cities, and a city returns its settlement
+    player = BaselinePlayer(Color.RED, model="fake", responder=FakeModel())
+    Game(seat_players(0, player, [RandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    assert ("Each player has 15 roads, 5 settlements and 4 cities to build; a city puts its settlement back in "
+            "your supply.") in player.system_prompt
+
+
 def test_seat_placement_puts_the_player_where_asked():
     for seed in range(12):
         for seat in range(4):
