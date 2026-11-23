@@ -46,9 +46,13 @@ def test_quick_parallel_paired_run(tmp_path, capsys):
 
 
 def test_trade_builds_can_be_switched_off_in_solo_games_too():
-    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"trade_builds": [True, False]}
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"board_analysis": [True],
+                                                                 "trade_builds": [True, False]}
     variants = variants_for("baseline", choices, team=False)
-    assert [variant_suffix(v) for v in variants] == ["", ", no trade builds"]
+    assert [variant_suffix(v) for v in variants] == [", board analysis", ", board analysis, no trade builds"]
+    # Without board analysis (the default) its lists don't apply, so there is nothing to vary
+    choices["board_analysis"] = [False]
+    assert [variant_suffix(v) for v in variants_for("baseline", choices, team=False)] == [""]
 
 
 def test_a_run_plays_each_game_at_each_effort(tmp_path):

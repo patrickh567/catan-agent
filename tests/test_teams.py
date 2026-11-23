@@ -28,8 +28,8 @@ class Refuses(FakeModel):
     """The stand-in model, except that it turns down every trade offer."""
 
     @staticmethod
-    def choose(prompt):
-        return ["reject_trade"] if "offers you a trade" in prompt else FakeModel.choose(prompt)
+    def choose(prompt, board=""):
+        return ["reject_trade"] if "offers you a trade" in prompt else FakeModel.choose(prompt, board)
 
 
 def team_game(seed: int, white_model, max_turns: int = 150):
@@ -316,8 +316,9 @@ def test_a_run_plays_each_game_with_and_without_the_team_features(tmp_path):
 def test_offers_are_refused_outside_team_games():
     class Offers(FakeModel):
         @staticmethod
-        def choose(prompt):
-            return ["offer:1wood>1ore", "end_turn"] if "Your turn (you rolled" in prompt else FakeModel.choose(prompt)
+        def choose(prompt, board=""):
+            return (["offer:1wood>1ore", "end_turn"] if "Your turn (you rolled" in prompt
+                    else FakeModel.choose(prompt, board))
 
     player = BaselinePlayer(RED, model="fake", responder=Offers())
     game = Game(seat_players(2, player, [WeightedRandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 2), seed=2)

@@ -33,8 +33,21 @@ class FakeResponse:
 
 
 def legal_ids(prompt: str) -> list[str]:
+    """The legal action ids in a prompt, listed one per line with or without a note (board analysis on)."""
     section = prompt.split("Legal actions right now", 1)[-1]
-    return re.findall(r"^- (\S+): ", section, flags=re.M)
+    return re.findall(r"^- (\S+?)(?=: |$)", section, flags=re.M)
+
+
+def spot_pips(board: str) -> dict[int, int]:
+    """Each spot's pip total, added up from the board in the system prompt: the tiles' pips, and each
+    spot's tiles. The prompt itself doesn't give the totals (that is board analysis), so the stand-in works
+    them out to keep its simple setup policy: the spot with the most pips."""
+    if "Tiles:" not in board or "Spots (" not in board:
+        return {}
+    tiles, spots = board.split("Tiles:", 1)[1].split("Spots (", 1)
+    tile_pips = {int(t): int(p) for t, p in re.findall(r"tile(\d+) [a-z]+ \d+ \((\d+) pips\)", tiles)}
+    return {int(spot): sum(tile_pips.get(int(t), 0) for t in re.findall(r"tile(\d+)", around))
+            for spot, around in re.findall(r"^  (\d+): (.*?); neighbours", spots, flags=re.M)}
 
 
 def submission(actions: list[str], objective: str = "", suggestion: str = "") -> tuple[str, dict]:
@@ -57,12 +70,13 @@ class FakeModel:
     def __call__(self, meter, **kwargs):
         items = kwargs.get("input", [])
         prompt = next(i["content"] for i in items if isinstance(i, dict) and i.get("role") == "user")
+        board = next((i["content"] for i in items if isinstance(i, dict) and i.get("role") == "system"), "")
         tools = {t["name"] for t in kwargs.get("tools", [])}
         answered = any(isinstance(i, dict) and i.get("type") == "function_call_output" for i in items)
         if kwargs.get("tool_choice") == "auto" and not answered and tools.issuperset(self.analyses):
             calls = [(name, {}) for name in self.analyses]
         else:
-            calls = [submission(self.choose(prompt), self.team_objective(prompt), self.suggestion(prompt))]
+            calls = [submission(self.choose(prompt, board), self.team_objective(prompt), self.suggestion(prompt))]
         meter.calls += 1
         meter.input_tokens += sum(len(str(i.get("content", ""))) for i in items if isinstance(i, dict)) // 4
         meter.output_tokens += 40
@@ -85,11 +99,13 @@ class FakeModel:
         return f"{me} builds what the simple policy picks (turn {turn})"
 
     @staticmethod
-    def choose(prompt: str) -> list[str]:
+    def choose(prompt: str, board: str = "") -> list[str]:
+        """The list to submit; `board` is the system prompt, for the setup spots' pips."""
         legal = legal_ids(prompt)
         if "DECISION: Setup" in prompt:
-            spots = re.findall(r"^- (settlement@\d+): .*?\((\d+) pips\)", prompt, flags=re.M)
-            return [max(spots, key=lambda s: int(s[1]))[0]] if spots else legal[:1]
+            pips = spot_pips(board)
+            spots = [a for a in legal if a.startswith("settlement@")]
+            return [max(spots, key=lambda a: pips.get(int(a.split("@")[1]), 0))] if spots and pips else legal[:1]
         if "accept_trade" in legal:
             return ["accept_trade"]
         robber = [a for a in legal if a.startswith("robber@")]

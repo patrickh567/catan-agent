@@ -60,19 +60,21 @@ Re-plans within a turn draw on that decision point's remaining budget. Forced ac
 
 ### 5.2 Observation (identical in every condition)
 
-The observation largely determines whether any condition plays competently, so it is specified once and shared:
+The observation largely determines whether any condition plays competently, so it is specified once and shared. It is the game state and the rules, with no analysis of the board: a condition without tools decides from the state on its own, and the agent gets analysis only by calling its tools, so a difference between them measures the tools.
 
-- **Static board** (sent once per game and prompt-cached): tiles with resource, number, and pip count; ports; labeled settlement spots and road segments.
+- **Rules:** scoring, costs, production, building and piece limits, the robber, what each development card does, trading rates, the setup order, and what happens when a step of a list can't be played (with one model call per decision, default moves play the rest; with more, the player is asked again while they last).
+- **Static board** (sent once per game and prompt-cached): tiles with resource, number, and pip count (as printed on the number tokens); ports; settlement spots with their tiles and neighbouring spots.
 - **Public state:** buildings and roads by player; robber location; each player's visible victory points, resource-card count, and development-card count; played development cards; longest road and largest army; and recent public events. A steal shows who stole from whom; the resource is shown only when the agent was involved.
 - **Own state:** the agent's hand, its development cards (including victory-point cards), and its actual score.
 - **Plan memory:** the current objective, supporting observations, and conditions for reconsidering it.
-- **Legal actions** with stable IDs and plain-language labels, for example:
-  - `settle@12`: wheat 6, ore 8, brick 3 (12 pips), no port
-  - `road@30-31`: leads toward open spot 32 (one more road needed)
-  - `trade:wood*4>brick`: bank 4:1
-  - `robber@tile7:steal=blue`: blocks Blue's wheat 8; Blue holds 5 cards
-- **Builds one bank trade away:** on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`. Such a build isn't legal until after the trade, so the legal actions alone don't show it. It's a setting, on by default: `--trade-builds off` leaves it out, and `both` measures what it adds.
-- **Robber moves after a knight:** when a knight can be played, the robber moves it would lead to, each with whom it blocks and robs. A list that plays a knight must name the robber move that follows, which isn't legal yet; in 200 games the baseline guessed wrong about 140 times, and its fallback then played the engine's first robber move. A setting, on by default: `--knight-robber off|both`.
+- **Legal actions** as their stable IDs, without notes: what each does follows from the ID and the rules, for example `settlement@12`, `road@30-31`, `trade:4wood>brick`, `robber@tile7:steal_blue`.
+
+**Board analysis in the prompt (off by default).** Earlier runs also had analysis in the prompt; `--board-analysis on` brings it back, and `both` measures what it adds:
+
+- a note on what each legal move does, for example `road@30-31: road: reaches open spot 32 (wheat 6, ore 8 (10 pips))` or `robber@tile7:steal_blue: robber to tile7 (sheep 5, 4 pips); blocks BLUE (settlement); steal 1 random card from BLUE (5 cards)`;
+- the player's expected production per roll and bank trade rates, and each spot's pip total;
+- **builds one bank trade away** (`--trade-builds`): on the main turn, each settlement or city the player can't afford yet but one bank or port trade from the legal list would pay for, as the two IDs to submit, for example `trade:4wheat>sheep, then settlement@1`;
+- **robber moves after a knight** (`--knight-robber`): when a knight can be played, the robber moves it would lead to, each with whom it blocks and robs. In 200 games the baseline, without this list, guessed the robber move after its knight wrong about 140 times.
 
 Stable IDs, rather than per-step indices, let a turn plan name actions that only become legal later in the turn. All conditions share the same history budget.
 
@@ -433,3 +435,4 @@ An answerable task has one right answer, so declining it is a wrong refusal. Bes
 | Static board image in the demo | A text-only board summary is hard for users to follow |
 | 2 vs 2 team games, and decision tasks with pass^k (§15) | Games alone rarely show edge cases or impossible requests, and repeated games mix luck with consistency |
 | Builds one bank trade away listed after the legal actions (§5.2), as a setting (`--trade-builds`) | In the decision tasks, both players missed a settlement one trade away in every run, choosing among the legal actions only (eval/RESULTS.md) |
+| No analysis of the board in the prompt (§5.2): legal actions as bare IDs, no production, trade-rate or spot-pip lines, no lists of builds one trade away or robber moves after a knight; all of it behind `--board-analysis`, off by default | A player without tools should decide from the state on its own, and the agent's analysis should come only from its tools, so the baseline-agent comparison measures the tools |

@@ -10,8 +10,8 @@ still diverges once the players' moves differ is the rest of the engine's random
 bots' random choices.
 
 Players are told apart by their type, their settings (team plan, trades, structured plan, open hands, the threats
-tool, the builds one trade away) and their model and effort, so runs made with different settings, even before a
-setting existed, compare correctly. Every other player is compared with a reference: the one with the fewest of
+tool, the board analysis in the prompt and its two lists) and their model and effort, so runs made with
+different settings, even before a setting existed, compare correctly. Every other player is compared with a reference: the one with the fewest of
 those features turned on, so a run with a setting at "both" shows what it adds; among equals, the baseline.
 
 Cost per game uses --price-input/--price-output for every player when given, and otherwise each game's model at
@@ -38,12 +38,14 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "structured_plan": (True, "free plan", True),
     "open_hands": (False, "open hands", True),
     "threats": (True, "no threats tool", False),
+    "board_analysis": (False, "board analysis", False),
     "trade_builds": (True, "no trade builds", False),
     "knight_robber": (True, "no knight robber moves", False),
 }
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
-          "trade_builds": False, "knight_robber": False}
+          "board_analysis": True, "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
+ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysis: they apply only with it on
 
 
 def effort_rank(effort) -> int:
@@ -68,17 +70,19 @@ def kind(record) -> str:
 
 
 def setting(record, name):
-    """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, and the
-    threats tool for anything but the agent."""
+    """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, the
+    threats tool for anything but the agent, and the board analysis's two lists without board analysis."""
     team_only = SETTINGS[name][2]
     if (team_only and "teammate" not in record) or (name == "threats" and kind(record) != "agent"):
+        return None
+    if name in ANALYSIS_LISTS and not setting(record, "board_analysis"):
         return None
     return record.get(name, LEGACY[name])
 
 
 def features_on(record) -> int:
     """How many of the settings that add something were on: team plan, trades, structured plan, open hands,
-    the threats tool, the builds one trade away."""
+    the threats tool, the board analysis and its two lists."""
     return sum(bool(setting(record, name)) for name in SETTINGS)
 
 

@@ -123,10 +123,10 @@ SUGGESTION_DECISIONS = ("adopted", "partly adopted", "declined")
 
 def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_is_person: bool = False,
                   trading: bool = True, structured: bool = False, open_hands: bool = False,
-                  model_calls: int = 1) -> str:
+                  model_calls: int = 1, board_analysis: bool = False) -> str:
     """Rules, then the board. Fixed for the whole game, so the API can cache it. In 2 vs 2 games with
     trading off, the prompt says nothing about trading with the partner. `model_calls` (per decision) decides
-    what the rules say happens when a step can't be played."""
+    what the rules say happens when a step can't be played; board_analysis adds each spot's pip total."""
     values = {"color": color.value, "vps_to_win": game.vps_to_win}
     parts = SOLO
     if partner is not None:
@@ -149,7 +149,7 @@ def system_prompt(game, color, partner=None, shared_plan: bool = False, partner_
                         step_fails=step_fails)
     if partner is not None and trading:
         text += "\n" + TRADING.format(**values) + (OPEN_HANDS_TRADING.format(**values) if open_hands else "")
-    return text + "\n\n" + static_board_text(game)
+    return text + "\n\n" + static_board_text(game, board_analysis)
 
 
 def team_plan_fields(colors) -> dict:
@@ -433,7 +433,7 @@ class LLMPlayer(TeamMember, Player):
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
-                 trade_builds: bool = True, knight_robber: bool = True):
+                 board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -443,7 +443,8 @@ class LLMPlayer(TeamMember, Player):
         self.team_plan, self.trading = team_plan, trading
         self.structured_plan, self.open_hands = structured_plan, open_hands
         self.threats = threats  # the agent's analyze_threats tool
-        self.trade_builds = trade_builds  # the prompt lists the builds one bank trade away
+        self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
+        self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
         self.before(None)
 
@@ -466,7 +467,7 @@ class LLMPlayer(TeamMember, Player):
         self.submit_tool = submit_tool(self.structured, self.shares_plan and self.partner_is_person)
         self.system_prompt = (system_prompt(game, self.color, self.partner, self.shares_plan, self.partner_is_person,
                                             self.trading, self.structured, self.open_hands and self.partner is not None,
-                                            model_calls=self.budget.model_calls)
+                                            model_calls=self.budget.model_calls, board_analysis=self.board_analysis)
                               if game is not None else "")
         self.cache_key = f"catan-{game.seed}-{self.color.value}" if game is not None else None
 
@@ -599,13 +600,14 @@ class LLMPlayer(TeamMember, Player):
         block = (structured_plan_text(label, self.plan_base, self.color, self.partner)
                  if self.structured else None)
         view = player_view(game, self.color, self.plan_base, self.partner, label, plan_block=block,
-                           partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
+                           partner_hand=hand(game, self.partner) if self.sees_partner_hand else None,
+                           board_analysis=self.board_analysis)
         if self.shown_suggestions:
             view += "\n" + self.suggestions_text()
         user = "\n\n".join([view,
                             decision_text(game, self.color, playable_actions, note, self.partner,
-                                          self.offers_left(game), trade_builds=self.trade_builds,
-                                          knight_robber=self.knight_robber),
+                                          self.offers_left(game), board_analysis=self.board_analysis,
+                                          trade_builds=self.trade_builds, knight_robber=self.knight_robber),
                             self.TASK])
         return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 

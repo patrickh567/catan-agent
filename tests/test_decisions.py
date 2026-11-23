@@ -26,7 +26,7 @@ from eval.situations import SITUATIONS, clone, grade, main_turn, partner_of, pla
 
 RED, WHITE = Color.RED, Color.WHITE
 VARIANT = {"team_plan": True, "trading": True, "structured_plan": True, "open_hands": False, "threats": True,
-           "trade_builds": True}
+           "board_analysis": False, "trade_builds": True}
 
 
 def position(seed: int, ready, max_ticks: int = 3000) -> Game:
@@ -506,11 +506,14 @@ def test_list_tasks():
     assert "Impossible (1 tasks)" in text and "gift (1)" in text and "gift-1: WHITE asks" in text
 
 
-def test_the_trade_builds_setting_reaches_the_prompt_and_the_record():
+def test_the_board_analysis_settings_reach_the_prompt_and_the_record():
     task = next(t for t in load_tasks(TASKS) if t["situation"] == "trade_to_build")
-    on, off = model(["end_turn"]), model(["end_turn"])
-    on_record, _ = run_task(task, arm(on), 1)
-    off_record, _ = run_task(task, arm(off, trade_builds=False), 1)
+    on, off, plain = model(["end_turn"]), model(["end_turn"]), model(["end_turn"])
+    on_record, _ = run_task(task, arm(on, board_analysis=True), 1)
+    off_record, _ = run_task(task, arm(off, board_analysis=True, trade_builds=False), 1)
+    plain_record, _ = run_task(task, arm(plain), 1)  # the default: no board analysis at all
     assert "trade:4wheat>sheep, then settlement@1" in on.prompts[0]
     assert "Builds one bank trade away" not in off.prompts[0]
+    assert "Builds one bank trade away" not in plain.prompts[0] and "- trade:4wheat>sheep\n" in plain.prompts[0]
     assert on_record["trade_builds"] is True and off_record["trade_builds"] is False
+    assert plain_record["board_analysis"] is False and "trade_builds" not in plain_record  # it doesn't apply

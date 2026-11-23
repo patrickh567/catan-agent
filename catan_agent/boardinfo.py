@@ -31,11 +31,14 @@ def node_port(catan_map, node: int) -> str | None:
     return None
 
 
-def node_summary(catan_map, node: int, tile_ids: bool = False) -> str:
-    """e.g. 'wheat 6, ore 8, brick 3 (12 pips), port 3:1'."""
+def node_summary(catan_map, node: int, tile_ids: bool = False, pip_total: bool = True) -> str:
+    """e.g. 'wheat 6, ore 8, brick 3 (12 pips), port 3:1', or without the pip total 'wheat 6, ore 8, brick 3,
+    port 3:1'."""
     tiles = node_tiles(catan_map, node)
     parts = ", ".join((f"tile{t.id} " if tile_ids else "") + tile_label(t) for t in tiles)
-    text = f"{parts or 'no production'} ({node_pips(catan_map, node)} pips)"
+    text = parts or "no production"
+    if pip_total:
+        text += f" ({node_pips(catan_map, node)} pips)"
     port = node_port(catan_map, node)
     return text + (f", port {port}" if port else "")
 

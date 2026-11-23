@@ -43,7 +43,7 @@ from catan_agent.models import MissingKey, effort_for, route
 from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
-from .compare import SETTINGS, report
+from .compare import ANALYSIS_LISTS, SETTINGS, report
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "agent": AgentPlayer}
@@ -51,7 +51,7 @@ OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
-         "open_hands": "open_hands", "threats": "threats",
+         "open_hands": "open_hands", "threats": "threats", "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
 
@@ -84,14 +84,15 @@ def variant_suffix(variant: dict | None = None) -> str:
 
 def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
     """Every combination of the settings' chosen values that plays differently for this player type:
-    without a partner the 2 vs 2 settings don't apply, without a team plan its form doesn't matter, and
-    only the agent has the threats tool."""
+    without a partner the 2 vs 2 settings don't apply, without a team plan its form doesn't matter, only
+    the agent has the threats tool, and without board analysis its two lists don't matter."""
     out = []
     for combo in itertools.product(*choices.values()):
         variant = dict(zip(choices, combo))
         for name, (default, _, team_only) in SETTINGS.items():
             if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
-                    or (name == "threats" and kind != "agent")):
+                    or (name == "threats" and kind != "agent")
+                    or (name in ANALYSIS_LISTS and not variant.get("board_analysis", SETTINGS["board_analysis"][0]))):
                 variant[name] = default
         if variant not in out:
             out.append(variant)
@@ -300,12 +301,17 @@ def main(argv=None) -> None:
                              "game each way")
     parser.add_argument("--threats", choices=SWITCH, default="on",
                         help="the agent's analyze_threats tool (default on); both plays every game each way")
+    parser.add_argument("--board-analysis", choices=SWITCH, default="off",
+                        help="whether the prompt adds analysis of the board to the state: a note on what each "
+                             "legal move does, the expected production and bank trade rates, each spot's pip "
+                             "total, and the two lists below (default off: the state and the rules only, as "
+                             "the players decide on their own); both plays every game each way")
     parser.add_argument("--trade-builds", choices=SWITCH, default="on",
-                        help="whether the prompt lists the settlements and cities one bank trade away "
-                             "(default on); both plays every game each way")
+                        help="with --board-analysis on: whether the prompt lists the settlements and cities one "
+                             "bank trade away (default on); both plays every game each way")
     parser.add_argument("--knight-robber", choices=SWITCH, default="on",
-                        help="whether the prompt lists, when a knight can be played, the robber moves it leads to "
-                             "(default on); both plays every game each way")
+                        help="with --board-analysis on: whether the prompt lists, when a knight can be played, "
+                             "the robber moves it leads to (default on); both plays every game each way")
     parser.add_argument("--dice", choices=DICE, default="matched",
                         help="matched (default): turn N's roll comes from the seed and N, so every player compared on "
                              "a seed gets the same rolls; engine: Catanatron's own dice, which diverge once the "
@@ -381,8 +387,10 @@ def main(argv=None) -> None:
     versus = (f"2 vs 2 with partner {args.partner} (WHITE), against {','.join(opponents)}; team plan "
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
               f"{args.open_hands}" if team else f"vs {','.join(opponents)}")
-    versus += (f"; threats tool {args.threats}; trade builds {args.trade_builds}; knight robber moves "
-               f"{args.knight_robber}; {args.dice} dice")
+    versus += f"; threats tool {args.threats}; board analysis {args.board_analysis}"
+    if args.board_analysis != "off":
+        versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"
+    versus += f"; {args.dice} dice"
     via = "the offline fake model" if args.fake else ", ".join(f"{m} via {route(m).describe()}" for m in models)
     print(f"{who} with {via} (effort {', '.join(e or 'default' for e in efforts)}) {versus}; "
           f"first to {args.vps_to_win} VP; "
@@ -415,7 +423,8 @@ def main(argv=None) -> None:
         record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner, args.dice)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
-                   if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")}
+                   if (team or not SETTINGS[name][2]) and (name != "threats" or kind == "agent")
+                   and (name not in ANALYSIS_LISTS or variant.get("board_analysis"))}
         if team:
             record["partner"] = args.partner
         record["provider"] = "offline" if args.fake else route(model).provider.name

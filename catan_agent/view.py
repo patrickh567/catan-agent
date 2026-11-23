@@ -1,5 +1,11 @@
 """What an LLM player sees: the fixed board, public game state, its own cards and the legal actions.
 
+By default that is all: the state and the rules, with no analysis of the board, so a player without tools
+decides on its own and the agent gets analysis only from its tools (PLAN.md §5.2). With board_analysis on,
+the prompt adds what earlier runs had: a note on what each legal move does (e.g. the open spot a road reaches,
+whom a robber move blocks), the player's expected production and bank trade rates, each spot's pip total, and
+(each a setting of its own) the builds one bank trade away and the robber moves a knight leads to.
+
 Everything here is built from an allowlist of public fields (PLAN.md §5.4). The raw game object
 also holds opponents' hands, the deck order and the random-number state; none of that is read.
 tests/test_view.py checks this by changing only hidden information and comparing the views.
@@ -44,18 +50,21 @@ def decision_point(game, color) -> tuple:
     return ("turn", state.num_turns)
 
 
-def static_board_text(game) -> str:
-    """The board layout, which never changes during a game (kept first in the prompt for caching)."""
+def static_board_text(game, board_analysis: bool = False) -> str:
+    """The board layout, which never changes during a game (kept first in the prompt for caching). Each tile's
+    pips are printed on its number token; a spot's pip total, a sum, is board analysis."""
     board = game.state.board
     catan_map = board.map
     tiles = sorted(catan_map.land_tiles.values(), key=lambda t: t.id)
     labels = [f"tile{t.id} {tile_label(t)}" + (f" ({pips(t.number)} pips)" if t.number else "") for t in tiles]
     lines = ["BOARD (fixed for the whole game). Pips: how many of the 36 dice outcomes roll a number.", "Tiles:"]
     lines += ["  " + "; ".join(labels[i:i + 5]) for i in range(0, len(labels), 5)]
-    lines.append("Spots (spot: tiles around it, total pips, port; neighbours = spots one road away):")
+    total = "total pips, " if board_analysis else ""
+    lines.append(f"Spots (spot: tiles around it, {total}port; neighbours = spots one road away):")
     for n in sorted(catan_map.land_nodes):
         neighbours = " ".join(str(x) for x in sorted(board.buildable_subgraph.neighbors(n)))
-        lines.append(f"  {n}: {node_summary(catan_map, n, tile_ids=True)}; neighbours {neighbours}")
+        summary = node_summary(catan_map, n, tile_ids=True, pip_total=board_analysis)
+        lines.append(f"  {n}: {summary}; neighbours {neighbours}")
     return "\n".join(lines)
 
 
@@ -68,9 +77,10 @@ def _tag(c, color, partner) -> str:
 
 
 def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your saved plan",
-                partner_hand: dict | None = None, plan_block: str | None = None) -> str:
+                partner_hand: dict | None = None, plan_block: str | None = None, board_analysis: bool = False) -> str:
     """The game as `color` sees it. With open hands (2 vs 2), `partner_hand` is the partner's resource
-    cards; `plan_block` is a structured team plan already laid out (else the plan is one line)."""
+    cards; `plan_block` is a structured team plan already laid out (else the plan is one line). With
+    board_analysis, also the player's expected production and bank trade rates."""
     state = game.state
     board = state.board
     robber = board.map.land_tiles[board.robber_coordinate]
@@ -122,8 +132,10 @@ def player_view(game, color, memory: dict, partner=None, plan_label: str = "Your
         *([f"Your partner {partner.value}'s hand: " + ", ".join(f"{r} {n}" for r, n in partner_hand.items())
            + f" ({sum(partner_hand.values())} cards)"] if partner_hand is not None else []),
         "Your development cards: " + (", ".join(cards) or "none"),
-        "Your expected production per roll: " + ", ".join(f"{r} {p:.2f}" for r, p in production(game, color).items()),
-        "Your bank trade rates: " + ", ".join(f"{r} {n}:1" for r, n in trade_rates(game, color).items()),
+        *(["Your expected production per roll: "
+           + ", ".join(f"{r} {p:.2f}" for r, p in production(game, color).items()),
+           "Your bank trade rates: " + ", ".join(f"{r} {n}:1" for r, n in trade_rates(game, color).items())]
+          if board_analysis else []),
         "",
         "Recent events (oldest first):",
     ]
@@ -253,7 +265,9 @@ def knight_robber_moves(game, color, playable_actions, partner=None) -> list[str
 
 
 def decision_text(game, color, playable_actions, note: str = "", partner=None, offers_left: int = 0,
-                  trade_builds: bool = True, knight_robber: bool = True) -> str:
+                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True) -> str:
+    """The decision asked for and the legal action ids. With board_analysis, each id has a note on what it does,
+    then (if their settings are on) the builds one bank trade away and the robber moves a knight leads to."""
     state = game.state
     kind = decision_point(game, color)[0]
     if kind == "setup":
@@ -293,6 +307,10 @@ def decision_text(game, color, playable_actions, note: str = "", partner=None, o
         lines.append(f"You may also offer {partner.value}, your partner, a trade at any point after the roll "
                      f"({offers_left} offer(s) left this turn): offer:<give>><get>, e.g. offer:1wood>2ore. "
                      "Offers aren't in the list below.")
+    if not board_analysis:
+        lines.append("Legal actions right now:")
+        lines += [f"- {action_id(game, a)}" for a in playable_actions]
+        return "\n".join(lines)
     lines.append("Legal actions right now (id: what it does):")
     lines += [f"- {action_id(game, a)}: {describe(game, color, a, partner)}" for a in playable_actions]
     if trade_builds and kind == "turn" and (after_trade := one_trade_builds(game, color, playable_actions)):

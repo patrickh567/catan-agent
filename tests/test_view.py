@@ -1,24 +1,28 @@
 """What a player sees. The leak test (PLAN.md §5.4): change only information a player can't see, and check that
-nothing the player sees changes: the prompt text, the legal-action descriptions and every analysis tool. Then the
-builds one bank trade away, which the legal actions alone don't show (PLAN.md §5.2)."""
+nothing the player sees changes: the prompt text with and without board analysis, and every analysis tool. Then
+the default prompt, which is the state and the rules with no analysis of the board (PLAN.md §5.2), and the lists
+that board analysis adds: the builds one bank trade away and the robber moves a knight leads to."""
 
 import json
 import random
 import re
 
-from catanatron import Color, RandomPlayer
+from catanatron import Color, Game, RandomPlayer
 from catanatron.models.actions import generate_playable_actions
 from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, ActionRecord, ActionType
+from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.serialization import state_from_json
 from catanatron.state_functions import player_key, player_num_dev_cards, player_num_resource_cards
 
 from catan_agent.actions import action_id
 from catan_agent.analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats
-from catan_agent.fake_llm import legal_ids
+from catan_agent.fake_llm import FakeModel, legal_ids
+from catan_agent.players import BaselinePlayer
+from catan_agent.seating import seat_players
 from catan_agent.view import decision_text, one_trade_builds, player_view, static_board_text
 from eval.decisions import TASKS, load_tasks
 
-from conftest import snapshots
+from conftest import COLORS, snapshots
 
 MEMORY = {"objective": "city on 12", "observations": "", "reconsider_if": ""}
 PROBE = ["buy_dev_card", "play_monopoly:ore", "robber@tile3:steal_blue", "play_knight", "end_turn"]
@@ -28,8 +32,11 @@ def visible(game, me) -> tuple:
     legal = {action_id(game, a) for a in game.playable_actions}
     return (
         static_board_text(game),
+        static_board_text(game, board_analysis=True),
         player_view(game, me, MEMORY),
+        player_view(game, me, MEMORY, board_analysis=True),
         decision_text(game, me, game.playable_actions),
+        decision_text(game, me, game.playable_actions, board_analysis=True),
         json.dumps(analyze_resources(game, me)),
         json.dumps(analyze_expansion(game, me)),
         json.dumps(analyze_actions(game, me, PROBE, legal)),
@@ -92,10 +99,11 @@ def test_builds_one_trade_away_are_listed_after_the_legal_actions():
     doc = json.loads(json.dumps(task["state"]))
     game = state_from_json(doc, [RandomPlayer(Color[c]) for c in doc["colors"]])
     red = Color[task["color"]]
-    text = decision_text(game, red, game.playable_actions)
+    text = decision_text(game, red, game.playable_actions, board_analysis=True)
     assert "- trade:4wheat>sheep, then settlement@1: settlement: ore 11, wheat 10, wood 9 (9 pips)" in text
     assert legal_ids(text) == [action_id(game, a) for a in game.playable_actions]  # not read as legal actions
-    assert "Builds one bank trade away" not in decision_text(game, red, game.playable_actions, trade_builds=False)
+    assert "Builds one bank trade away" not in decision_text(game, red, game.playable_actions, board_analysis=True,
+                                                             trade_builds=False)
 
     game.state.player_state[f"{player_key(game.state, red)}_SHEEP_IN_HAND"] += 1  # now it's affordable outright
     actions = generate_playable_actions(game.state)
@@ -109,11 +117,47 @@ def test_with_a_knight_to_play_the_prompt_lists_the_robber_moves_it_leads_to():
     game = next(g for g in snapshots(range(20), every=1)
                 if any(a.action_type == ActionType.PLAY_KNIGHT_CARD for a in g.playable_actions))
     me = game.state.current_color()
-    text = decision_text(game, me, game.playable_actions)
+    text = decision_text(game, me, game.playable_actions, board_analysis=True)
     header = "Robber moves after play_knight (not legal yet: list play_knight, then one of these):"
     assert header in text
     listed = re.findall(r"^- (robber@\S+): robber to tile", text.split(header)[1], re.M)
     after = game.copy()
     after.execute(next(a for a in after.playable_actions if a.action_type == ActionType.PLAY_KNIGHT_CARD))
     assert sorted(listed) == sorted(action_id(after, a) for a in after.playable_actions)  # just what becomes legal
-    assert header not in decision_text(game, me, game.playable_actions, knight_robber=False)
+    assert header not in decision_text(game, me, game.playable_actions, board_analysis=True, knight_robber=False)
+    assert header not in decision_text(game, me, game.playable_actions)  # nor in the default prompt
+
+
+ANALYSIS = ("(id: what it does)", "expected production", "bank trade rates", "Builds one bank trade away",
+            "Robber moves after play_knight", "total pips")
+
+
+def test_by_default_the_prompt_is_the_state_with_no_analysis_of_the_board():
+    prompts = []
+
+    def capture(meter, **kwargs):
+        prompts.append((kwargs["input"][0]["content"], kwargs["input"][1]["content"]))
+        return FakeModel()(meter, **kwargs)
+
+    player = BaselinePlayer(Color.RED, model="fake", responder=capture)
+    game = Game(seat_players(3, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=3)
+    while game.winning_color() is None and game.state.num_turns < 60:
+        game.play_tick()
+    assert {"setup", "turn"} <= {decision_point_kind(user) for _, user in prompts}
+    for system, user in prompts:
+        assert not any(part in system or part in user for part in ANALYSIS)
+        assert not re.search(r"^  \d+: .*pips", system, re.M)  # no spot's pip total
+        assert re.search(r"^  tile\d+ [a-z]+ \d+ \(\d+ pips\)", system, re.M)  # a tile's pips, as on its token
+        listed = user.split("Legal actions right now:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        assert listed and all(re.fullmatch(r"- \S+", line) for line in listed)  # each legal id alone
+        assert legal_ids(user) == [line[2:] for line in listed]
+    # With board analysis on, the same player sees the notes again
+    noted = BaselinePlayer(Color.RED, model="fake", responder=FakeModel(), board_analysis=True)
+    game = Game(seat_players(3, noted, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=3)
+    user = noted.messages(game, game.playable_actions, "")[1]["content"]
+    assert "Legal actions right now (id: what it does):" in user and "Your expected production per roll" in user
+    assert re.search(r"^  \d+: .*\(\d+ pips\)", noted.system_prompt, re.M)  # each spot's pip total
+
+
+def decision_point_kind(user: str) -> str:
+    return "setup" if "DECISION: Setup" in user else "turn" if "DECISION: Your turn" in user else "other"
