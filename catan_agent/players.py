@@ -475,6 +475,9 @@ class TeamMember:
 
 
 NEEDS_A_LIST = ("analyze_actions", "compare_lists")  # analyses of candidate lists: none run before there are some
+# The agent used compare_lists about once a game, and submitted the list it ranked best 96% of the times it did
+COMPARE_POINTER = (" On your turn after rolling, when more than one list makes sense, compare them with "
+                   "compare_lists before you submit.")
 
 
 class LLMPlayer(TeamMember, Player):
@@ -491,7 +494,7 @@ class LLMPlayer(TeamMember, Player):
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
                  turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
-                 stop_after_new_info: bool = True):
+                 stop_after_new_info: bool = True, compare_pointer: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -508,6 +511,7 @@ class LLMPlayer(TeamMember, Player):
         self.prompt_analyses = prompt_analyses  # the agent: the analyses that need no input, in its prompt
         self.compare_lists = compare_lists  # and its compare_lists tool
         self.stop_after_new_info = stop_after_new_info  # and asking it again after an answered offer or a steal
+        self.compare_pointer = compare_pointer  # and its task text sending it to compare_lists on main turns
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -958,6 +962,12 @@ class AgentPlayer(LLMPlayer):
         return self.prompt_analyses
 
     @property
+    def compares_on_main_turns(self) -> bool:
+        """Whether this decision's task text sends the agent to compare_lists: on its main turns, with the tool and
+        the compare_pointer setting on."""
+        return self.compare_lists and self.compare_pointer and bool(self.point) and self.point[0] == "turn"
+
+    @property
     def TASK(self) -> str:
         budget = (f"they have no side effects; this decision allows {self.budget.model_calls} model calls and "
                   f"{self.budget.analysis_calls} analyses")
@@ -967,6 +977,8 @@ class AgentPlayer(LLMPlayer):
             text = (f"The analyses above are already run for this decision. Use the tools for what they don't cover "
                     f"({budget}): analyze_actions checks a list step by step{compare}. Then call submit_actions. "
                     "Simple decisions can be submitted right away.")
+            if self.compares_on_main_turns:
+                text += COMPARE_POINTER
         else:
             text = (f"Use the analysis tools when they would help ({budget}), then call submit_actions. Simple "
                     "decisions can be submitted right away. On your turn after rolling, analyze_resources lists the "
@@ -976,7 +988,9 @@ class AgentPlayer(LLMPlayer):
             if self.offers_partner_tool and self.point and self.point[0] == "turn":
                 text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
                          "build.")
-            if self.compare_lists and self.point and self.point[0] == "turn":
+            if self.compares_on_main_turns:
+                text += COMPARE_POINTER
+            elif self.compare_lists and self.point and self.point[0] == "turn":  # as before the pointer
                 text += (" To choose between candidate lists, compare_lists scores each by the points and the "
                          "rounds to win after it.")
         if self.shown_suggestions:  # set by messages() before it reads this

@@ -393,9 +393,24 @@ def test_the_agent_is_told_about_compare_lists_unless_it_is_off():
     assert "compare_lists compares 2 or 3 candidate lists" in player.TASK
     off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
     assert "compare_lists" not in off.TASK and [t["name"] for t in off.tools] == ["analyze_actions", "submit_actions"]
-    tools = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=False)
-    tools.point = ("turn", 9)
-    assert "compare_lists scores each by the points and the rounds to win after it" in tools.TASK
+
+
+def test_on_main_turns_the_agent_is_sent_to_compare_lists_unless_the_pointer_is_off():
+    pointer = "when more than one list makes sense, compare them with compare_lists before you submit."
+    for prompt_analyses in (True, False):
+        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses)
+        for kind in ("setup", "pre_roll", "discard", "off_turn"):
+            player.point = (kind, 9)
+            assert pointer not in player.TASK
+        player.point = ("turn", 9)
+        assert pointer in player.TASK
+        player.compare_pointer = False  # off: the task text each version had before the pointer
+        assert pointer not in player.TASK
+        softer = "compare_lists scores each by the points and the rounds to win after it"
+        assert (softer in player.TASK) == (not prompt_analyses)
+    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
+    no_tool.point = ("turn", 9)
+    assert "compare_lists" not in no_tool.TASK
 
 
 def robber_position_with_choices_after():

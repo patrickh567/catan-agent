@@ -56,6 +56,7 @@ FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "stru
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
          "hands": "hands", "turns_to_win": "turns_to_win", "prompt_analyses": "prompt_analyses",
          "compare_lists": "compare_lists", "stop_after_new_info": "stop_after_new_info",
+         "compare_pointer": "compare_pointer",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -321,6 +322,10 @@ def main(argv=None) -> None:
                              "each decision as for baseline_analyses, leaving it the tools that check a list "
                              "(default on); off gives it every analysis as a tool instead; both plays every "
                              "game each way")
+    parser.add_argument("--compare-pointer", choices=SWITCH, default="on",
+                        help="the agent: whether its task text, on its main turns, tells it to compare the "
+                             "lists that make sense with compare_lists before it submits (default on); both "
+                             "plays every game each way")
     parser.add_argument("--stop-after-new-info", choices=SWITCH, default="on",
                         help="the agent: whether its list stops, and it is asked again with what happened, "
                              "after its partner answers a trade offer and after its robber steals a card, while "
@@ -424,7 +429,8 @@ def main(argv=None) -> None:
               else f"vs {','.join(opponents)}")
     versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
                f"discards tool {args.discards}; analyses in the agent's prompt {args.prompt_analyses}; "
-               f"compare-lists tool {args.compare_lists}; asked again after news {args.stop_after_new_info}; "
+               f"compare-lists tool {args.compare_lists} (pointer {args.compare_pointer}); "
+               f"asked again after news {args.stop_after_new_info}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"

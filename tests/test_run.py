@@ -168,3 +168,9 @@ def test_asking_the_agent_again_after_news_is_a_setting_of_the_agent_alone():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"stop_after_new_info": [True, False]}
     assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", not asked again after news"]
     assert [variant_suffix(v) for v in variants_for("replan", choices, team=False)] == [""]
+
+
+def test_the_compare_pointer_is_a_setting_of_the_agent_alone():
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"compare_pointer": [True, False]}
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no compare pointer"]
+    assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == [""]
