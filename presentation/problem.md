@@ -22,7 +22,7 @@ Where the facts come from:
 - No user study, so the slide makes no claims about how often players lose or quit. It stays general (no ports,
   robber or card costs) because the audience may not know Catan; the overview slide before it sets the context.
 
-`python presentation/render.py problem` renders each step to `out/problem-step<N>.png` and the finished slide to
+`python presentation/build.py --slides problem` renders each step to `out/problem-step<N>.png` and the finished slide to
 `out/problem.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
 ## Step 1: Who has it

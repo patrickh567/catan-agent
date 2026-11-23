@@ -15,7 +15,7 @@ Where the facts come from:
 - **2 vs 2:** this branch's teammate mode: the person and an LLM teammate (White) against two bots, and the team
   wins when either of them reaches 10 points.
 
-`python presentation/render.py overview` renders each step to `out/overview-step<N>.png` and the finished slide to
+`python presentation/build.py --slides overview` renders each step to `out/overview-step<N>.png` and the finished slide to
 `out/overview.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
 ## Step 1: Tiles make resources

@@ -10,7 +10,7 @@ spot too) and prints the facts the chat matches. The chat is a mock of the app's
 position: Red holds one wood, one brick, one wheat and three ore, so it can build the road now but not the
 settlement.
 
-`python presentation/render.py demo` renders each step to `out/demo-step<N>.png` and the finished slide to
+`python presentation/build.py --slides demo` renders each step to `out/demo-step<N>.png` and the finished slide to
 `out/demo.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
 ## Step 1: White marks the board

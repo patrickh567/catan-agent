@@ -4,9 +4,9 @@ The course asks for one design flowchart slide. It is `slides/flowchart.html`: o
 steps while the narration below plays, one step per section. Open it with `?step=1` to `?step=4` to see each step,
 or `?step=all` (or no query) for the finished flowchart on its own.
 
-`python presentation/render.py flowchart` renders each step to `out/flowchart-step<N>.png` and the finished slide to
-`out/flowchart.png`, and prints each step's word count and an estimated length. It makes no API calls. The voice
-comes later: these sections can be voiced the same way as `script.md`, one clip per step.
+`python presentation/build.py --slides flowchart` renders each step to `out/flowchart-step<N>.png` and the finished slide to
+`out/flowchart.png`, and prints each step's word count and an estimated length. It makes no API calls. `python presentation/build.py`
+voices each step, one clip per step, and builds the video.
 
 It's followed by `slides/demo.html` ("Playing with White"), narrated in [demo.md](demo.md): a real mid-game board
 with White's marks, drawn with the app's own board code, beside a mock of the chat whose text matches that position.

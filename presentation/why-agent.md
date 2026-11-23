@@ -31,7 +31,7 @@ Everything on it is real:
 - **Cost:** in the runs on the slide, the one call took 1 model call, 6 seconds and about 5.7k tokens; White took
   5 model calls, 11 seconds and about 37k tokens (34k of them cached), about 6×.
 
-`python presentation/render.py why-agent` renders each step to `out/why-agent-step<N>.png` and the finished slide to
+`python presentation/build.py --slides why-agent` renders each step to `out/why-agent-step<N>.png` and the finished slide to
 `out/why-agent.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
 ## Step 1: The request
