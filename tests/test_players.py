@@ -375,3 +375,11 @@ def test_by_default_the_agent_sees_the_analyses_in_its_prompt_and_is_offered_onl
     assert "ANALYSES of this position" not in user
     assert user.endswith("then call submit_actions. Simple decisions can be submitted right away. On your turn after "
                          "rolling, analyze_resources lists the builds that score the most points this turn.")
+
+
+def test_analyze_actions_says_a_monopoly_takes_the_partners_cards_too():
+    game = bot_game(0)
+    me = game.state.current_color()
+    partner = game.state.colors[(game.state.colors.index(me) + 2) % 4]
+    effect = analyze_actions(game, me, ["play_monopoly:ore"], legal_ids=set(), partner=partner)["steps"][0]["effect"]
+    assert effect.startswith(f"take every ore the other players hold, {partner.value} (your partner) included")

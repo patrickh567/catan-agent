@@ -531,8 +531,9 @@ def analyze_actions(game, color, ids, legal_ids, partner=None, offers_left: int 
             step["effect"] = f"move the robber next; {knights} knights played ({army})"
         elif kind == "monopoly":
             others = sum(player_num_resource_cards(state, c) for c in state.colors if c != color)
-            step["effect"] = (f"take every {arg.lower()} the opponents hold; they hold {others} cards in total, "
-                              "how many of them are this resource is hidden")
+            mine = f", {partner.value} (your partner) included" if partner is not None else ""
+            step["effect"] = (f"take every {arg.lower()} the other players hold{mine}; they hold {others} cards in "
+                              "total, how many of them are this resource is hidden")
         elif kind == "year_of_plenty":
             for r in arg:
                 h[r.lower()] += 1
