@@ -43,7 +43,7 @@ from catan_agent.models import MissingKey, effort_for, route
 from catan_agent.players import AgentPlayer, AnalysesBaselinePlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
-from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, TOOL_KINDS, report
+from .compare import AGENT_ONLY, AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, TOOL_KINDS, report
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
 PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "baseline_analyses": AnalysesBaselinePlayer,
@@ -54,7 +54,7 @@ PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  #
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
-         "hands": "hands", "turns_to_win": "turns_to_win",
+         "hands": "hands", "turns_to_win": "turns_to_win", "prompt_analyses": "prompt_analyses",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -97,6 +97,7 @@ def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
             if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
                     or (name == "partner_offers" and not variant.get("trading", True))
                     or (name in AGENT_TOOLS and kind not in TOOL_KINDS)
+                    or (name in AGENT_ONLY and kind != "agent")
                     or (name in ANALYSIS_LISTS and not variant.get("board_analysis", SETTINGS["board_analysis"][0]))):
                 variant[name] = default
         if variant not in out:
@@ -314,6 +315,11 @@ def main(argv=None) -> None:
     parser.add_argument("--hands", choices=SWITCH, default="on",
                         help="the agent's analyze_hands tool: every other player's cards as public events show "
                              "them (default on); both plays every game each way")
+    parser.add_argument("--prompt-analyses", choices=SWITCH, default="on",
+                        help="the agent: whether its prompt shows the analyses that need no input, run for "
+                             "each decision as for baseline_analyses, leaving it the tools that check a list "
+                             "(default on); off gives it every analysis as a tool instead; both plays every "
+                             "game each way")
     parser.add_argument("--turns-to-win", choices=SWITCH, default="on",
                         help="the agent's analyze_turns_to_win tool: the rounds each player needs to win, and "
                              "what would slow the fastest opponent (default on); both plays every game each way")
@@ -409,7 +415,7 @@ def main(argv=None) -> None:
               f"{args.open_hands}, partner offers tool {args.partner_offers}" if team
               else f"vs {','.join(opponents)}")
     versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
-               f"discards tool {args.discards}; "
+               f"discards tool {args.discards}; analyses in the agent's prompt {args.prompt_analyses}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"
@@ -447,6 +453,7 @@ def main(argv=None) -> None:
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
                    if (team or not SETTINGS[name][2]) and (name not in AGENT_TOOLS or kind in TOOL_KINDS)
+                   and (name not in AGENT_ONLY or kind == "agent")
                    and (name not in ANALYSIS_LISTS or variant.get("board_analysis"))}
         if team:
             record["partner"] = args.partner

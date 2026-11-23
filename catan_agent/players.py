@@ -455,6 +455,9 @@ class TeamMember:
         return None
 
 
+NEEDS_A_LIST = ("analyze_actions",)  # analyses that check a candidate list: none can run before there is one
+
+
 class LLMPlayer(TeamMember, Player):
     """Shared machinery: decision points, the plan executor, budgets, the fallback and the trace."""
 
@@ -467,7 +470,7 @@ class LLMPlayer(TeamMember, Player):
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
-                 turns_to_win: bool = True):
+                 turns_to_win: bool = True, prompt_analyses: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -481,6 +484,7 @@ class LLMPlayer(TeamMember, Player):
         self.partner_offers = partner_offers  # and analyze_partner_offers (2 vs 2, with trading)
         self.hands = hands  # and analyze_hands
         self.turns_to_win = turns_to_win  # and analyze_turns_to_win
+        self.prompt_analyses = prompt_analyses  # the agent: the analyses that need no input, in its prompt
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -665,9 +669,38 @@ class LLMPlayer(TeamMember, Player):
         }
         return {tool["name"]: functions[tool["name"]] for tool in self.analysis_tools()}
 
-    def prompt_analyses(self, game) -> str:
-        """Analyses the prompt shows after the decision: none, except for AnalysesBaselinePlayer."""
-        return ""
+    @property
+    def shows_analyses(self) -> bool:
+        """Whether the prompt shows the analyses that need no input: always for AnalysesBaselinePlayer, and for the
+        agent with its prompt_analyses setting."""
+        return False
+
+    def analyses_section(self, game) -> str:
+        """The analyses that need no input, run for this decision, as the prompt shows them after the decision, or
+        "" if this player doesn't show them. A result that only says the analysis doesn't apply now (a discard
+        ranking when not discarding, offers off the player's turn) is left out."""
+        if not self.shows_analyses:
+            return ""
+        entry, shown, lines = self.current, [], []
+        for name, run in self.analyses(game, None).items():
+            if name in NEEDS_A_LIST:
+                continue
+            try:
+                result = run({})
+            except Exception as error:  # a bug in one analysis shouldn't end the game: counted, traced
+                self.stats["tool_errors"] += 1
+                if entry is not None:
+                    entry["steps"].append({"type": "tool_error", "name": name,
+                                           "error": traceback.format_exc(limit=-4)[-1500:]})
+                result = {"error": f"{name} failed ({type(error).__name__}); decide without it."}
+            if result.get("discarding_now") is False or set(result) <= {"note", "partner"}:
+                continue  # it only says it doesn't apply now
+            shown.append(name)
+            lines.append(f"{name}: {json.dumps(result)}")
+        self.stats["analyses_in_prompt"] += len(shown)
+        if entry is not None:
+            entry["analyses_in_prompt"] = shown
+        return "ANALYSES of this position (from public information and your own cards):\n" + "\n".join(lines)
 
     def messages(self, game, playable_actions, note: str) -> list[dict]:
         with self.saved.lock:  # a person may be suggesting a change from the viewer
@@ -684,7 +717,7 @@ class LLMPlayer(TeamMember, Player):
         decision = decision_text(game, self.color, playable_actions, note, self.partner, self.offers_left(game),
                                  board_analysis=self.board_analysis, trade_builds=self.trade_builds,
                                  knight_robber=self.knight_robber)
-        analyses = self.prompt_analyses(game)
+        analyses = self.analyses_section(game)
         user = "\n\n".join([view, decision, *([analyses] if analyses else []), self.TASK])
         return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 
@@ -810,9 +843,6 @@ class ReplanPlayer(BaselinePlayer):
         return None
 
 
-NEEDS_A_LIST = ("analyze_actions",)  # analyses that check a candidate list: none can run before there is one
-
-
 class AnalysesBaselinePlayer(BaselinePlayer):
     """The baseline with the agent's analyses in its prompt, a control for the agent (not one of PLAN.md §6's
     conditions). Before its one call, every analysis the agent could call without input is run and its result
@@ -834,27 +864,9 @@ class AnalysesBaselinePlayer(BaselinePlayer):
                       for tool in self.analysis_tools() if tool["name"] not in NEEDS_A_LIST]
             self.system_prompt += "\n\n" + "\n".join(lines)
 
-    def prompt_analyses(self, game) -> str:
-        entry, shown, lines = self.current, [], []
-        for name, run in self.analyses(game, None).items():
-            if name in NEEDS_A_LIST:
-                continue
-            try:
-                result = run({})
-            except Exception as error:  # a bug in one analysis shouldn't end the game: counted, traced
-                self.stats["tool_errors"] += 1
-                if entry is not None:
-                    entry["steps"].append({"type": "tool_error", "name": name,
-                                           "error": traceback.format_exc(limit=-4)[-1500:]})
-                result = {"error": f"{name} failed ({type(error).__name__}); decide without it."}
-            if result.get("discarding_now") is False or set(result) <= {"note", "partner"}:
-                continue  # it only says it doesn't apply now
-            shown.append(name)
-            lines.append(f"{name}: {json.dumps(result)}")
-        self.stats["analyses_in_prompt"] += len(shown)
-        if entry is not None:
-            entry["analyses_in_prompt"] = shown
-        return "ANALYSES of this position (from public information and your own cards):\n" + "\n".join(lines)
+    @property
+    def shows_analyses(self) -> bool:
+        return True
 
 
 class AgentPlayer(LLMPlayer):
@@ -865,21 +877,37 @@ class AgentPlayer(LLMPlayer):
 
     @property
     def tools(self) -> list[dict]:
-        return [*self.analysis_tools(), self.submit_tool]
+        """The analysis tools, then submit_actions. With the analyses that need no input in the prompt, only the
+        ones that do (they check a list)."""
+        tools = self.analysis_tools()
+        if self.prompt_analyses:
+            tools = [t for t in tools if t["name"] in NEEDS_A_LIST]
+        return [*tools, self.submit_tool]
+
+    @property
+    def shows_analyses(self) -> bool:
+        return self.prompt_analyses
 
     @property
     def TASK(self) -> str:
-        text = (f"Use the analysis tools when they would help (they have no side effects; this decision allows "
-                f"{self.budget.model_calls} model calls and {self.budget.analysis_calls} analyses), then call "
-                "submit_actions. Simple decisions can be submitted right away. On your turn after rolling, "
-                "analyze_resources lists the builds that score the most points this turn.")
-        if self.discards and self.point and self.point[0] == "discard":
-            text += " To choose your discards, analyze_discards ranks the cards to keep."
-        if self.offers_partner_tool and self.point and self.point[0] == "turn":
-            text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
-                     "build.")
+        budget = (f"they have no side effects; this decision allows {self.budget.model_calls} model calls and "
+                  f"{self.budget.analysis_calls} analyses")
+        if self.prompt_analyses:
+            text = (f"The analyses above are already run for this decision. Use the tools for what they don't cover "
+                    f"({budget}): analyze_actions checks a list step by step. Then call submit_actions. Simple "
+                    "decisions can be submitted right away.")
+        else:
+            text = (f"Use the analysis tools when they would help ({budget}), then call submit_actions. Simple "
+                    "decisions can be submitted right away. On your turn after rolling, analyze_resources lists the "
+                    "builds that score the most points this turn.")
+            if self.discards and self.point and self.point[0] == "discard":
+                text += " To choose your discards, analyze_discards ranks the cards to keep."
+            if self.offers_partner_tool and self.point and self.point[0] == "turn":
+                text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
+                         "build.")
         if self.shown_suggestions:  # set by messages() before it reads this
-            facts = "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives"
+            facts = ("the analyses above give" if self.prompt_analyses
+                     else "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives")
             text += (f" {self.partner.value} has asked you something: check it with the tools before you answer. "
                      f"analyze_actions on the moves they ask for names any rule that forbids them; {facts} the facts "
                      "about the board. If the moves are legal and you can pay for them, do them and answer adopted, "
@@ -888,7 +916,8 @@ class AgentPlayer(LLMPlayer):
         return text
 
     def plan(self, game, playable_actions, legal, note, entry):
-        analyses = self.analyses(game, legal)
+        offered = {t["name"] for t in self.tools}
+        analyses = {name: run for name, run in self.analyses(game, legal).items() if name in offered}
         items = self.messages(game, playable_actions, note)
         while self._can_call():
             last = self.used["model_calls"] == self.budget.model_calls - 1

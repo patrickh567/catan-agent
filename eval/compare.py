@@ -43,12 +43,14 @@ SETTINGS = {  # a player setting the runner can vary: (default, how an arm's nam
     "partner_offers": (True, "no partner offers tool", True),
     "hands": (True, "no hands tool", False),
     "turns_to_win": (True, "no turns-to-win tool", False),
+    "prompt_analyses": (True, "no analyses in prompt", False),
     "board_analysis": (False, "board analysis", False),
     "trade_builds": (True, "no trade builds", False),
     "knight_robber": (True, "no knight robber moves", False),
 }
 LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_hands": False, "threats": False,
-          "discards": False, "partner_offers": False, "hands": False, "turns_to_win": False, "board_analysis": True,
+          "discards": False, "partner_offers": False, "hands": False, "turns_to_win": False, "prompt_analyses": False,
+          "board_analysis": True,
           "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
 ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysis: they apply only with it on
@@ -56,6 +58,7 @@ ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysi
 # tools, and baseline_analyses, in its prompt
 AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands", "turns_to_win")
 TOOL_KINDS = ("agent", "baseline_analyses")
+AGENT_ONLY = ("prompt_analyses",)  # settings of the agent alone
 
 
 def effort_rank(effort) -> int:
@@ -83,7 +86,8 @@ def setting(record, name):
     """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, the
     agent's tools for any other player, and the board analysis's two lists without board analysis."""
     team_only = SETTINGS[name][2]
-    if (team_only and "teammate" not in record) or (name in AGENT_TOOLS and kind(record) not in TOOL_KINDS):
+    if ((team_only and "teammate" not in record) or (name in AGENT_TOOLS and kind(record) not in TOOL_KINDS)
+            or (name in AGENT_ONLY and kind(record) != "agent")):
         return None
     if name in ANALYSIS_LISTS and not setting(record, "board_analysis"):
         return None

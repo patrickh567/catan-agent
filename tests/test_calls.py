@@ -8,7 +8,7 @@ from eval.run import main
 
 def test_the_page_shows_every_call_turn_by_turn(tmp_path, capsys):
     main(["--player", "agent", "--fake", "--partner", "same", "--games", "2", "--workers", "2",
-          "--vps-to-win", "6", "--out", str(tmp_path)])
+          "--vps-to-win", "6", "--prompt-analyses", "off", "--out", str(tmp_path)])  # every analysis a tool
     [calls_file] = (tmp_path / "tool_calls").glob("*.jsonl")
     rows = calls.read_calls(calls_file)
 

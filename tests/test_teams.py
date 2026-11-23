@@ -235,9 +235,9 @@ def test_analyze_threats_points_at_the_leading_opponent_and_spares_the_team():
         assert kind == "robber" and not owners & {me, partner} and owners
         assert victim is None or victim in {colors[1].value, colors[3].value}
 
-    with_tool, _, _ = two_partners(cls=AgentPlayer)
+    with_tool, _, _ = two_partners(cls=AgentPlayer, prompt_analyses=False)
     assert "analyze_threats" in [t["name"] for t in with_tool.state.players[0].tools]
-    _, without, _ = two_partners(cls=AgentPlayer, threats=False)
+    _, without, _ = two_partners(cls=AgentPlayer, threats=False, prompt_analyses=False)
     assert "analyze_threats" not in [t["name"] for t in without.tools]
 
 
@@ -391,7 +391,8 @@ def test_the_table_plays_a_2_vs_2_game():
 
 def test_the_agent_has_the_partner_offers_tool_in_2_vs_2_with_trading_unless_it_is_off():
     def agent(**settings):
-        player = AgentPlayer(RED, model="fake", responder=FakeModel(), teams=True, **settings)
+        player = AgentPlayer(RED, model="fake", responder=FakeModel(), teams=True,
+                             **({"prompt_analyses": False} | settings))
         Game(seat_players(0, player, [RandomPlayer(BLUE), RandomPlayer(ORANGE)], 0, RandomPlayer(WHITE)), seed=0)
         return player
 
@@ -405,7 +406,7 @@ def test_the_agent_has_the_partner_offers_tool_in_2_vs_2_with_trading_unless_it_
     assert "analyze_partner_offers" not in player.TASK
     assert "analyze_partner_offers" not in names(agent(partner_offers=False))
     assert "analyze_partner_offers" not in names(agent(trading=False))
-    solo = AgentPlayer(RED, model="fake", responder=FakeModel())
+    solo = AgentPlayer(RED, model="fake", responder=FakeModel(), prompt_analyses=False)
     Game(seat_players(0, solo, [RandomPlayer(c) for c in (BLUE, WHITE, ORANGE)], 0), seed=0)
     assert "analyze_partner_offers" not in names(solo)
 

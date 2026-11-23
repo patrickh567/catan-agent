@@ -14,7 +14,7 @@ from eval.run import MatchedDiceGame, main, matched_roll, variant_suffix, varian
 
 def test_quick_parallel_paired_run(tmp_path, capsys):
     main(["--player", "baseline", "agent", "--fake", "--games", "3", "--workers", "3",
-          "--vps-to-win", "6", "--out", str(tmp_path)])
+          "--vps-to-win", "6", "--prompt-analyses", "off", "--out", str(tmp_path)])  # every analysis a tool
     [results] = tmp_path.glob("*_baseline+agent.jsonl")
     records = load([results])
     assert len(records) == 6  # 3 seeds x 2 players
@@ -22,7 +22,8 @@ def test_quick_parallel_paired_run(tmp_path, capsys):
     for r in records:
         if r["winner"]:
             assert r["all_victory_points"][r["winner"]] >= 6  # the game ended at the lower target
-    pairs = {task(r) for r in records if r["arm"] == "baseline"} & {task(r) for r in records if r["arm"] == "agent"}
+    pairs = ({task(r) for r in records if r["arm"] == "baseline"}
+             & {task(r) for r in records if r["arm"].startswith("agent")})
     assert len(pairs) == 3  # every game was played by both players
     assert len(list((tmp_path / "traces").glob("*.json"))) == 6
     assert "over 3 paired games" in capsys.readouterr().out
@@ -31,7 +32,8 @@ def test_quick_parallel_paired_run(tmp_path, capsys):
     calls = load([tmp_path / "tool_calls" / results.name])  # one line per tool call
     for r in records:
         rows = [c for c in calls if (c["seed"], c["arm"]) == (r["seed"], r["arm"])]
-        trace = json.loads((tmp_path / "traces" / f"{results.name.split('_')[0]}_{r['arm']}_seed{r['seed']}.json")
+        slug = r["arm"].replace(", ", "_").replace(" ", "-")  # as the runner names trace files
+        trace = json.loads((tmp_path / "traces" / f"{results.name.split('_')[0]}_{slug}_seed{r['seed']}.json")
                            .read_text())["decisions"]
         assert len(rows) == sum(s["type"] in ("tool", "submit") for e in trace for s in e["steps"])
         assert all(c["turn"] >= 1 and c["color"] == "RED" and c["model_call"] >= 1 for c in rows)
@@ -147,3 +149,10 @@ def test_the_baseline_with_analyses_runs_one_call_a_decision_and_is_compared_wit
     assert "Agent (tools) minus Baseline + analyses in prompt, over 2 paired games" in printed  # choosing them
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"hands": [True, False]}
     assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == ["", ", no hands tool"]
+
+
+def test_the_analyses_in_the_agents_prompt_are_a_setting_of_the_agent_alone():
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"prompt_analyses": [True, False]}
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no analyses in prompt"]
+    for kind in ("baseline", "replan", "baseline_analyses"):
+        assert [variant_suffix(v) for v in variants_for(kind, choices, team=False)] == [""]

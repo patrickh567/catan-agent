@@ -37,16 +37,19 @@ def calls_per_decision_point(player) -> dict:
     return calls
 
 
-@pytest.mark.parametrize("cls", [BaselinePlayer, AgentPlayer])
-def test_plays_a_whole_game_with_the_fake_model(cls):
-    player = cls(Color.RED, model="fake", responder=FakeModel())
+@pytest.mark.parametrize("cls, settings", [(BaselinePlayer, {}), (AgentPlayer, {}),
+                                           (AgentPlayer, {"prompt_analyses": False})])
+def test_plays_a_whole_game_with_the_fake_model(cls, settings):
+    player = cls(Color.RED, model="fake", responder=FakeModel(), **settings)
     game = play(player)
     stats = player.stats
     assert game.winning_color() is not None or game.state.num_turns >= 300
     assert stats["decision_points"] > 10
     assert max(calls_per_decision_point(player).values()) <= player.budget.model_calls
-    if cls is AgentPlayer:
-        assert stats["analysis_calls"] > 0
+    if cls is AgentPlayer and settings:  # every analysis a tool: the stand-in calls two
+        assert stats["analysis_calls"] > 0 and not stats["analyses_in_prompt"]
+    elif cls is AgentPlayer:  # the analyses that need no input are in the prompt (the default)
+        assert stats["analyses_in_prompt"] > stats["decision_points"]
 
 
 def test_later_steps_of_a_list_play_without_another_model_call():
@@ -111,7 +114,7 @@ def test_a_failing_analysis_tool_is_counted_and_the_game_goes_on(monkeypatch):
         raise RuntimeError("a bug in a tool")
     for name in ("analyze_resources", "analyze_expansion", "analyze_actions", "analyze_threats"):
         monkeypatch.setattr(f"catan_agent.players.{name}", broken)
-    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=False)
     play(player, max_turns=60)
     assert player.stats["tool_errors"] == player.stats["analysis_calls"] > 0
     errors = [step for entry in player.trace for step in entry["steps"] if step["type"] == "tool_error"]
@@ -283,25 +286,25 @@ def test_analyze_actions_flags_problems():
 
 
 def test_the_agent_has_the_discards_tool_unless_it_is_off_and_is_pointed_to_it_at_a_discard():
-    tasks = []
-
-    def capture(meter, **kwargs):
-        tasks.append(([t["name"] for t in kwargs["tools"]], kwargs["input"][1]["content"]))
-        return FakeModel()(meter, **kwargs)
-
-    player = AgentPlayer(Color.RED, model="fake", responder=capture)
-    play(player, max_turns=80)
-    discards = [(names, user) for names, user in tasks if "discard 1" in user or "you hold more than 7" in user]
-    assert all("analyze_discards" in names for names, _ in tasks)
-    assert discards and all("analyze_discards ranks the cards to keep" in user for _, user in discards)
-    assert not any("analyze_discards ranks" in user for _, user in tasks if (_, user) not in discards)
-    off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), discards=False)
+    # A discard decision from a bot game: the first position where the player to act must discard
+    from conftest import snapshots
+    game = next(g for g in snapshots(range(20), every=1) if g.state.is_discarding)
+    me = game.state.current_color()
+    player = AgentPlayer(me, model="fake", responder=FakeModel(), prompt_analyses=False)
+    player.point = ("discard", game.state.num_turns)
+    assert "analyze_discards" in [t["name"] for t in player.tools]
+    assert "To choose your discards, analyze_discards ranks the cards to keep." in player.TASK
+    for kind in ("setup", "pre_roll", "turn", "off_turn"):  # only at a discard
+        player.point = (kind, game.state.num_turns)
+        assert "analyze_discards ranks" not in player.TASK
+    off = AgentPlayer(me, model="fake", responder=FakeModel(), discards=False, prompt_analyses=False)
     assert "analyze_discards" not in [t["name"] for t in off.tools]
 
 
-def test_the_agent_has_every_tool_by_default_and_each_setting_removes_its_own():
+def test_the_agent_has_every_tool_without_analyses_in_its_prompt_and_each_setting_removes_its_own():
     def names(**settings):
-        return [t["name"] for t in AgentPlayer(Color.RED, model="fake", responder=FakeModel(), **settings).tools]
+        return [t["name"] for t in AgentPlayer(Color.RED, model="fake", responder=FakeModel(),
+                                               **({"prompt_analyses": False} | settings)).tools]
     everything = names()
     assert {"analyze_resources", "analyze_expansion", "analyze_threats", "analyze_hands", "analyze_turns_to_win",
             "analyze_discards", "analyze_actions", "submit_actions"} <= set(everything)
@@ -351,3 +354,24 @@ def test_a_failing_analysis_in_the_prompt_is_counted_and_the_game_goes_on(monkey
     play(player, max_turns=30)
     assert player.stats["tool_errors"] > 0
     assert any(s["type"] == "tool_error" for e in player.trace for s in e["steps"])
+
+
+def test_by_default_the_agent_sees_the_analyses_in_its_prompt_and_is_offered_only_the_list_check():
+    prompts = []
+
+    def capture(meter, **kwargs):
+        prompts.append(([t["name"] for t in kwargs["tools"]], kwargs["input"][1]["content"]))
+        return FakeModel()(meter, **kwargs)
+
+    player = AgentPlayer(Color.RED, model="fake", responder=capture)
+    play(player, max_turns=40)
+    assert prompts and all(names == ["analyze_actions", "submit_actions"] for names, _ in prompts)
+    assert all("ANALYSES of this position" in user and "analyze_resources: {" in user for _, user in prompts)
+    assert all("The analyses above are already run for this decision" in user for _, user in prompts)
+    # Without them, the agent's prompt and task text are as before the setting existed
+    off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=False)
+    game = Game(seat_players(0, off, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    user = off.messages(game, game.playable_actions, "")[1]["content"]
+    assert "ANALYSES of this position" not in user
+    assert user.endswith("then call submit_actions. Simple decisions can be submitted right away. On your turn after "
+                         "rolling, analyze_resources lists the builds that score the most points this turn.")
