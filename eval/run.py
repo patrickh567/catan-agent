@@ -324,21 +324,21 @@ def main(argv=None) -> None:
                              "each decision as for baseline_analyses, leaving it the tools that check a list "
                              "(default on); off gives it every analysis as a tool instead; both plays every "
                              "game each way")
-    parser.add_argument("--close-race-budget", choices=SWITCH, default="on",
+    parser.add_argument("--close-race-budget", choices=SWITCH, default="off",
                         help="the agent: whether a decision in a close race (a player within 2 points of winning) "
                              "gets two more model calls, four more analyses and twice the output tokens (default "
-                             "on); both plays every game each way")
-    parser.add_argument("--win-chance", choices=SWITCH, default="on",
+                             "off); both plays every game each way")
+    parser.add_argument("--win-chance", choices=SWITCH, default="off",
                         help="the agent: whether compare_lists also gives, for each opponent within 3 points of "
                              "winning, the chance it wins on its next turn after each list, and ranks the lists by "
-                             "it (default on); both plays every game each way")
-    parser.add_argument("--close-race-pointer", choices=SWITCH, default="on",
+                             "it (default off); both plays every game each way")
+    parser.add_argument("--close-race-pointer", choices=SWITCH, default="off",
                         help="the agent: whether its task text, when a player is within 2 points of winning, "
                              "tells it to compare lists that win now and lists that slow the leader with "
-                             "compare_lists (default on); both plays every game each way")
-    parser.add_argument("--compare-pointer", choices=SWITCH, default="on",
+                             "compare_lists (default off); both plays every game each way")
+    parser.add_argument("--compare-pointer", choices=SWITCH, default="off",
                         help="the agent: whether its task text, on its main turns, tells it to compare the "
-                             "lists that make sense with compare_lists before it submits (default on); both "
+                             "lists that make sense with compare_lists before it submits (default off); both "
                              "plays every game each way")
     parser.add_argument("--stop-after-new-info", choices=SWITCH, default="on",
                         help="the agent: whether its list stops, and it is asked again with what happened, "

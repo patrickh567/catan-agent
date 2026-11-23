@@ -52,7 +52,7 @@ from catan_agent.players import PersonPlayer
 from catan_agent.seating import seat_players
 from catan_agent.view import decision_point, decision_text
 
-from .compare import (AGENT_ONLY, AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, TOOL_KINDS, bootstrap_difference,
+from .compare import (AGENT_ONLY, AGENT_TOOLS, ANALYSIS_LISTS, LEGACY, SETTINGS, TOOL_KINDS, bootstrap_difference,
                       effort_rank)
 from .run import (BOTS, FLAGS, PARTNER_COLOR, PLAYERS, SWITCH, TEAM_OPPONENT_COLORS, in_parallel, variant_suffix,
                   variants_for)
@@ -484,12 +484,35 @@ def judge_cost(record: dict) -> float | None:
             + verdict["cached_input_tokens"] * price_cached + verdict["output_tokens"] * price_out) / 1e6
 
 
+def named(records: list[dict], models: int | None = None, efforts: int | None = None) -> list[dict]:
+    """The runs, each named and labelled by the settings stored with it under today's defaults, as eval.compare
+    names games. The name a run was stored with marks what differed from the defaults of its day, and defaults
+    change: runs of different players could otherwise share a name. A setting a run predates takes the value
+    runs had before it existed (LEGACY). The model and the effort are marked when the runs differ in them
+    (or, resuming a run, when its command names several)."""
+    models = models or len({r.get("model") for r in records})
+    efforts = efforts or len({r.get("effort") for r in records if r.get("effort")})
+    out = []
+    for r in records:
+        kind = r["arm"].split(",")[0]
+        variant = {name: r.get(name, LEGACY[name]) for name in SETTINGS
+                   if (name not in AGENT_TOOLS or kind in TOOL_KINDS) and (name not in AGENT_ONLY or kind == "agent")}
+        if not variant.get("board_analysis"):
+            for name in ANALYSIS_LISTS:
+                variant.pop(name, None)
+        suffix = (variant_suffix(variant) + (f", {r.get('model')}" if models > 1 else "")
+                  + (f", {r['effort']} effort" if efforts > 1 and r.get("effort") else ""))
+        out.append(r | variant | {"arm": kind + suffix, "label": (r.get("player") or PLAYERS[kind].LABEL) + suffix})
+    return out
+
+
 def report(records: list[dict], k: int | None = None) -> str:
     """pass^1, pass^k and pass@k per category and per situation, for each arm, with 95% bootstrap intervals over
     tasks; how many tasks never, sometimes or always passed; wrong refusals on the answerable tasks; and what a
     decision costs."""
     if not records:
         return "No runs."
+    records = named(records)
     first = {}
     for r in records:
         first.setdefault(r["arm"], r)
@@ -805,7 +828,7 @@ def main(argv=None) -> None:
         if not results_path.exists():
             parser.error(f"no results file at {results_path}")
         records = _read_jsonl(results_path)
-        held = {(r["task"], r["arm"], r["run"]) for r in records}
+        held = {(r["task"], r["arm"], r["run"]) for r in named(records, len(models), len(efforts))}
         jobs = [(task, arm, run) for task, arm, run in jobs if (task["id"], arm.name, run) not in held]
         print(f"Resuming {results_path}: {len(records)} runs already there, {len(jobs)} to go")
     else:

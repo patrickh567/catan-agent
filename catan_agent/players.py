@@ -522,8 +522,8 @@ class LLMPlayer(TeamMember, Player):
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
                  turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
-                 stop_after_new_info: bool = True, compare_pointer: bool = True,
-                 close_race_pointer: bool = True, win_chance: bool = True, close_race_budget: bool = True):
+                 stop_after_new_info: bool = True, compare_pointer: bool = False,
+                 close_race_pointer: bool = False, win_chance: bool = False, close_race_budget: bool = False):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)

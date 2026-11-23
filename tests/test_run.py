@@ -172,23 +172,23 @@ def test_asking_the_agent_again_after_news_is_a_setting_of_the_agent_alone():
 
 def test_the_compare_pointer_is_a_setting_of_the_agent_alone():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"compare_pointer": [True, False]}
-    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no compare pointer"]
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == [", compare pointer", ""]
     assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == [""]
 
 
 def test_the_close_race_pointer_is_a_setting_of_the_agent_alone():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"close_race_pointer": [True, False]}
-    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no close-race pointer"]
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == [", close-race pointer", ""]
     assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == [""]
 
 
 def test_the_win_chance_is_a_setting_of_the_agent_alone():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"win_chance": [True, False]}
-    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no win chance"]
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == [", win chance", ""]
     assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == [""]
 
 
 def test_the_close_race_budget_is_a_setting_of_the_agent_alone():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"close_race_budget": [True, False]}
-    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no close-race budget"]
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == [", close-race budget", ""]
     assert [variant_suffix(v) for v in variants_for("replan", choices, team=False)] == [""]

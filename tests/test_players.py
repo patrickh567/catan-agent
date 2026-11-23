@@ -238,10 +238,8 @@ def test_the_rules_say_what_happens_when_a_step_cant_be_played():
             "list ends before the decision is finished, the rest of the decision is played by default moves "
             "(end_turn when it is legal, otherwise the first legal action listed).") in prompts[BaselinePlayer]
     assert "asked again" not in prompts[BaselinePlayer]
-    # four calls: asked again while they last (the agent: six in a close race)
-    assert "you will be asked again, up to 4 model calls per decision; after that" in prompts[ReplanPlayer]
-    assert ("you will be asked again, up to 4 model calls per decision (6 once a player is within 2 points of "
-            "winning); after that") in prompts[AgentPlayer]
+    for cls in (ReplanPlayer, AgentPlayer):  # four calls: asked again while they last
+        assert "you will be asked again, up to 4 model calls per decision; after that" in prompts[cls]
     # A declined offer promises no new call either
     assert "if not, your list goes on anyway, and a later step that needed the cards won't be legal" \
         in prompts[BaselinePlayer]
@@ -401,7 +399,8 @@ def test_the_agent_is_told_about_compare_lists_unless_it_is_off():
 def test_on_main_turns_the_agent_is_sent_to_compare_lists_unless_the_pointer_is_off():
     pointer = "when more than one list makes sense, compare them with compare_lists before you submit."
     for prompt_analyses in (True, False):
-        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses)
+        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses,
+                             compare_pointer=True)
         for kind in ("setup", "pre_roll", "discard", "off_turn"):
             player.point = (kind, 9)
             assert pointer not in player.TASK
@@ -411,9 +410,12 @@ def test_on_main_turns_the_agent_is_sent_to_compare_lists_unless_the_pointer_is_
         assert pointer not in player.TASK
         softer = "compare_lists scores each by the points and the rounds to win after it"
         assert (softer in player.TASK) == (not prompt_analyses)
-    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
+    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False, compare_pointer=True)
     no_tool.point = ("turn", 9)
     assert "compare_lists" not in no_tool.TASK
+    default = AgentPlayer(Color.RED, model="fake", responder=FakeModel())  # the pointer is off by default
+    default.point = ("turn", 9)
+    assert pointer not in default.TASK
 
 
 def robber_position_with_choices_after():
@@ -483,7 +485,8 @@ def test_in_a_close_race_the_agent_is_sent_to_compare_lists_that_win_or_slow_the
     far = Game(seat_players(0, RandomPlayer(Color.RED), [RandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
     assert not close_race(far, Color.RED)
     for prompt_analyses in (True, False):
-        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses)
+        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses,
+                             compare_pointer=True, close_race_pointer=True)
         for kind in ("turn", "pre_roll"):
             player.point, player.in_close_race = (kind, 9), True
             assert close in player.TASK and "On your turn after rolling, when more than one" not in player.TASK
@@ -494,9 +497,13 @@ def test_in_a_close_race_the_agent_is_sent_to_compare_lists_that_win_or_slow_the
         player.point = ("turn", 9)
         player.close_race_pointer = False  # off: the main-turn pointer as before
         assert close not in player.TASK and "On your turn after rolling, when more than one" in player.TASK
-    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
+    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False,
+                          close_race_pointer=True)
     no_tool.point, no_tool.in_close_race = ("turn", 9), True
     assert "compare_lists" not in no_tool.TASK
+    default = AgentPlayer(Color.RED, model="fake", responder=FakeModel())  # the pointer is off by default
+    default.point, default.in_close_race = ("turn", 9), True
+    assert close not in default.TASK
 
 
 def test_each_decision_knows_whether_the_race_is_close():
@@ -519,18 +526,20 @@ def test_in_a_close_race_a_decision_gets_the_larger_budget():
         while game.winning_color() is None and game.state.num_turns < 30:
             game.play_tick()
         return player, set(calls_per_decision_point(player).values())
-    player, used = calls_used()  # with 4 to win, setup isn't a close race and every decision after it is
+    # with 4 to win, setup isn't a close race and every decision after it is
+    player, used = calls_used(close_race_budget=True)
     assert used == {4, 6} and player.stats["close_race_decisions"] > 0
     assert "up to 4 model calls per decision (6 once a player is within 2 points of winning)" in player.system_prompt
-    player, used = calls_used(close_race_budget=False)
-    assert used == {4} and "once a player is within 2 points" not in player.system_prompt
+    for settings in ({"close_race_budget": False}, {}):  # off, as by default
+        player, used = calls_used(**settings)
+        assert used == {4} and "once a player is within 2 points" not in player.system_prompt
     for cls in (ReplanPlayer, BaselinePlayer):  # the setting is the agent's
         other = cls(Color.RED, model="fake", responder=silent)
         assert other.race_budget is None
 
 
 def test_the_task_text_states_the_decisions_budget():
-    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), close_race_budget=True)
     player.point = ("turn", 9)
     player.point_budget = player.race_budget
     assert "this decision allows 6 model calls and 10 analyses" in player.TASK

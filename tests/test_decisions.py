@@ -19,8 +19,9 @@ from catan_agent.actions import action_id
 from catan_agent.analysis import hand
 from catan_agent.fake_llm import FakeResponse, legal_ids, submission
 from catan_agent.seating import seat_players
-from eval.decisions import (FRESH_TASKS as FRESH, TASKS, Arm, Judge, harvest, list_tasks, load_tasks, main, pass_at, pass_hat, report,
+from eval.decisions import (FRESH_TASKS as FRESH, TASKS, Arm, Judge, harvest, list_tasks, load_tasks, main, named, pass_at, pass_hat, report,
                             run_task, save_tasks, seat, select, states_path, with_derived)
+from eval.compare import SETTINGS
 from eval.run import PLAYERS
 from eval.situations import SITUATIONS, clone, grade, main_turn, partner_of, play_out
 
@@ -484,6 +485,30 @@ def test_command_line(tmp_path, capsys):
     assert {(r["arm"], r["effort"]) for r in records} == {("baseline, high effort", "high"),
                                                           ("baseline, low effort", "low")}
     assert report(records).splitlines()[2].split("  ")[-1].strip() == "Baseline (one call), high effort"
+
+
+def test_runs_are_named_by_their_settings_under_todays_defaults():
+    # Two players both stored as "agent": one from before the compare pointer, close-race pointer, win chance and
+    # close-race budget were off by default (all on), one after (all off). They stay apart, each marked by what
+    # differs from today's defaults, though stored under the same name.
+    four = ("compare_pointer", "close_race_pointer", "win_chance", "close_race_budget")
+    defaults = {name: SETTINGS[name][0] for name in SETTINGS if name not in ("trade_builds", "knight_robber")}
+    earlier = [record("agent", t, True, player="Agent (tools)", **(defaults | dict.fromkeys(four, True)))
+               for t in "aabb"]
+    now = [record("agent", t, False, player="Agent (tools)", **defaults) for t in "aabb"]
+    assert {r["arm"] for r in named(earlier + now)} == {
+        "agent", "agent, compare pointer, close-race pointer, win chance, close-race budget"}
+    header = report(earlier + now).splitlines()[2]
+    assert "Agent (tools), compare pointer, close-race pointer, win chance, close-race budget" in header
+    assert header.split("  ")[-1].strip() == "Agent (tools), compare pointer, close-race pointer, win chance, close-race budget"
+    # A setting a run predates takes the value runs had before it existed: no compare-lists tool then
+    older = record("agent", "a", True, player="Agent (tools)", **{n: v for n, v in defaults.items() if n != "compare_lists"})
+    assert named([older])[0]["arm"] == "agent, no compare-lists tool"
+    # The baseline has none of the agent's settings, so they never mark it
+    base = record("baseline", "a", True, player="Baseline (one call)", **{n: defaults[n] for n in
+                                                                          ("team_plan", "trading", "structured_plan",
+                                                                           "open_hands", "board_analysis")})
+    assert named([base])[0]["label"] == "Baseline (one call)"
 
 
 def test_save_and_load_tasks(tmp_path):
