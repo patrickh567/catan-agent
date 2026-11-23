@@ -56,7 +56,7 @@ FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "stru
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
          "hands": "hands", "turns_to_win": "turns_to_win", "prompt_analyses": "prompt_analyses",
          "compare_lists": "compare_lists", "stop_after_new_info": "stop_after_new_info",
-         "compare_pointer": "compare_pointer", "close_race_pointer": "close_race_pointer",
+         "compare_pointer": "compare_pointer", "close_race_pointer": "close_race_pointer", "win_chance": "win_chance",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -323,6 +323,10 @@ def main(argv=None) -> None:
                              "each decision as for baseline_analyses, leaving it the tools that check a list "
                              "(default on); off gives it every analysis as a tool instead; both plays every "
                              "game each way")
+    parser.add_argument("--win-chance", choices=SWITCH, default="on",
+                        help="the agent: whether compare_lists also gives, for each opponent within 3 points of "
+                             "winning, the chance it wins on its next turn after each list, and ranks the lists by "
+                             "it (default on); both plays every game each way")
     parser.add_argument("--close-race-pointer", choices=SWITCH, default="on",
                         help="the agent: whether its task text, when a player is within 2 points of winning, "
                              "tells it to compare lists that win now and lists that slow the leader with "
@@ -435,7 +439,7 @@ def main(argv=None) -> None:
     versus += (f"; threats tool {args.threats}; hands tool {args.hands}; turns-to-win tool {args.turns_to_win}; "
                f"discards tool {args.discards}; analyses in the agent's prompt {args.prompt_analyses}; "
                f"compare-lists tool {args.compare_lists} (pointers: main turns {args.compare_pointer}, close "
-               f"races {args.close_race_pointer}); "
+               f"races {args.close_race_pointer}; win chance {args.win_chance}); "
                f"asked again after news {args.stop_after_new_info}; "
                f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":

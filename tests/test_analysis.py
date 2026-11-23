@@ -11,8 +11,9 @@ from catanatron.models.enums import SETTLEMENT
 from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_partner_offers, analyze_resources,
-                                  analyze_threats, analyze_turns_to_win, compare_lists, hand)
+from catan_agent.analysis import (_win_chance, analyze_actions, analyze_discards, analyze_partner_offers,
+                                  analyze_resources, analyze_threats, analyze_turns_to_win, compare_lists, hand,
+                                  production)
 from eval.decisions import TASKS, load_tasks
 from eval.situations import grade, load, partner_of, play_out, points
 
@@ -282,3 +283,38 @@ def test_compare_lists_never_scores_a_legal_build_now_worse_than_ending_the_turn
                 assert isinstance(wait, str) or isinstance(now, str) or now <= wait, (task["id"], build, report)
                 pairs += 1
     assert pairs > 20
+
+
+def test_the_chance_an_opponent_wins_on_its_next_turn():
+    from catanatron.state_functions import get_visible_victory_points
+    from catan_agent.analysis import pieces_left
+    game = next(g for g in snapshots([2], every=1) if not g.state.is_initial_build_phase)
+    them = game.state.colors[1]
+    board, target = game.state.board, game.vps_to_win
+    pieces = pieces_left(game.state, them)
+
+    def chance(hand, vp, rolls=1, knight=0.0, pieces=pieces):
+        return _win_chance(game, them, {hand: 1.0}, vp, board, pieces, 0, (None, 0), rolls, knight, False)
+    assert chance((0, 0, 0, 2, 3), target - 1) == 1.0  # the cards for a city on one of its settlements, 1 point short
+    assert chance((0, 0, 0, 2, 3), target - 4) == 0.0  # 4 points short: out of reach in one turn
+    assert chance((0, 0, 0, 0, 0), target - 1, pieces={"settlement": 0, "city": 0, "road": 0}) == 0.0  # nothing to build
+    assert chance((0, 0, 0, 0, 0), target) == 1.0  # already at the points
+    assert chance((4, 0, 0, 2, 2), target - 1) == 1.0  # an ore short, with 4 wood for a bank trade
+    made = production(game, them)
+    short = max(("wheat", "ore"), key=made.get)  # one card short of a city, in what it produces most of
+    if made[short]:
+        hand_ = (0, 0, 0, 2 - (short == "wheat"), 3 - (short == "ore"))
+        assert 0.0 < chance(hand_, target - 1, rolls=3) <= 1.0  # the rolls before its turn may bring it
+        assert chance(hand_, target - 1, rolls=3) >= chance(hand_, target - 1, rolls=1)
+
+
+def test_compare_lists_gives_the_chance_only_with_the_setting_and_never_after_a_winning_list():
+    for task, game, me, legal in positions("win_this_turn"):
+        winning = next(e["actions"] for e in analyze_resources(game, me)["points_this_turn"] if e["wins"])
+        mate = partner_of(game, me)
+        report = compare_lists(game, me, [["end_turn"], winning + ["end_turn"]], [legal] * 2, partner=mate)
+        assert report["best_list"] == 2 and "chance_they_win_on_their_next_turn_after" not in report["lists"][1]
+        off = compare_lists(game, me, [["end_turn"], winning + ["end_turn"]], [legal] * 2, partner=mate,
+                            win_chance=False)
+        assert not any("chance" in key for e in off["lists"] for key in e)
+        assert "chance_they_win_on_their_next_turn" not in off["if_you_end_your_turn_now"]

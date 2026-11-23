@@ -1186,12 +1186,14 @@ def _rounds(value) -> float | str:
 
 
 def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int = 0,
-                  partner_hand: dict | None = None) -> dict:
+                  partner_hand: dict | None = None, win_chance: bool = True) -> dict:
     """Two or three candidate lists side by side: whether each plays as written (analyze_actions' checks), the
     points it scores, the cards it leaves and the risk on a 7, and the rounds to win after it for the player and
     for the fastest opponent: analyze_turns_to_win's race, run on the position the list leaves (its buildings,
     roads and robber move on a copy of the board; the hand, points, pieces and knights after it). Opponents lose
-    longest road or largest army when the list takes it. Also the race if the player ends its turn now.
+    longest road or largest army when the list takes it. Also the race if the player ends its turn now. With
+    win_chance, for each opponent within 3 points of winning, the chance it wins on its next turn now and after
+    each list (_win_chance), which ranks the lists right after whether they play as written.
     `legal_ids` holds, for each list, the ids that are legal as its first step."""
     from .hands import PublicReplay
 
@@ -1208,16 +1210,33 @@ def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int 
                    for c in rivals}
     holder, size = get_largest_army(state)
 
+    def rival_vp(c, on_board, army_lost_by=None) -> int:
+        vp = get_visible_victory_points(state, c)
+        if board.road_color == c and on_board.road_color != c:
+            vp -= 2  # the list took longest road from them
+        elif on_board.road_color == c and board.road_color != c:
+            vp += 2
+        return vp - (2 if c == army_lost_by else 0)
+
+    seat = state.colors.index(color)
+    knight_odds = {c: 1 - (1 - odds.get("knight", 0)) ** player_num_dev_cards(state, c) for c in rivals}
+
+    def chances(on_board, army, army_lost_by=None, stolen_from=()) -> dict:
+        """Each opponent within 3 points of winning: the chance it wins on its next turn from this position."""
+        out = {}
+        for c in rivals:
+            vp = rival_vp(c, on_board, army_lost_by)
+            if win_chance and game.vps_to_win - vp <= 3:
+                rolls = (state.colors.index(c) - seat) % len(state.colors)  # the rolls up to and including its own
+                out[c.value] = _win_chance(game, c, replay.hands[c], vp, on_board, pieces_left(state, c),
+                                           state.player_state[f"{player_key(state, c)}_PLAYED_KNIGHT"], army,
+                                           rolls, knight_odds[c], c in stolen_from)
+        return out
+
     def fastest(on_board, army_lost_by=None) -> tuple:
         best = None
         for c in rivals:
-            vp = get_visible_victory_points(state, c)
-            if board.road_color == c and on_board.road_color != c:
-                vp -= 2  # the list took longest road from them
-            elif on_board.road_color == c and board.road_color != c:
-                vp += 2
-            if c == army_lost_by:
-                vp -= 2
+            vp = rival_vp(c, on_board, army_lost_by)
             rounds, _, _ = _race_plan(game, c, rival_hands[c], vp, odds, board=on_board)
             rounds = 99 if rounds is None else rounds
             if best is None or rounds < best[1]:
@@ -1242,6 +1261,8 @@ def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int 
         rival = fastest(board)
         out["if_you_end_your_turn_now"] = {"your_rounds_to_win": _rounds(now),
                                            "fastest_opponent": f"{rival[0].value}: {_rounds(rival[1])} rounds"}
+        if now_chances := chances(board, (holder, size)):
+            out["if_you_end_your_turn_now"]["chance_they_win_on_their_next_turn"] = now_chances
     entries, keys = [], []
     for i, ids in enumerate(lists):
         report, after = _walk_list(game, color, ids, legal_ids[i] if i < len(legal_ids) else set(), partner,
@@ -1257,7 +1278,7 @@ def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int 
         if not report["all_steps_ok"]:  # its points and position aren't what it would really leave
             entry["your_rounds_to_win_after"] = "not estimated: the list doesn't play as written"
             entries.append(entry)
-            keys.append((True, 99, 0, 0, 0))
+            keys.append((True, 1, 99, 0, 0, 0))
             continue
         vp_after = int(report["victory_points"].split(" -> ")[1])
         built = {f"{kind} on {spot}" for kind, spot in (parse_id(a) for a in entry["actions"])
@@ -1266,7 +1287,17 @@ def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int 
                                ends_turn="end_turn" in entry["actions"],
                                follow=[key for key in reference if key not in built])
         entry["your_rounds_to_win_after"] = _rounds(rounds)
-        key = (False, 99 if rounds is None else rounds)
+        threat = 0.0
+        if rivals and vp_after < game.vps_to_win:  # a list that wins leaves the opponents no turn
+            took_army = (holder != color and after["knights"] >= 3 and after["knights"] > (size or 0))
+            army = (color, after["knights"]) if took_army else (holder, size)
+            robbed = {Color[victim] for kind, arg in (parse_id(a) for a in entry["actions"])
+                      if kind == "robber" and (victim := arg[1])}
+            after_chances = chances(after["board"], army, holder if took_army else None, robbed)
+            if after_chances:
+                entry["chance_they_win_on_their_next_turn_after"] = after_chances
+                threat = round(max(after_chances.values()) * 20) / 20  # to 0.05: below that it's sampling
+        key = (False, threat, 99 if rounds is None else rounds)
         if rivals:
             took_army = (holder in rivals and after["knights"] >= 3 and after["knights"] > (size or 0))
             rival = fastest(after["board"], holder if took_army else None)
@@ -1280,7 +1311,102 @@ def compare_lists(game, color, lists, legal_ids, partner=None, offers_left: int 
     out["best_list"] = min(range(len(entries)), key=lambda i: (keys[i], i)) + 1
     out["note"] = ("Rounds of rolls from now (one turn each), at expected production with bank trades, as "
                    "analyze_turns_to_win estimates them; a list that wins needs 0, and after a list that ends your "
-                   "turn you build again only on your next turn. Best: plays as written, then the fewest rounds "
-                   "for you, then the most for the fastest opponent, then the fewest cards a 7 would cost "
-                   "you, then the most points now.")
+                   "turn you build again only on your next turn. Best: plays as written, then (with an opponent "
+                   "within 3 points) the lowest chance an opponent wins on its next turn, to the nearest 0.05, "
+                   "then the fewest rounds for you, then the most for the fastest opponent, then the fewest cards "
+                   "a 7 would cost you, then the most points now. The chances sample the opponent's possible "
+                   "hands and the dice up to its turn; its hidden victory-point cards aren't counted.")
     return out
+
+
+WIN_CHANCE_SAMPLES = 150  # sampled hands and dice per estimate; the same draws for every candidate list
+
+
+def _scoring_options(board, c, pieces: dict, knights_played: int, army: tuple) -> list[tuple]:
+    """The ways player c could score in one turn from a position: (points, cost, spots, needs a knight). A city on
+    each of its settlements, a settlement on each spot it can build now or one road away (the road in the cost),
+    the roads (up to 2) that take longest road, and a knight that takes largest army (paid with a knight card in
+    hand, not resources)."""
+    holder, size = army
+    options = []
+    if pieces["city"]:
+        options += [(1, Counter(COSTS["city"]), (), False) for n, (owner, kind) in board.buildings.items()
+                    if owner == c and kind == SETTLEMENT]
+    if pieces["settlement"]:
+        now = set(board.buildable_node_ids(c))
+        options += [(1, Counter(COSTS["settlement"]), (n,), False) for n in sorted(now)]
+        dist, via = _distances(board, c, 1)
+        for n in sorted(board.board_buildable_ids):
+            if dist.get(n) == 1 and n not in now:
+                roads = _roads_to(board, via, n)
+                cost = Counter(COSTS["settlement"]) + Counter({r: len(roads) for r in COSTS["road"]})
+                options.append((1, cost, (n,), False))
+    if board.road_color != c and pieces["road"]:
+        roads = _roads_to_longest(board, c, min(2, pieces["road"]))
+        if roads:
+            options.append((2, Counter({r: len(roads) for r in COSTS["road"]}), (), False))
+    if holder != c and knights_played + 1 >= 3 and knights_played + 1 > (size or 0):
+        options.append((2, Counter(), (), True))
+    return options
+
+
+def _win_chance(game, c, hands: dict, vp: int, board, pieces: dict, knights_played: int, army: tuple,
+                rolls: int, knight_odds: float, stolen: bool, seed: int = 0) -> float:
+    """The chance player c wins on its next turn: sampled hands (from `hands`, its possible hands), the production
+    of the `rolls` rolls up to and including its own on `board`, and then whether it can pay, with bank trades at
+    its rates, for builds worth the points it lacks (_scoring_options). `stolen`: a card is taken first, at random;
+    knight_odds: the chance it holds a knight it can play. Hidden victory-point cards aren't counted."""
+    need = game.vps_to_win - vp
+    if need <= 0:
+        return 1.0
+    if need > 3:
+        return 0.0
+    options = _scoring_options(board, c, pieces, knights_played, army)
+    graph, rates = board.buildable_subgraph, _rates_on(board, c)
+    combos = []  # the option sets worth enough points, with their cost: cheapest first
+    for k in range(1, 4):
+        for combo in combinations(options, k):
+            spots = [s for o in combo for s in o[2]]
+            if (sum(o[0] for o in combo) < need or len(spots) != len(set(spots))
+                    or any(graph.has_edge(a, b) for a, b in combinations(spots, 2))
+                    or sum(o[3] for o in combo) > 1):
+                continue
+            cost = sum((o[1] for o in combo), Counter())
+            combos.append((sum(cost.values()), any(o[3] for o in combo), cost))
+    if not combos:
+        return 0.0
+    combos.sort(key=lambda x: x[0])
+    robber = board.map.land_tiles[board.robber_coordinate].id
+    yields = {s: Counter() for s in range(2, 13)}  # what each roll pays player c
+    for node, (owner, kind) in board.buildings.items():
+        if owner == c:
+            for tile in node_tiles(board.map, node):
+                if tile.id != robber:
+                    yields[tile.number][tile.resource.lower()] += 2 if kind == CITY else 1
+    ranked = sorted(hands.items(), key=lambda kv: -kv[1])
+    rng, wins = __import__("random").Random(seed), 0
+    for _ in range(WIN_CHANCE_SAMPLES):
+        pick, h = rng.random(), ranked[-1][0]
+        for hand_, p in ranked:
+            pick -= p
+            if pick <= 0:
+                h = hand_
+                break
+        cards = Counter(dict(zip(NAMES, h)))
+        if stolen and sum(cards.values()):
+            take = rng.randrange(sum(cards.values()))
+            for r in NAMES:
+                if take < cards[r]:
+                    cards[r] -= 1
+                    break
+                take -= cards[r]
+        for _ in range(rolls):
+            total = rng.randint(1, 6) + rng.randint(1, 6)
+            if total != 7:
+                cards.update(yields[total])
+        knight = rng.random() < knight_odds
+        hand_now = {r: cards[r] for r in NAMES}
+        if any((knight or not needs_knight) and _bank_trades(hand_now, cost, rates) is not None
+               for _, needs_knight, cost in combos):
+            wins += 1
+    return round(wins / WIN_CHANCE_SAMPLES, 2)

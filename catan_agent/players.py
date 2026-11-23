@@ -273,6 +273,16 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+COMPARE_LISTS_WITH_CHANCE = _tool(
+    "compare_lists",
+    "Compare 2 or 3 candidate lists for this decision side by side: whether each plays as written, the points it "
+    "scores, the cards it leaves and the risk on a 7, the rounds to win after it for you and for the fastest "
+    "opponent (analyze_turns_to_win's estimate, run on the position each list leaves), and, for any opponent "
+    "within 3 points of winning, the chance it wins on its next turn after the list; with the same for ending "
+    "your turn now. No side effects.",
+    {"lists": {"type": "array", "items": {"type": "array", "items": {"type": "string"}},
+               "description": "2 or 3 candidate lists of action ids, each as you would submit it."}},
+)
 COMPARE_LISTS = _tool(
     "compare_lists",
     "Compare 2 or 3 candidate lists for this decision side by side: whether each plays as written, the points it "
@@ -500,7 +510,7 @@ class LLMPlayer(TeamMember, Player):
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
                  turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
                  stop_after_new_info: bool = True, compare_pointer: bool = True,
-                 close_race_pointer: bool = True):
+                 close_race_pointer: bool = True, win_chance: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -519,6 +529,7 @@ class LLMPlayer(TeamMember, Player):
         self.stop_after_new_info = stop_after_new_info  # and asking it again after an answered offer or a steal
         self.compare_pointer = compare_pointer  # and its task text sending it to compare_lists on main turns
         self.close_race_pointer = close_race_pointer  # and, in a close race, to lists that win or slow the leader
+        self.win_chance = win_chance  # and compare_lists' chance that an opponent wins on its next turn
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -724,7 +735,7 @@ class LLMPlayer(TeamMember, Player):
         optional += [ANALYZE_DISCARDS] if self.discards else []
         optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
         return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS,
-                *([COMPARE_LISTS] if self.compare_lists else [])]
+                *([COMPARE_LISTS_WITH_CHANCE if self.win_chance else COMPARE_LISTS] if self.compare_lists else [])]
 
     def analyses(self, game, legal: dict | None) -> dict:
         """Each analysis tool that is on, as a function of a call's arguments, for this decision."""
@@ -747,7 +758,7 @@ class LLMPlayer(TeamMember, Player):
             "compare_lists": lambda args: compare_lists(
                 game, self.color, args.get("lists") or [],
                 [self._legal_ids(game, legal or {}, ids) for ids in args.get("lists") or []],
-                partner=self.partner, offers_left=offers, partner_hand=shown),
+                partner=self.partner, offers_left=offers, partner_hand=shown, win_chance=self.win_chance),
         }
         return {tool["name"]: functions[tool["name"]] for tool in self.analysis_tools()}
 
