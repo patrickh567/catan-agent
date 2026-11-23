@@ -81,7 +81,7 @@ def test_a_model_that_never_submits_uses_the_budget_then_falls_back():
         meter.output_tokens += 100
         return FakeResponse([])
 
-    player = AgentPlayer(Color.RED, model="fake", responder=silent)
+    player = AgentPlayer(Color.RED, model="fake", responder=silent, close_race_budget=False)  # one budget throughout
     play(player, max_turns=30)
     assert player.stats["fallbacks"] >= player.stats["decision_points"] > 0
     assert set(calls_per_decision_point(player).values()) == {player.budget.model_calls}
