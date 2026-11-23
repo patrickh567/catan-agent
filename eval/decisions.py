@@ -52,7 +52,7 @@ from catan_agent.players import PersonPlayer
 from catan_agent.seating import seat_players
 from catan_agent.view import decision_point, decision_text
 
-from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, bootstrap_difference, effort_rank
+from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, TOOL_KINDS, bootstrap_difference, effort_rank
 from .run import (BOTS, FLAGS, PARTNER_COLOR, PLAYERS, SWITCH, TEAM_OPPONENT_COLORS, in_parallel, variant_suffix,
                   variants_for)
 from .situations import CATEGORIES, SITUATIONS, TYPES, grade, partner_of
@@ -389,7 +389,7 @@ class Arm:
     @property
     def settings(self) -> dict:
         """The settings that apply to this arm, as its records keep them (the same rule as eval.run)."""
-        return {n: v for n, v in self.variant.items() if (n not in AGENT_TOOLS or self.kind == "agent")
+        return {n: v for n, v in self.variant.items() if (n not in AGENT_TOOLS or self.kind in TOOL_KINDS)
                 and (n not in ANALYSIS_LISTS or self.variant.get("board_analysis"))}
 
 

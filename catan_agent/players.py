@@ -810,6 +810,53 @@ class ReplanPlayer(BaselinePlayer):
         return None
 
 
+NEEDS_A_LIST = ("analyze_actions",)  # analyses that check a candidate list: none can run before there is one
+
+
+class AnalysesBaselinePlayer(BaselinePlayer):
+    """The baseline with the agent's analyses in its prompt, a control for the agent (not one of PLAN.md §6's
+    conditions). Before its one call, every analysis the agent could call without input is run and its result
+    shown after the decision; analyze_actions, which checks a list, can't be (there is no list yet). A result that
+    only says the analysis doesn't apply now (a discard ranking when not discarding, offers off its turn) is left
+    out. The agent's settings turn the same analyses on and off. So this player minus the baseline is what the
+    information is worth, and the agent minus this player what choosing analyses, checking a list and calling
+    again add."""
+
+    LABEL = "Baseline + analyses in prompt"
+    DEFAULT_BUDGET = Budget(model_calls=1, analysis_calls=0)
+
+    def before(self, game):
+        super().before(game)
+        if game is not None:  # what each analysis reports, once per game, beside the rules
+            lines = ["ANALYSES: after the decision, your prompt shows these analyses of the position, computed from "
+                     "public information and your own cards:"]
+            lines += [f"- {tool['name']}: {tool['description'].removesuffix(' No side effects.')}"
+                      for tool in self.analysis_tools() if tool["name"] not in NEEDS_A_LIST]
+            self.system_prompt += "\n\n" + "\n".join(lines)
+
+    def prompt_analyses(self, game) -> str:
+        entry, shown, lines = self.current, [], []
+        for name, run in self.analyses(game, None).items():
+            if name in NEEDS_A_LIST:
+                continue
+            try:
+                result = run({})
+            except Exception as error:  # a bug in one analysis shouldn't end the game: counted, traced
+                self.stats["tool_errors"] += 1
+                if entry is not None:
+                    entry["steps"].append({"type": "tool_error", "name": name,
+                                           "error": traceback.format_exc(limit=-4)[-1500:]})
+                result = {"error": f"{name} failed ({type(error).__name__}); decide without it."}
+            if result.get("discarding_now") is False or set(result) <= {"note", "partner"}:
+                continue  # it only says it doesn't apply now
+            shown.append(name)
+            lines.append(f"{name}: {json.dumps(result)}")
+        self.stats["analyses_in_prompt"] += len(shown)
+        if entry is not None:
+            entry["analyses_in_prompt"] = shown
+        return "ANALYSES of this position (from public information and your own cards):\n" + "\n".join(lines)
+
+
 class AgentPlayer(LLMPlayer):
     """A simple adaptive agent: it chooses which analyses to run, then submits (PLAN.md §6)."""
 

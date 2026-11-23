@@ -130,3 +130,20 @@ def test_the_discards_tool_is_a_setting_for_the_agent_only():
     choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"discards": [True, False]}
     assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no discards tool"]
     assert [variant_suffix(v) for v in variants_for("baseline", choices, team=False)] == [""]
+
+
+def test_the_baseline_with_analyses_runs_one_call_a_decision_and_is_compared_with_the_agent(tmp_path, capsys):
+    main(["--player", "baseline", "baseline_analyses", "agent", "--fake", "--games", "2", "--workers", "6",
+          "--vps-to-win", "6", "--partner", "same", "--opponents", "F,F", "--out", str(tmp_path)])
+    printed = capsys.readouterr().out
+    [results] = tmp_path.glob("*_baseline+baseline_analyses+agent.jsonl")
+    records = load([results])
+    shown = [r for r in records if r["arm"] == "baseline_analyses"]
+    assert len(shown) == 2
+    assert all(r["analysis_calls"] == 0 and r["model_calls"] == r["decision_points"] for r in shown)  # one call each
+    assert all(r["analyses_in_prompt"] > 3 * r["decision_points"] for r in shown)
+    assert all(r["hands"] is True and r["partner_offers"] is True for r in shown)  # the agent's settings apply
+    assert "Baseline + analyses in prompt minus Baseline (one call), over 2 paired games" in printed
+    assert "Agent (tools) minus Baseline + analyses in prompt, over 2 paired games" in printed  # choosing them
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"hands": [True, False]}
+    assert [variant_suffix(v) for v in variants_for("baseline_analyses", choices, team=False)] == ["", ", no hands tool"]

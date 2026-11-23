@@ -29,8 +29,9 @@ from collections import defaultdict
 from catan_agent.models import price
 
 REFERENCE = "baseline"  # among players with the same features, the others are compared with this one
-LADDER = ("baseline", "replan", "agent")  # each adds one thing to the one before: re-plans, then the tools;
-# with all three, each is also compared with the one below it
+LADDERS = (("baseline", "replan", "agent"),  # each adds one thing to the one before: calling again, then tools
+           ("baseline", "baseline_analyses", "agent"))  # or: the analyses in the prompt, then choosing them
+# when a run has all the players of one of these, each is also compared with the one before it
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")  # reasoning efforts, least first
 SETTINGS = {  # a player setting the runner can vary: (default, how an arm's name marks the other value, 2 vs 2 only)
     "team_plan": (True, "no team plan", True),
@@ -51,8 +52,10 @@ LEGACY = {"team_plan": True, "trading": True, "structured_plan": False, "open_ha
           "trade_builds": False, "knight_robber": False}
 # ^ what games recorded before a setting existed were played with
 ANALYSIS_LISTS = ("trade_builds", "knight_robber")  # parts of the board analysis: they apply only with it on
-# Settings that turn one of the agent's tools on or off: no other player has them
+# Settings that turn one of the agent's analyses on or off, for the players that get them: the agent, as
+# tools, and baseline_analyses, in its prompt
 AGENT_TOOLS = ("threats", "discards", "partner_offers", "hands", "turns_to_win")
+TOOL_KINDS = ("agent", "baseline_analyses")
 
 
 def effort_rank(effort) -> int:
@@ -80,7 +83,7 @@ def setting(record, name):
     """A game's value for a setting, or None where it doesn't apply: 2 vs 2 settings in solo games, the
     agent's tools for any other player, and the board analysis's two lists without board analysis."""
     team_only = SETTINGS[name][2]
-    if (team_only and "teammate" not in record) or (name in AGENT_TOOLS and kind(record) != "agent"):
+    if (team_only and "teammate" not in record) or (name in AGENT_TOOLS and kind(record) not in TOOL_KINDS):
         return None
     if name in ANALYSIS_LISTS and not setting(record, "board_analysis"):
         return None
@@ -229,11 +232,12 @@ def report(records: list[dict], prices=None) -> str:
     for name in names:
         if name != reference:
             versus(reference, name)
-    for lower, upper in zip(LADDER[1:], LADDER[2:]):  # a rung against the one below it, beyond the reference
-        for name in (n for n in names if n[0] == upper):
-            below = next((n for n in names if n[0] == lower and n[2:] == name[2:]), None)
-            if below is not None and below != reference:
-                versus(below, name)
+    for ladder in LADDERS:  # each player against the one before it, beyond the reference
+        for lower, upper in zip(ladder[1:], ladder[2:]):
+            for name in (n for n in names if n[0] == upper):
+                below = next((n for n in names if n[0] == lower and n[2:] == name[2:]), None)
+                if below is not None and below != reference:
+                    versus(below, name)
 
     allocation = {}
     for name, rs in arms.items():

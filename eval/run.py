@@ -40,13 +40,15 @@ from catanatron.state_functions import get_actual_victory_points
 from catan_agent.fake_llm import FakeModel
 from catan_agent.llm import MODELS
 from catan_agent.models import MissingKey, effort_for, route
-from catan_agent.players import AgentPlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
+from catan_agent.players import AgentPlayer, AnalysesBaselinePlayer, BaselinePlayer, LLMPlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
-from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, report
+from .compare import AGENT_TOOLS, ANALYSIS_LISTS, SETTINGS, TOOL_KINDS, report
 
 BOTS = {"W": WeightedRandomPlayer, "F": ValueFunctionPlayer, "R": RandomPlayer}
-PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "agent": AgentPlayer}
+PLAYERS = {"baseline": BaselinePlayer, "replan": ReplanPlayer, "baseline_analyses": AnalysesBaselinePlayer,
+           "agent": AgentPlayer}
+ONE_CALL = ("baseline", "baseline_analyses")  # one model call per decision by definition
 OPPONENT_COLORS = [Color.BLUE, Color.WHITE, Color.ORANGE]
 PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  # 2 vs 2: RED + WHITE
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
@@ -94,7 +96,7 @@ def variants_for(kind: str, choices: dict, team: bool) -> list[dict]:
         for name, (default, _, team_only) in SETTINGS.items():
             if ((team_only and not team) or (name == "structured_plan" and not variant["team_plan"])
                     or (name == "partner_offers" and not variant.get("trading", True))
-                    or (name in AGENT_TOOLS and kind != "agent")
+                    or (name in AGENT_TOOLS and kind not in TOOL_KINDS)
                     or (name in ANALYSIS_LISTS and not variant.get("board_analysis", SETTINGS["board_analysis"][0]))):
                 variant[name] = default
         if variant not in out:
@@ -157,6 +159,7 @@ def play_game(player, seed: int, seat: int, opponent_codes: list[str], max_turns
         "reasoning_tokens": usage["reasoning_tokens"], "fallbacks": stats["fallbacks"],
         "rejected_submissions": stats["rejected_submissions"], "replans": stats["replans"],
         "api_errors": stats["api_errors"], "tool_errors": stats["tool_errors"],
+        "analyses_in_prompt": stats["analyses_in_prompt"],
         "planned_steps": stats["planned_steps"], "forced": stats["forced"],
         "plan_changes": stats["plan_changes"],
         "decision_seconds_mean": round(statistics.fmean(latencies), 2) if latencies else 0.0,
@@ -383,9 +386,9 @@ def main(argv=None) -> None:
     budgets = {}
     for kind in kinds:
         cls = PLAYERS[kind]
-        # The baseline is one call without analyses by definition; only the token ceiling is shared.
+        # The baselines are one call without analysis calls by definition; only the token ceiling is shared.
         overrides = {"output_tokens": args.output_tokens}
-        if kind != "baseline":
+        if kind not in ONE_CALL:
             overrides |= {"model_calls": args.model_calls, "analysis_calls": args.analysis_calls}
         budgets[kind] = dataclasses.replace(cls.DEFAULT_BUDGET, **{k: v for k, v in overrides.items() if v is not None})
 
@@ -443,7 +446,7 @@ def main(argv=None) -> None:
         record = play_game(player, seed, seat, opponents, args.max_turns, args.vps_to_win, partner, args.dice)
         record |= {"arm": kind + suffix, "label": PLAYERS[kind].LABEL + suffix}
         record |= {name: value for name, value in variant.items()
-                   if (team or not SETTINGS[name][2]) and (name not in AGENT_TOOLS or kind == "agent")
+                   if (team or not SETTINGS[name][2]) and (name not in AGENT_TOOLS or kind in TOOL_KINDS)
                    and (name not in ANALYSIS_LISTS or variant.get("board_analysis"))}
         if team:
             record["partner"] = args.partner

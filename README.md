@@ -4,9 +4,10 @@ LLM players for [Catanatron](https://github.com/bcollazo/catanatron), following 
 
 - **Baseline:** one model call per decision, with no tools.
 - **Baseline + re-plans** (`replan`): the baseline's call, with no tools, but the agent's budget of up to 4 calls per decision, spent only on planning again when a list is rejected or a later step of it isn't legal. A control: it shows how much of the agent's lead is the second chance, and how much the tools.
-- **Agent:** chooses which analyses to run (resources, expansion targets, threats from the leading opponent, a check of its candidate actions) before it commits.
+- **Baseline + analyses in prompt** (`baseline_analyses`): the baseline's one call, with no tools, but before the call every analysis the agent could call without input is run (all but `analyze_actions`, which checks a list), and the results are in its prompt. A control: next to the agent, it shows whether the agent's lead comes from the information or from choosing analyses, checking its list and calling again.
+- **Agent:** chooses which analyses to run (resources, expansion targets, threats from the leading opponent, the other players' likely cards, the rounds each player needs to win, offers to its partner, the cards to keep when discarding, a check of its candidate actions) before it commits.
 
-All three speak OpenAI's Responses API through the OpenAI SDK, with OpenAI's models or with Claude, DeepSeek, Kimi and Gemini (see [Models](#models)). All see the same view of the game, and all keep a short saved plan between decisions.
+All four speak OpenAI's Responses API through the OpenAI SDK, with OpenAI's models or with Claude, DeepSeek, Kimi and Gemini (see [Models](#models)). All see the same view of the game (`baseline_analyses` also sees the analyses' results), and all keep a short saved plan between decisions.
 
 ## Setup
 
@@ -26,6 +27,7 @@ python -m eval.run --player agent --games 4 --seed 100
 python -m eval.run --player baseline agent --games 20 --seed 100   # both players on the same 20 games, then a comparison
 python -m eval.run --player baseline agent --games 20 --seed 100 --resume results/<time>_baseline+agent.jsonl   # finish an interrupted run: games with API errors are played again
 python -m eval.run --player baseline replan agent --games 20 --seed 100   # the ladder: each player also against the one below it
+python -m eval.run --player baseline baseline_analyses agent --games 20 --seed 100   # the information, then choosing it
 python -m eval.run --player agent --fake              # offline stand-in model: no API calls, no cost
 ```
 

@@ -15,7 +15,7 @@ from catan_agent.actions import describe
 from catan_agent.analysis import analyze_actions
 from catan_agent.boardinfo import edge
 from catan_agent.fake_llm import FakeModel, FakeResponse, legal_ids, submission
-from catan_agent.players import AgentPlayer, BaselinePlayer, ReplanPlayer
+from catan_agent.players import AgentPlayer, AnalysesBaselinePlayer, BaselinePlayer, ReplanPlayer
 from catan_agent.seating import seat_players
 
 from conftest import COLORS, bot_game
@@ -308,3 +308,46 @@ def test_the_agent_has_every_tool_by_default_and_each_setting_removes_its_own():
     for setting, tool in (("threats", "analyze_threats"), ("hands", "analyze_hands"),
                           ("turns_to_win", "analyze_turns_to_win"), ("discards", "analyze_discards")):
         assert set(everything) - set(names(**{setting: False})) == {tool}
+
+
+def test_the_baseline_with_analyses_shows_what_each_analysis_returns_and_calls_no_tools():
+    import json as json_module
+    calls = []
+
+    def capture(meter, **kwargs):
+        calls.append(kwargs)
+        return FakeModel()(meter, **kwargs)
+
+    player = AnalysesBaselinePlayer(Color.RED, model="fake", responder=capture)
+    play(player, max_turns=50)
+    assert all([t["name"] for t in c["tools"]] == ["submit_actions"] for c in calls)
+    assert max(calls_per_decision_point(player).values()) == 1
+    assert "- analyze_hands: Every other player's resource cards" in player.system_prompt
+    assert "analyze_actions" not in player.system_prompt  # it checks a list: there is none before the call
+    shown = [e for e in player.trace if "analyses_in_prompt" in e]
+    assert shown and player.stats["analyses_in_prompt"] == sum(len(e["analyses_in_prompt"]) for e in shown)
+    discards = [e for e in shown if e["point"][0] == "discard"]
+    assert all("analyze_discards" in e["analyses_in_prompt"] for e in discards)
+    assert not any("analyze_discards" in e["analyses_in_prompt"] for e in shown if e["point"][0] != "discard")
+    # Each line is the analysis itself, as the agent would get it from the tool
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    user = player.messages(game, game.playable_actions, "")[1]["content"]
+    lines = dict(line.split(": ", 1) for line in user.split("ANALYSES of this position", 1)[1].splitlines()[1:]
+                 if line.startswith("analyze_"))
+    functions = player.analyses(game, None)
+    assert lines and all(json_module.loads(text) == functions[name]({}) for name, text in lines.items())
+    # The agent's settings turn analyses off here too
+    off = AnalysesBaselinePlayer(Color.RED, model="fake", responder=FakeModel(), hands=False, turns_to_win=False)
+    game = Game(seat_players(0, off, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    user = off.messages(game, game.playable_actions, "")[1]["content"]
+    assert "analyze_hands" not in user + off.system_prompt and "analyze_turns_to_win" not in off.system_prompt
+
+
+def test_a_failing_analysis_in_the_prompt_is_counted_and_the_game_goes_on(monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("a bug in a tool")
+    monkeypatch.setattr("catan_agent.players.analyze_threats", broken)
+    player = AnalysesBaselinePlayer(Color.RED, model="fake", responder=FakeModel())
+    play(player, max_turns=30)
+    assert player.stats["tool_errors"] > 0
+    assert any(s["type"] == "tool_error" for e in player.trace for s in e["steps"])
