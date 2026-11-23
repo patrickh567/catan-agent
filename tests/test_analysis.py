@@ -10,9 +10,11 @@ from catanatron.models.enums import SETTLEMENT
 from catanatron.state_functions import get_player_buildings, player_key
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import analyze_actions, analyze_resources, analyze_threats
+from catan_agent.analysis import analyze_actions, analyze_discards, analyze_resources, analyze_threats, hand
 from eval.decisions import TASKS, load_tasks
 from eval.situations import grade, load, play_out, points
+
+from conftest import snapshots
 
 TASK_SET = load_tasks(TASKS)
 
@@ -151,3 +153,35 @@ def test_a_spot_one_road_away_gets_the_roads_to_build_first():
         assert grade(task, outcome(roads + [f"settlement@{spot}", "end_turn"]))[0], (task["id"], hint)
         seen += 1
     assert seen == 4
+
+
+def test_the_best_discards_keep_the_build_in_every_discard_task():
+    seen = 0
+    for task, game, me, legal in positions("discard_keeps_build"):
+        report = analyze_discards(game, me)
+        best = report["best"][0]["actions"]
+        assert set(best) <= legal and len(best) == report["discard"], (task["id"], best)
+        assert grade(task, outcome(best))[0], (task["id"], report["best"][0])
+        seen += 1
+    assert seen == 4  # one per round of the task set
+
+
+def test_each_discard_option_discards_what_is_asked_from_the_cards_held():
+    checked = 0
+    for game in snapshots(range(8), every=1):
+        state = game.state
+        if not state.is_discarding:
+            continue
+        me = state.current_color()
+        report = analyze_discards(game, me)
+        held, count = hand(game, me), state.discard_counts[state.color_to_index[me]]
+        assert report["discard"] == count and report["best"]
+        for option in report["best"]:
+            dropped = Counter(a.split(":")[1] for a in option["actions"])
+            assert sum(dropped.values()) == count
+            assert option["hand_after"] == {r: n - dropped[r] for r, n in held.items()}
+        assert len({tuple(o["actions"]) for o in report["best"]}) == len(report["best"])  # no option twice
+        checked += 1
+    assert checked > 5
+    calm = next(g for g in snapshots([1], every=5) if not g.state.is_discarding and g.state.num_turns > 10)
+    assert analyze_discards(calm, calm.state.current_color())["discarding_now"] is False

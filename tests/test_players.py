@@ -280,3 +280,20 @@ def test_analyze_actions_flags_problems():
     assert "not legal right now" in issues
     assert any("no road segment" in issue or "not a valid" in issue for issue in issues)
     assert report["all_steps_ok"] is False
+
+
+def test_the_agent_has_the_discards_tool_unless_it_is_off_and_is_pointed_to_it_at_a_discard():
+    tasks = []
+
+    def capture(meter, **kwargs):
+        tasks.append(([t["name"] for t in kwargs["tools"]], kwargs["input"][1]["content"]))
+        return FakeModel()(meter, **kwargs)
+
+    player = AgentPlayer(Color.RED, model="fake", responder=capture)
+    play(player, max_turns=80)
+    discards = [(names, user) for names, user in tasks if "discard 1" in user or "you hold more than 7" in user]
+    assert all("analyze_discards" in names for names, _ in tasks)
+    assert discards and all("analyze_discards ranks the cards to keep" in user for _, user in discards)
+    assert not any("analyze_discards ranks" in user for _, user in tasks if (_, user) not in discards)
+    off = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), discards=False)
+    assert "analyze_discards" not in [t["name"] for t in off.tools]

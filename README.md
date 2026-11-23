@@ -47,6 +47,7 @@ Game *i* uses seed `--seed + i`, and the LLM player sits in seat `seed mod 4` (s
 - `--opponents W,W,F` (W = WeightedRandom, F = ValueFunction, R = Random)
 - `--partner` for 2 vs 2 games, with `--team-plan`, `--trades`, `--structured-plan` and `--open-hands` to change its features (see below)
 - `--threats on|off|both`: the agent's `analyze_threats` tool (default on)
+- `--discards on|off|both`: the agent's `analyze_discards` tool, which ranks the cards to keep when it must discard after a 7 (default on)
 - `--board-analysis on|off|both`: whether the prompt adds analysis of the board to the game state (default off). Off, every player's prompt is the rules, the board, the state and the legal action ids, so a player without tools decides on its own, and the agent gets analysis only from its tools. On, the prompt adds what every run before this setting had: a note on what each legal move does (such as the open spot a road reaches, or whom a robber move blocks), the player's expected production and bank trade rates, each spot's pip total, and the two lists below
 - `--trade-builds on|off|both`: with `--board-analysis on`, whether the prompt lists the settlements and cities one bank trade away, as the trade and the build to submit (default on)
 - `--knight-robber on|off|both`: with `--board-analysis on`, whether the prompt lists, when a knight can be played, the robber moves it leads to, with whom each blocks and robs (default on). A list that plays a knight must name the robber move after it, which isn't legal yet
@@ -289,7 +290,7 @@ COMPUTE=CPU ./pod/pod_up.sh                       # prints POD_ID=<podId> and an
 |---|---|
 | `catan_agent/view.py` | The prompt: the board, public state, own cards, recent events and the legal action ids, with no analysis of the board unless `--board-analysis` is on (then also notes on each legal move, the builds one bank trade away and the robber moves a knight leads to). Built only from public fields. |
 | `catan_agent/actions.py` | Stable action ids and their one-line descriptions |
-| `catan_agent/analysis.py` | The agent's tools (resources and the builds that score points this turn, expansion, threats, a check of candidate actions). They work from public information and compute effects directly, never running actions on a copy of the game; longest road is computed on a copy of the board, which holds only buildings and roads. |
+| `catan_agent/analysis.py` | The agent's tools (resources and the builds that score points this turn, expansion, threats, the cards to keep when discarding, a check of candidate actions). They work from public information and compute effects directly, never running actions on a copy of the game; longest road is computed on a copy of the board, which holds only buildings and roads. |
 | `catan_agent/players.py` | Executor, budgets, fallback, baseline and agent |
 | `catan_agent/models.py` | The models: provider, list price, what each accepts, which key it needs; `--check` tries each one |
 | `catan_agent/llm.py` | OpenAI SDK clients for every provider, the chat-completions translation, usage meter |

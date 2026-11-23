@@ -678,3 +678,107 @@ def analyze_threats(game, color, partner=None) -> dict:
                                    + (f", {mine[n]} for you" if n in mine else "") for n in spots[:3]] or \
             f"no open spot within 2 roads of {who(leader)}"
     return out
+
+
+def rounds_to_afford(h: dict, cost: dict, per_round: dict, rates: dict, max_rounds: float = 20) -> float | None:
+    """Rounds of rolls (each player rolls once) until hand `h` pays for `cost`, at the expected production per
+    round, counting bank trades from the cards left over: 0 if it pays now, None if not within max_rounds."""
+    t = 0.0
+    while t <= max_rounds:
+        have = {r: h.get(r, 0) + t * per_round.get(r, 0) for r in NAMES}
+        short = sum(max(0.0, cost.get(r, 0) - have[r]) for r in NAMES)
+        spare = sum(int(max(0.0, have[r] - cost.get(r, 0)) // rates[r]) for r in NAMES)
+        if short <= spare + 1e-9:
+            return t
+        t += 0.5
+    return None
+
+
+def _eta(rounds: float | None) -> str:
+    if rounds is None:
+        return "more than 20 rounds"
+    return "now" if rounds == 0 else f"about {rounds:g} round{'s' if rounds != 1 else ''}"
+
+
+def _next_builds(game, color) -> dict[str, dict]:
+    """The builds open to the player on its coming turns, with their cost: a city (a settlement to upgrade and
+    a city piece), a settlement (a piece and an open spot within 2 roads, the roads included in the cost), a
+    development card (cards left in the deck) and a road (a piece)."""
+    state, board = game.state, game.state.board
+    left = pieces_left(state, color)
+    builds = {}
+    if left["city"] and get_player_buildings(state, color, SETTLEMENT):
+        builds["city"] = {"cost": COSTS["city"]}
+    if left["settlement"]:
+        if board.buildable_node_ids(color):
+            builds["settlement"] = {"cost": COSTS["settlement"]}
+        else:
+            dist, _ = _distances(board, color, 2)
+            reach = [dist[n] for n in board.board_buildable_ids if n in dist]
+            if reach:
+                roads = min(reach)
+                cost = Counter(COSTS["settlement"]) + Counter({r: roads for r in COSTS["road"]})
+                builds["settlement"] = {"cost": dict(cost), "roads": roads}
+    if state.development_listdeck:
+        builds["dev_card"] = {"cost": COSTS["dev_card"]}
+    if left["road"]:
+        builds["road"] = {"cost": COSTS["road"]}
+    return builds
+
+
+def _discard_lists(h: dict, n: int):
+    """Every way to discard n cards from hand h, as resource counts."""
+    def go(i, left):
+        if i == len(NAMES):
+            if left == 0:
+                yield {}
+            return
+        r = NAMES[i]
+        for k in range(min(h[r], left) + 1):
+            for rest in go(i + 1, left - k):
+                yield {r: k, **rest} if k else rest
+    yield from go(0, n)
+
+
+def analyze_discards(game, color, partner=None, best: int = 3) -> dict:
+    """At a discard after a 7: every way to discard the cards asked, ranked by how soon the hand left pays for
+    the next settlement or city, then the other one, then a development card, then a road (rounds of rolls at the
+    player's production, bank trades at its rates). At any other time, what a 7 would cost."""
+    state = game.state
+    h = hand(game, color)
+    total = sum(h.values())
+    count = state.discard_counts[state.color_to_index[color]] if state.is_discarding else 0
+    if not count:
+        limit = state.discard_limit
+        risk = (f"a 7 would make you discard {total // 2} of your {total} cards" if total > limit
+                else f"{total} cards: safe from discarding (limit {limit})")
+        return {"discarding_now": False, "note": f"No discard now; {risk}."}
+    per_round = {r: 4 * p for r, p in production(game, color).items()}
+    rates, builds = trade_rates(game, color), _next_builds(game, color)
+    order = ("city", "settlement", "dev_card", "road")
+    ranked = []
+    for discard in _discard_lists(h, count):
+        after = {r: h[r] - discard.get(r, 0) for r in NAMES}
+        rounds = {name: rounds_to_afford(after, builds[name]["cost"], per_round, rates)
+                  for name in order if name in builds}
+        late = 99.0
+        vp = sorted(late if rounds.get(name) is None else rounds[name] for name in ("city", "settlement")
+                    if name in builds) + [late, late]
+        key = (vp[0], vp[1], *(late if rounds.get(name) is None else rounds[name]
+                               for name in ("dev_card", "road") if name in builds))
+        ids = [f"discard:{r}" for r in NAMES for _ in range(discard.get(r, 0))]
+        ranked.append((key, ids, after, rounds))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    options = []
+    for key, ids, after, rounds in ranked[:best]:
+        parts = []
+        for name, eta in rounds.items():
+            roads = builds[name].get("roads")
+            label = {"dev_card": "development card"}.get(name, name) + (
+                f" (with {roads} road{'s' if roads != 1 else ''})" if roads else "")
+            parts.append(f"{label}: {_eta(eta)}")
+        options.append({"actions": ids, "hand_after": after, "builds_after": "; ".join(parts)})
+    return {"discard": count, "hand": h, "best": options,
+            "ranking": "rounds of rolls (4 rolls each, at your production) until the hand left pays for your next "
+                       "settlement or city, then the other, then a development card, then a road, with bank trades "
+                       "at your rates"}

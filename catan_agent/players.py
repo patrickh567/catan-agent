@@ -28,7 +28,8 @@ from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
-from .analysis import analyze_actions, analyze_expansion, analyze_resources, analyze_threats, hand
+from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_resources, analyze_threats,
+                       hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
@@ -261,6 +262,13 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+ANALYZE_DISCARDS = _tool(
+    "analyze_discards",
+    "When you must discard after a 7: the ways to discard the cards asked that keep your next builds closest, "
+    "best first, each as the discard ids to submit, with the hand left and roughly how many rounds of rolls it "
+    "needs for a city, a settlement, a development card and a road. At other times, what a 7 would cost you. "
+    "No side effects.",
+)
 
 
 @dataclass(frozen=True)
@@ -433,7 +441,8 @@ class LLMPlayer(TeamMember, Player):
     def __init__(self, color, model: str | None = None, effort: str = "low", budget: Budget | None = None,
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
-                 board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True):
+                 board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
+                 discards: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -443,6 +452,7 @@ class LLMPlayer(TeamMember, Player):
         self.team_plan, self.trading = team_plan, trading
         self.structured_plan, self.open_hands = structured_plan, open_hands
         self.threats = threats  # the agent's analyze_threats tool
+        self.discards = discards  # and its analyze_discards tool
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -741,8 +751,9 @@ class AgentPlayer(LLMPlayer):
 
     @property
     def tools(self) -> list[dict]:
-        threats = [ANALYZE_THREATS] if self.threats else []
-        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *threats, ANALYZE_ACTIONS, self.submit_tool]
+        optional = [ANALYZE_THREATS] if self.threats else []
+        optional += [ANALYZE_DISCARDS] if self.discards else []
+        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS, self.submit_tool]
 
     @property
     def TASK(self) -> str:
@@ -750,6 +761,8 @@ class AgentPlayer(LLMPlayer):
                 f"{self.budget.model_calls} model calls and {self.budget.analysis_calls} analyses), then call "
                 "submit_actions. Simple decisions can be submitted right away. On your turn after rolling, "
                 "analyze_resources lists the builds that score the most points this turn.")
+        if self.discards and self.point and self.point[0] == "discard":
+            text += " To choose your discards, analyze_discards ranks the cards to keep."
         if self.shown_suggestions:  # set by messages() before it reads this
             facts = "analyze_resources and analyze_threats give" if self.threats else "analyze_resources gives"
             text += (f" {self.partner.value} has asked you something: check it with the tools before you answer. "
@@ -771,6 +784,8 @@ class AgentPlayer(LLMPlayer):
         }
         if self.threats:
             analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
+        if self.discards:
+            analyses["analyze_discards"] = lambda args: analyze_discards(game, self.color, partner=self.partner)
         items = self.messages(game, playable_actions, note)
         while self._can_call():
             last = self.used["model_calls"] == self.budget.model_calls - 1

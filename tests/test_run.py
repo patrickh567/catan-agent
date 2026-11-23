@@ -124,3 +124,9 @@ def test_the_replan_baseline_runs_and_each_rung_is_compared_with_the_one_below(t
     assert "Baseline + re-plans minus Baseline (one call), over 2 paired games" in printed
     assert "Agent (tools) minus Baseline (one call), over 2 paired games" in printed
     assert "Agent (tools) minus Baseline + re-plans, over 2 paired games" in printed  # the tools' share
+
+
+def test_the_discards_tool_is_a_setting_for_the_agent_only():
+    choices = {name: [SETTINGS[name][0]] for name in SETTINGS} | {"discards": [True, False]}
+    assert [variant_suffix(v) for v in variants_for("agent", choices, team=False)] == ["", ", no discards tool"]
+    assert [variant_suffix(v) for v in variants_for("baseline", choices, team=False)] == [""]
