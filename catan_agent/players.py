@@ -16,6 +16,7 @@ each partner also sees the other's resource cards.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import traceback
@@ -629,6 +630,45 @@ class LLMPlayer(TeamMember, Player):
                      f"write suggestion_reply. To adopt one, change the plan to match{their_part}.")
         return "\n".join(lines)
 
+    @property
+    def offers_partner_tool(self) -> bool:
+        """Whether analyze_partner_offers is on: its setting, in a 2 vs 2 game with trading."""
+        return self.partner_offers and self.partner is not None and self.trading
+
+    def analysis_tools(self) -> list[dict]:
+        """The analysis tools this player's settings turn on, in the order the agent is offered them."""
+        optional = [ANALYZE_THREATS] if self.threats else []
+        optional += [ANALYZE_HANDS] if self.hands else []
+        optional += [ANALYZE_TURNS_TO_WIN] if self.turns_to_win else []
+        optional += [ANALYZE_DISCARDS] if self.discards else []
+        optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
+        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS]
+
+    def analyses(self, game, legal: dict | None) -> dict:
+        """Each analysis tool that is on, as a function of a call's arguments, for this decision."""
+        offers = self.offers_left(game)
+        shown = hand(game, self.partner) if self.sees_partner_hand else None
+        functions = {
+            "analyze_resources": lambda args: analyze_resources(game, self.color, partner=self.partner),
+            "analyze_expansion": lambda args: analyze_expansion(game, self.color, partner=self.partner),
+            "analyze_threats": lambda args: analyze_threats(game, self.color, partner=self.partner),
+            "analyze_hands": lambda args: analyze_hands(game, self.color, partner=self.partner, partner_hand=shown),
+            "analyze_turns_to_win": lambda args: analyze_turns_to_win(game, self.color, partner=self.partner,
+                                                                 partner_hand=shown),
+            "analyze_discards": lambda args: analyze_discards(game, self.color, partner=self.partner),
+            "analyze_partner_offers": lambda args: analyze_partner_offers(
+                game, self.color, self.partner, plan=dict(self.memory), offers_left=offers, partner_hand=shown),
+            "analyze_actions": lambda args: analyze_actions(
+                game, self.color, args.get("actions") or [],
+                self._legal_ids(game, legal or {}, args.get("actions") or []), partner=self.partner,
+                offers_left=offers, partner_hand=shown),
+        }
+        return {tool["name"]: functions[tool["name"]] for tool in self.analysis_tools()}
+
+    def prompt_analyses(self, game) -> str:
+        """Analyses the prompt shows after the decision: none, except for AnalysesBaselinePlayer."""
+        return ""
+
     def messages(self, game, playable_actions, note: str) -> list[dict]:
         with self.saved.lock:  # a person may be suggesting a change from the viewer
             label = self.plan_label()
@@ -641,11 +681,11 @@ class LLMPlayer(TeamMember, Player):
                            board_analysis=self.board_analysis)
         if self.shown_suggestions:
             view += "\n" + self.suggestions_text()
-        user = "\n\n".join([view,
-                            decision_text(game, self.color, playable_actions, note, self.partner,
-                                          self.offers_left(game), board_analysis=self.board_analysis,
-                                          trade_builds=self.trade_builds, knight_robber=self.knight_robber),
-                            self.TASK])
+        decision = decision_text(game, self.color, playable_actions, note, self.partner, self.offers_left(game),
+                                 board_analysis=self.board_analysis, trade_builds=self.trade_builds,
+                                 knight_robber=self.knight_robber)
+        analyses = self.prompt_analyses(game)
+        user = "\n\n".join([view, decision, *([analyses] if analyses else []), self.TASK])
         return [{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}]
 
     def _can_call(self) -> bool:
@@ -778,17 +818,7 @@ class AgentPlayer(LLMPlayer):
 
     @property
     def tools(self) -> list[dict]:
-        optional = [ANALYZE_THREATS] if self.threats else []
-        optional += [ANALYZE_HANDS] if self.hands else []
-        optional += [ANALYZE_TURNS_TO_WIN] if self.turns_to_win else []
-        optional += [ANALYZE_DISCARDS] if self.discards else []
-        optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
-        return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS, self.submit_tool]
-
-    @property
-    def offers_partner_tool(self) -> bool:
-        """Whether analyze_partner_offers is on offer: its setting, in a 2 vs 2 game with trading."""
-        return self.partner_offers and self.partner is not None and self.trading
+        return [*self.analysis_tools(), self.submit_tool]
 
     @property
     def TASK(self) -> str:
@@ -811,31 +841,7 @@ class AgentPlayer(LLMPlayer):
         return text
 
     def plan(self, game, playable_actions, legal, note, entry):
-        offers = self.offers_left(game)
-        analyses = {
-            "analyze_resources": lambda args: analyze_resources(game, self.color, partner=self.partner),
-            "analyze_expansion": lambda args: analyze_expansion(game, self.color, partner=self.partner),
-            "analyze_actions": lambda args: analyze_actions(
-                game, self.color, args.get("actions") or [], self._legal_ids(game, legal, args.get("actions") or []),
-                partner=self.partner, offers_left=offers,
-                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None),
-        }
-        if self.threats:
-            analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
-        if self.discards:
-            analyses["analyze_discards"] = lambda args: analyze_discards(game, self.color, partner=self.partner)
-        if self.turns_to_win:
-            analyses["analyze_turns_to_win"] = lambda args: analyze_turns_to_win(
-                game, self.color, partner=self.partner,
-                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
-        if self.hands:
-            analyses["analyze_hands"] = lambda args: analyze_hands(
-                game, self.color, partner=self.partner,
-                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
-        if self.offers_partner_tool:
-            analyses["analyze_partner_offers"] = lambda args: analyze_partner_offers(
-                game, self.color, self.partner, plan=dict(self.memory), offers_left=offers,
-                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
+        analyses = self.analyses(game, legal)
         items = self.messages(game, playable_actions, note)
         while self._can_call():
             last = self.used["model_calls"] == self.budget.model_calls - 1
