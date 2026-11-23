@@ -46,7 +46,8 @@ def test_plays_a_whole_game_with_the_fake_model(cls, settings):
     stats = player.stats
     assert game.winning_color() is not None or game.state.num_turns >= 300
     assert stats["decision_points"] > 10
-    assert max(calls_per_decision_point(player).values()) <= player.budget.model_calls
+    most = (getattr(player, "race_budget", None) or player.budget).model_calls  # more in a close race
+    assert max(calls_per_decision_point(player).values()) <= most
     if cls is AgentPlayer and settings:  # every analysis a tool: the stand-in calls two
         assert stats["analysis_calls"] > 0 and not stats["analyses_in_prompt"]
     elif cls is AgentPlayer:  # the analyses that need no input are in the prompt (the default)
