@@ -468,3 +468,37 @@ def test_only_the_agent_is_told_it_is_asked_again_after_news():
     assert news in rules(AgentPlayer) and "either way you are then asked again, with the answer" in rules(AgentPlayer)
     for text in (rules(AgentPlayer, stop_after_new_info=False), rules(ReplanPlayer), rules(BaselinePlayer)):
         assert news not in text and "if not, your list goes on anyway" in text
+
+
+def test_in_a_close_race_the_agent_is_sent_to_compare_lists_that_win_or_slow_the_leader():
+    from catan_agent.analysis import close_race
+    close = "A player is within 2 points of winning. Before you submit, compare with compare_lists"
+    game = Game(seat_players(0, RandomPlayer(Color.RED), [RandomPlayer(c) for c in COLORS[1:]], 0), seed=0,
+                vps_to_win=4)
+    while not close_race(game, Color.RED):  # play until someone has 2 points of the 4 to win
+        game.play_tick()
+    far = Game(seat_players(0, RandomPlayer(Color.RED), [RandomPlayer(c) for c in COLORS[1:]], 0), seed=0)
+    assert not close_race(far, Color.RED)
+    for prompt_analyses in (True, False):
+        player = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), prompt_analyses=prompt_analyses)
+        for kind in ("turn", "pre_roll"):
+            player.point, player.in_close_race = (kind, 9), True
+            assert close in player.TASK and "On your turn after rolling, when more than one" not in player.TASK
+            player.in_close_race = False
+            assert close not in player.TASK
+        player.point, player.in_close_race = ("discard", 9), True
+        assert close not in player.TASK
+        player.point = ("turn", 9)
+        player.close_race_pointer = False  # off: the main-turn pointer as before
+        assert close not in player.TASK and "On your turn after rolling, when more than one" in player.TASK
+    no_tool = AgentPlayer(Color.RED, model="fake", responder=FakeModel(), compare_lists=False)
+    no_tool.point, no_tool.in_close_race = ("turn", 9), True
+    assert "compare_lists" not in no_tool.TASK
+
+
+def test_each_decision_knows_whether_the_race_is_close():
+    player = AgentPlayer(Color.RED, model="fake", responder=FakeModel())
+    game = Game(seat_players(0, player, [WeightedRandomPlayer(c) for c in COLORS[1:]], 0), seed=0, vps_to_win=4)
+    while game.winning_color() is None and game.state.num_turns < 80:
+        game.play_tick()
+    assert 0 < player.stats["close_race_decisions"] < player.stats["decision_points"]

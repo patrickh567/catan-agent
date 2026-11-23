@@ -40,6 +40,14 @@ COSTS = {
 }
 
 
+def close_race(game, color, margin: int = 2) -> bool:
+    """Whether some player is within `margin` points of winning: the player's own points, everyone else's
+    visible ones."""
+    state = game.state
+    return any((get_actual_victory_points(state, c) if c == color else get_visible_victory_points(state, c))
+               >= game.vps_to_win - margin for c in state.colors)
+
+
 def hand(game, color) -> dict[str, int]:
     return dict(zip(NAMES, get_player_freqdeck(game.state, color)))
 

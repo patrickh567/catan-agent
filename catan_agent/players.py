@@ -30,7 +30,7 @@ from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, cards_text, is_action_id, normalize, offer_action, parse_id
 from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands, analyze_partner_offers,
-                       analyze_resources, analyze_threats, analyze_turns_to_win, compare_lists, hand)
+                       analyze_resources, analyze_threats, analyze_turns_to_win, close_race, compare_lists, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
 from .view import decision_point, decision_text, player_view, static_board_text
@@ -478,6 +478,11 @@ NEEDS_A_LIST = ("analyze_actions", "compare_lists")  # analyses of candidate lis
 # The agent used compare_lists about once a game, and submitted the list it ranked best 96% of the times it did
 COMPARE_POINTER = (" On your turn after rolling, when more than one list makes sense, compare them with "
                    "compare_lists before you submit.")
+# The agent's lead over baseline_analyses on seeds 3000-3199 came from close races: 81 wins to 67 where a team
+# leader and an opponent reached 8+ points, 88 each elsewhere
+CLOSE_RACE_POINTER = (" A player is within 2 points of winning. Before you submit, compare with compare_lists the "
+                      "lists that could win now and the lists that slow the opponent closest to winning: the "
+                      "robber on the tile they need most, the spot they're heading for, longest road.")
 
 
 class LLMPlayer(TeamMember, Player):
@@ -494,7 +499,8 @@ class LLMPlayer(TeamMember, Player):
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
                  discards: bool = True, partner_offers: bool = True, hands: bool = True,
                  turns_to_win: bool = True, prompt_analyses: bool = True, compare_lists: bool = True,
-                 stop_after_new_info: bool = True, compare_pointer: bool = True):
+                 stop_after_new_info: bool = True, compare_pointer: bool = True,
+                 close_race_pointer: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -512,6 +518,7 @@ class LLMPlayer(TeamMember, Player):
         self.compare_lists = compare_lists  # and its compare_lists tool
         self.stop_after_new_info = stop_after_new_info  # and asking it again after an answered offer or a steal
         self.compare_pointer = compare_pointer  # and its task text sending it to compare_lists on main turns
+        self.close_race_pointer = close_race_pointer  # and, in a close race, to lists that win or slow the leader
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -522,6 +529,7 @@ class LLMPlayer(TeamMember, Player):
         self.queue: list[str] = []
         self.point = None
         self.news_since: tuple | None = None  # (what, record index) of a step whose result is news
+        self.in_close_race = False  # whether some player was within 2 points of winning when this decision began
         self.used = Counter()
         self.stats = Counter()
         self.trace: list[dict] = []
@@ -555,7 +563,9 @@ class LLMPlayer(TeamMember, Player):
         if point != self.point:
             self.point, self.queue, self.used = point, [], Counter()
             self.news_since = None
+            self.in_close_race = close_race(game, self.color)
             self.stats["decision_points"] += 1
+            self.stats["close_race_decisions"] += self.in_close_race
         note = self._new_info_note(game)
         if note:
             pass  # the queue was dropped: plan again, with what happened
@@ -962,6 +972,13 @@ class AgentPlayer(LLMPlayer):
         return self.prompt_analyses
 
     @property
+    def compares_in_close_race(self) -> bool:
+        """Whether this decision's task text sends the agent to compare lists that win or slow the leader: in a
+        close race, before or after its roll, with the tool and the close_race_pointer setting on."""
+        return (self.compare_lists and self.close_race_pointer and self.in_close_race and bool(self.point)
+                and self.point[0] in ("turn", "pre_roll"))
+
+    @property
     def compares_on_main_turns(self) -> bool:
         """Whether this decision's task text sends the agent to compare_lists: on its main turns, with the tool and
         the compare_pointer setting on."""
@@ -977,7 +994,9 @@ class AgentPlayer(LLMPlayer):
             text = (f"The analyses above are already run for this decision. Use the tools for what they don't cover "
                     f"({budget}): analyze_actions checks a list step by step{compare}. Then call submit_actions. "
                     "Simple decisions can be submitted right away.")
-            if self.compares_on_main_turns:
+            if self.compares_in_close_race:
+                text += CLOSE_RACE_POINTER
+            elif self.compares_on_main_turns:
                 text += COMPARE_POINTER
         else:
             text = (f"Use the analysis tools when they would help ({budget}), then call submit_actions. Simple "
@@ -988,7 +1007,9 @@ class AgentPlayer(LLMPlayer):
             if self.offers_partner_tool and self.point and self.point[0] == "turn":
                 text += (f" analyze_partner_offers lists offers to {self.partner.value} that would let either of you "
                          "build.")
-            if self.compares_on_main_turns:
+            if self.compares_in_close_race:
+                text += CLOSE_RACE_POINTER
+            elif self.compares_on_main_turns:
                 text += COMPARE_POINTER
             elif self.compare_lists and self.point and self.point[0] == "turn":  # as before the pointer
                 text += (" To choose between candidate lists, compare_lists scores each by the points and the "
