@@ -28,7 +28,7 @@ from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, is_action_id, normalize, offer_action, parse_id
-from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_partner_offers,
+from .analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands, analyze_partner_offers,
                        analyze_resources, analyze_threats, hand)
 from .llm import MODELS, Meter, as_input, call_args, force, function_calls, recoverable, respond, tool_output
 from .models import effort_for
@@ -262,6 +262,14 @@ ANALYZE_ACTIONS = _tool(
     "total and whether the hand left could be hit by a 7. No side effects.",
     {"actions": {"type": "array", "items": {"type": "string"}, "description": "Candidate action ids, in order."}},
 )
+ANALYZE_HANDS = _tool(
+    "analyze_hands",
+    "Every other player's resource cards as public events show them (production, builds, trades, discards and "
+    "the steals you took part in): exactly, or the cards they surely hold and the expected count of each; the "
+    "chance each can pay for a road, settlement, city or development card now; and what a steal from each would "
+    "likely get. For choosing whom to rob, whether a monopoly pays, or whether an opponent can build now. No "
+    "side effects.",
+)
 ANALYZE_PARTNER_OFFERS = _tool(
     "analyze_partner_offers",
     "On your turn after rolling, in 2 vs 2: offers to your partner that would let either of you build. For you, "
@@ -449,7 +457,7 @@ class LLMPlayer(TeamMember, Player):
                  responder=respond, teams: bool = False, team_plan: bool = True, trading: bool = True,
                  structured_plan: bool = True, open_hands: bool = False, threats: bool = True,
                  board_analysis: bool = False, trade_builds: bool = True, knight_robber: bool = True,
-                 discards: bool = True, partner_offers: bool = True):
+                 discards: bool = True, partner_offers: bool = True, hands: bool = True):
         super().__init__(color)
         self.model = model or MODELS[0]
         self.effort = effort_for(self.model, effort)  # "" for a model that sets its own (Claude, Kimi)
@@ -461,6 +469,7 @@ class LLMPlayer(TeamMember, Player):
         self.threats = threats  # the agent's analyze_threats tool
         self.discards = discards  # and its analyze_discards tool
         self.partner_offers = partner_offers  # and analyze_partner_offers (2 vs 2, with trading)
+        self.hands = hands  # and analyze_hands
         self.board_analysis = board_analysis  # the prompt's analysis of the board (view.py); off: state only
         self.trade_builds = trade_builds  # with it: the prompt lists the builds one bank trade away
         self.knight_robber = knight_robber  # and, with a knight to play, the robber moves it leads to
@@ -760,6 +769,7 @@ class AgentPlayer(LLMPlayer):
     @property
     def tools(self) -> list[dict]:
         optional = [ANALYZE_THREATS] if self.threats else []
+        optional += [ANALYZE_HANDS] if self.hands else []
         optional += [ANALYZE_DISCARDS] if self.discards else []
         optional += [ANALYZE_PARTNER_OFFERS] if self.offers_partner_tool else []
         return [ANALYZE_RESOURCES, ANALYZE_EXPANSION, *optional, ANALYZE_ACTIONS, self.submit_tool]
@@ -803,6 +813,10 @@ class AgentPlayer(LLMPlayer):
             analyses["analyze_threats"] = lambda args: analyze_threats(game, self.color, partner=self.partner)
         if self.discards:
             analyses["analyze_discards"] = lambda args: analyze_discards(game, self.color, partner=self.partner)
+        if self.hands:
+            analyses["analyze_hands"] = lambda args: analyze_hands(
+                game, self.color, partner=self.partner,
+                partner_hand=hand(game, self.partner) if self.sees_partner_hand else None)
         if self.offers_partner_tool:
             analyses["analyze_partner_offers"] = lambda args: analyze_partner_offers(
                 game, self.color, self.partner, plan=dict(self.memory), offers_left=offers,

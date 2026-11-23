@@ -52,6 +52,7 @@ PARTNER_COLOR, TEAM_OPPONENT_COLORS = Color.WHITE, [Color.BLUE, Color.ORANGE]  #
 SWITCH = {"on": [True], "off": [False], "both": [True, False]}  # a setting's flag: --team-plan both, ...
 FLAGS = {"team_plan": "team_plan", "trading": "trades", "structured_plan": "structured_plan",
          "open_hands": "open_hands", "threats": "threats", "discards": "discards", "partner_offers": "partner_offers",
+         "hands": "hands",
          "board_analysis": "board_analysis",
          "trade_builds": "trade_builds", "knight_robber": "knight_robber"}  # each setting's command-line option
 
@@ -307,6 +308,9 @@ def main(argv=None) -> None:
                         help="with --partner: the agent's analyze_partner_offers tool, offers to the partner that "
                              "would let either of you build (default on; it needs --trades on); both plays "
                              "every game each way")
+    parser.add_argument("--hands", choices=SWITCH, default="on",
+                        help="the agent's analyze_hands tool: every other player's cards as public events show "
+                             "them (default on); both plays every game each way")
     parser.add_argument("--discards", choices=SWITCH, default="on",
                         help="the agent's analyze_discards tool: at a discard, the cards to keep (default on); "
                              "both plays every game each way")
@@ -398,7 +402,8 @@ def main(argv=None) -> None:
               f"{args.team_plan}, trades {args.trades}, structured plan {args.structured_plan}, open hands "
               f"{args.open_hands}, partner offers tool {args.partner_offers}" if team
               else f"vs {','.join(opponents)}")
-    versus += f"; threats tool {args.threats}; discards tool {args.discards}; board analysis {args.board_analysis}"
+    versus += (f"; threats tool {args.threats}; hands tool {args.hands}; discards tool {args.discards}; "
+               f"board analysis {args.board_analysis}")
     if args.board_analysis != "off":
         versus += f" (trade builds {args.trade_builds}, knight robber moves {args.knight_robber})"
     versus += f"; {args.dice} dice"

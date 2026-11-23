@@ -905,3 +905,39 @@ def analyze_partner_offers(game, color, partner=None, plan: dict | None = None, 
     out["note"] = (f"If {name} accepts, the trade happens at once and your list goes on with the build; if not, "
                    "the build won't be legal.")
     return out
+
+
+def analyze_hands(game, color, partner=None, partner_hand: dict | None = None) -> dict:
+    """Every other player's resource cards as public events show them (hands.py): exactly, or the cards they
+    surely hold and the expected count of each, with the chance each can pay for a build now and what a steal
+    from them would likely get. With open hands, the partner's hand as shown."""
+    from .hands import PublicReplay  # a replay of the whole log: only this tool needs it
+
+    state = game.state
+    replay = PublicReplay(game, color)
+    players = []
+    for c in state.colors:
+        if c == color:
+            continue
+        if c == partner and partner_hand is not None:
+            hands = {tuple(partner_hand[r] for r in NAMES): 1.0}
+        else:
+            hands = replay.hands[c]
+        entry = {"player": _who(c, color, partner), "cards": player_num_resource_cards(state, c)}
+        if len(hands) == 1:
+            entry["hand"] = dict(zip(NAMES, next(iter(hands))))
+        else:
+            surely = {r: min(h[i] for h in hands) for i, r in enumerate(NAMES)}
+            entry["surely"] = {r: n for r, n in surely.items() if n} or "nothing for sure"
+            entry["expected"] = {r: round(sum(p * h[i] for h, p in hands.items()), 1) for i, r in enumerate(NAMES)}
+        entry["can_pay_now"] = {name: round(sum(p for h, p in hands.items()
+                                                if all(h[NAMES.index(r)] >= n for r, n in cost.items())), 2)
+                                for name, cost in COSTS.items()}
+        if entry["cards"]:
+            steal = {r: sum(p * h[i] / sum(h) for h, p in hands.items() if sum(h)) for i, r in enumerate(NAMES)}
+            entry["a_steal_gets"] = {r: round(p, 2) for r, p in steal.items() if p >= 0.005}
+        players.append(entry)
+    return {"players": players,
+            "note": "From public events: production, builds, trades, discards, and the steals you took part in. A "
+                    "steal you didn't see is spread over what the victim may have held. can_pay_now and "
+                    "a_steal_gets are chances from 0 to 1."}

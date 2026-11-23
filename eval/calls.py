@@ -23,8 +23,8 @@ from catan_agent.boardsvg import PLAYER_FILL
 
 from .run import tool_calls
 
-TOOLS = ["analyze_resources", "analyze_expansion", "analyze_threats", "analyze_partner_offers", "analyze_discards",
-         "analyze_actions", "submit_actions"]
+TOOLS = ["analyze_resources", "analyze_expansion", "analyze_threats", "analyze_hands", "analyze_partner_offers",
+         "analyze_discards", "analyze_actions", "submit_actions"]
 PLAN_ARGS = ["strategy", "threats", "my_next", "my_needs", "my_spares", "partner_next", "partner_needs",
              "partner_spares", "objective", "observations", "reconsider_if"]
 DECISIONS = {"setup": "setup", "pre_roll": "before rolling", "turn": "main turn", "discard": "discard",
@@ -123,6 +123,10 @@ def summarize(tool: str, result) -> tuple[str, str]:
         targets = result.get("robber_targets")
         robber = f" · robber: {targets[0]['action']}" if isinstance(targets, list) and targets else ""
         return f"leader: {result.get('leading_opponent', '?')}{robber}", ""
+    if tool == "analyze_hands":
+        parts = [f"{p['player']} {p['cards']} cards" + (" (known)" if "hand" in p else "")
+                 for p in result.get("players", [])]
+        return "; ".join(parts), ""
     if tool == "analyze_partner_offers":
         offers = result.get("offers")
         if not isinstance(offers, list):

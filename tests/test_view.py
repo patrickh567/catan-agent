@@ -9,14 +9,14 @@ import re
 
 from catanatron import Color, Game, RandomPlayer
 from catanatron.models.actions import generate_playable_actions
-from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, ActionRecord, ActionType
+from catanatron.models.enums import DEVELOPMENT_CARDS, RESOURCES, Action, ActionRecord, ActionType
 from catanatron.players.weighted_random import WeightedRandomPlayer
 from catanatron.serialization import state_from_json
 from catanatron.state_functions import player_key, player_num_dev_cards, player_num_resource_cards
 
 from catan_agent.actions import action_id
-from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_partner_offers,
-                                 analyze_resources, analyze_threats)
+from catan_agent.analysis import (analyze_actions, analyze_discards, analyze_expansion, analyze_hands,
+                                 analyze_partner_offers, analyze_resources, analyze_threats)
 from catan_agent.fake_llm import FakeModel, legal_ids
 from catan_agent.players import BaselinePlayer
 from catan_agent.seating import seat_players
@@ -44,6 +44,7 @@ def visible(game, me) -> tuple:
         json.dumps(analyze_actions(game, me, PROBE, legal)),
         json.dumps(analyze_threats(game, me)),
         json.dumps(analyze_discards(game, me)),
+        json.dumps(analyze_hands(game, me)),
         json.dumps(analyze_partner_offers(game, me, mate, plan={f"needs:{mate.value}": "1 ore",
                                                                 f"spares:{mate.value}": "2 wood"}, offers_left=2)),
     )
@@ -69,7 +70,8 @@ def hide_differently(game, me, rng):
     for i, record in enumerate(state.action_records):
         action = record.action
         if action.action_type == ActionType.BUY_DEVELOPMENT_CARD and action.color != me:
-            state.action_records[i] = ActionRecord(action, rng.choice(DEVELOPMENT_CARDS))
+            card = rng.choice(DEVELOPMENT_CARDS)  # Catanatron keeps the card in the action too, not only the result
+            state.action_records[i] = ActionRecord(Action(action.color, action.action_type, card), card)
         if (action.action_type == ActionType.MOVE_ROBBER and action.value[1] is not None
                 and me not in (action.color, action.value[1])):
             state.action_records[i] = ActionRecord(action, rng.choice(RESOURCES))
