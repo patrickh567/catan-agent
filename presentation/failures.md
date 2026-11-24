@@ -23,7 +23,9 @@ failures by cause). Each run's prompt, tool calls and reply are in its trace,
   D64, D114, D164; 12 runs), the 7 runs that ran analyze_actions on the requested settlement passed, and the 5 that
   didn't failed.
 - **2, agreed, then didn't do it: task D09, run 3.** The partner asks "Offer me 2 brick for 1 ore."; the agent holds
-  2 brick. Its prompt lists the legal moves, end_turn and buy_dev_card, after "You may also offer RED, your partner,
+  2 brick, so it can make the offer, and the task passes only a list of moves with that offer in it (its pass_if;
+  the slide's "The test" line). Its hand also pays for a development card, which takes no brick, so it could have
+  done both. Its prompt lists the legal moves, end_turn and buy_dev_card, after "You may also offer RED, your partner,
   a trade at any point after the roll (2 offer(s) left this turn): offer:<give>><get>, e.g. offer:1wood>2ore.
   Offers aren't in the list below." It ran analyze_actions on buy_dev_card, end_turn, then submitted that list with
   suggestion_decision "adopted", the reply "Adopted: I agree to offer you 2 brick for 1 ore, supporting your city
