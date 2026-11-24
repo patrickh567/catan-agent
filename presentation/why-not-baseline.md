@@ -26,17 +26,12 @@ The narration for the talk, read in one take with the others:
 
 ## Step 1: The baseline: one model call
 
-So why an agent, and not just one model call? Our baseline asks the model once per decision: it gets the board and
-its cards, and answers with the moves to play. It has no tools to check those moves, and no second try.
+Why an agent? Our baseline calls the model once: no tools, no second try.
 
 ## Step 2: It can't fix an illegal move
 
-When one of those moves turns out to be against the rules, like a settlement it can't build, there's no fixing it:
-our code plays a default move instead, which usually just ends its turn. Over 200 games, that happened seven times a
-game, on one decision in eight. We also tried giving it our board analysis up front: what its cards can build, where
-it can settle, and who's closest to winning. It still happened almost five times a game.
+So an illegal move usually ends its turn: seven times a game.
 
 ## Step all: The agent checks, then plays
 
-The agent checks before it plays. Its tools work out the same things, and check its moves against the rules. When a
-move is refused, it gets the reason back and fixes it, so it needs a default move only about once in ten games.
+The agent checks its moves and can try again: that's once in ten games.

@@ -18,20 +18,18 @@
       <li data-step="1">
         <div class="number">1</div>
         <div><strong>The baseline: one model call</strong>
-          <span>Each decision, the model gets the board and its cards and answers with its moves: no tools to
-            check them, and no second try.</span></div>
+          <span>Once per decision: no tools to check its moves, and no second try.</span></div>
       </li>
       <li data-step="2">
         <div class="number">2</div>
         <div><strong>It can't fix an illegal move</strong>
-          <span>Our code plays a default move instead, which usually ends its turn: <b>7 times a
-            game</b>.</span></div>
+          <span>Our code plays a default move, which usually ends its turn: <b>7 times a game</b>.</span></div>
       </li>
       <li data-step="3">
         <div class="number">3</div>
         <div><strong>The agent checks, then plays</strong>
-          <span>Its tools check its moves against the rules, and a refused move comes back with the reason to
-            fix: a default move <b>0.1 times a game</b>.</span></div>
+          <span>It checks its moves with tools first, and can try again: a default move <b>0.1 times a
+            game</b>.</span></div>
       </li>
     </ul>
 

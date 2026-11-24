@@ -30,6 +30,5 @@ f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e3
 
 ## Step all: Why the problem matters
 
-Why does this matter? Catan has sold over 45 million copies, and players learn by playing: about 23 decisions a
-game, from what to build to what to trade, and with whom. But game bots don't talk, and chatbots can't see your
-board. An agent teammate can do both.
+Catan has sold over 45 million copies, and you make about 23 decisions a game. But game bots don't talk, and
+chatbots can't see your board. An agent can do both.

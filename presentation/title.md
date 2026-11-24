@@ -9,5 +9,4 @@ f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e3
 
 ## Step 1: Title
 
-This is the Adaptive Catan Strategy Agent: a language model that plays Settlers of Catan as your teammate, in
-two-versus-two games against computer opponents.
+This is the Adaptive Catan Strategy Agent, an AI teammate for Catan.
