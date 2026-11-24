@@ -31,17 +31,13 @@
 .trace header small { display: block; margin-top: 3px; font-size: 20px; color: var(--muted); }
 
 /* What happened, in order: a label, then what it said or did. */
-.trace dl { margin: 0; display: grid; grid-template-columns: 112px 1fr; column-gap: 18px; row-gap: 9px;
+.trace dl { margin: 0 0 20px; display: grid; grid-template-columns: 146px 1fr; column-gap: 18px; row-gap: 9px;
             align-items: baseline; }
 .trace dt { font-size: 16px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; color: var(--muted);
             white-space: nowrap; }
 .trace dd { margin: 0; font-size: 22px; line-height: 1.32; }
 .trace .bad { color: var(--accent); }
 .trace dd.bad { font-weight: 700; }
-.trace code {
-  font-family: "DejaVu Sans Mono", monospace; font-size: 0.8em; white-space: nowrap;
-  padding: 1px 6px; border-radius: 6px; background: var(--paper);
-}
 
 /* Why it failed: at the foot of the card, so both cards' boxes line up. */
 .why {

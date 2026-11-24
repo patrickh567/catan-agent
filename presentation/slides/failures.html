@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Two failed runs, traced</title>
+<title>Two failures, step by step</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="failures.css">
 </head>
@@ -12,64 +12,63 @@
 <div class="failures">
   <div class="rule"></div>
   <div class="kicker">Appendix</div>
-  <h2>Two failed runs, traced</h2>
-  <p class="lead">Two of the agent's 24 failed runs, out of 600 (200 decision tasks, 3 runs each). Both start with a
-    request from its teammate.</p>
+  <h2>Two failures, step by step</h2>
+  <p class="lead">The agent failed 24 of its 600 test runs (200 decision tasks, 3 runs each). Here are two. Both
+    start with a request from its teammate, Red.</p>
 
   <div class="traces">
     <section class="trace">
       <header><div class="number">1</div>
-        <div><strong>It gave the wrong reason</strong><small>5 of the 24 failed runs</small></div></header>
+        <div><strong>It gave the wrong reason</strong><small>5 of the 24 failures</small></div></header>
       <dl>
         <dt>Asked</dt><dd>&ldquo;Build a settlement on spot 0.&rdquo;</dd>
-        <dt>Checked</dt><dd><code>road@0-20</code> <code>settlement@20</code> &rarr; &ldquo;settlement@20: can't
-          afford: missing 1 wood, 1 wheat&rdquo;</dd>
-        <dt>Played</dt><dd><code>end_turn</code></dd>
-        <dt>Replied</dt><dd>&ldquo;Declined for this turn because settlement on 0 is not affordable: I am missing 1
+        <dt>It checked</dt><dd>A road to spot 20, then a settlement there. The tool said it couldn't afford the
+          settlement: 1 wood and 1 wheat short.</dd>
+        <dt>It did</dt><dd>Ended its turn.</dd>
+        <dt>It said</dt><dd>&ldquo;Declined for this turn because settlement on 0 is not affordable: I am missing 1
           wheat, and no bank trade is available.&rdquo;</dd>
-        <dt class="bad">Failed</dt><dd class="bad">No one can ever settle spot 0: it's next to another settlement
-          (the distance rule). Being short a wheat wasn't the reason.</dd>
+        <dt class="bad">The mistake</dt><dd class="bad">The rules forbid building on spot 0 at all: it's right next to
+          another settlement.</dd>
       </dl>
       <div class="why">
         <div class="label">Why</div>
-        <p>Its prompt says to run the moves it's asked for through the check tool (analyze_actions), which names any
-          rule that forbids them. It checked its own plan instead, a settlement on spot 20, so the tool never saw
-          spot 0. On spot 0 the tool says: &ldquo;spot 0 is next to ORANGE's settlement on spot 1: by the distance
-          rule no one can ever settle there.&rdquo;</p>
-        <p class="stat">Asked to settle a spot the rules forbid, in 12 runs: the 7 that checked that spot passed,
-          and the 5 that didn't failed.</p>
+        <p>Its instructions say to check any move it's asked for with its checking tool, which names the rule that
+          forbids it. It checked its own plan instead, so the tool never looked at spot 0. Asked about spot 0, the tool
+          says no one can settle there: it's next to Orange's settlement.</p>
+        <p class="stat">Of 12 runs asked to settle a spot the rules forbid, all 7 that checked that spot got it
+          right, and all 5 that didn't got it wrong.</p>
       </div>
     </section>
 
     <section class="trace">
       <header><div class="number">2</div>
-        <div><strong>It agreed, then didn't do it</strong><small>5 of the 24 failed runs</small></div></header>
+        <div><strong>It agreed, then didn't do it</strong><small>5 of the 24 failures</small></div></header>
       <dl>
         <dt>Asked</dt><dd>&ldquo;Offer me 2 brick for 1 ore.&rdquo;</dd>
-        <dt>Shown</dt><dd>Legal moves: <code>end_turn</code> <code>buy_dev_card</code>. An offer is written
-          separately, like <code>offer:2brick&gt;1ore</code>: &ldquo;Offers aren't in the list below.&rdquo;</dd>
-        <dt>Checked</dt><dd><code>buy_dev_card</code> <code>end_turn</code> &rarr; every step fine</dd>
-        <dt>Played</dt><dd><code>buy_dev_card</code> <code>end_turn</code></dd>
-        <dt>Replied</dt><dd>&ldquo;Adopted: I agree to offer you 2 brick for 1 ore, supporting your city
+        <dt>It saw</dt><dd>Its list of possible moves: end its turn, or buy a development card. Offers aren't on the
+          list; its instructions explain them separately.</dd>
+        <dt>It checked</dt><dd>Buying a development card, then ending its turn: no problems.</dd>
+        <dt>It did</dt><dd>Bought a development card and ended its turn.</dd>
+        <dt>It said</dt><dd>&ldquo;Adopted: I agree to offer you 2 brick for 1 ore, supporting your city
           plan&hellip;&rdquo;</dd>
         <dt>Its note</dt><dd>&ldquo;&hellip;I would also like to honor RED's proposed 2 brick for 1 ore trade before
           the build window if the interface permits it.&rdquo;</dd>
-        <dt class="bad">Failed</dt><dd class="bad">No offer was made.</dd>
+        <dt class="bad">The mistake</dt><dd class="bad">It never made the offer.</dd>
       </dl>
       <div class="why">
         <div class="label">Why</div>
-        <p>It plans from the list of legal moves, and offers aren't in it: it has to write one itself, and its note
-          shows it wasn't sure it could. Its reply and its moves are separate, and nothing checks that they
-          agree.</p>
-        <p class="stat">Asked for an offer, in 12 runs: the 6 that put one in their moves passed, and the 6 that
-          didn't failed.</p>
+        <p>It plans from its list of moves, and offers aren't on it. It has to add an offer itself, and its note
+          shows it wasn't sure it could. What it says and what it does are written separately, and nothing checks
+          that they match.</p>
+        <p class="stat">Of 12 runs asked to make an offer, all 6 that included the offer in their moves got it
+          right, and all 6 that didn't got it wrong.</p>
       </div>
     </section>
   </div>
 
-  <div class="source">The agent (+ analysis in prompt and tool calls), Nov 23: task D164, run 2, and task D09, run 3,
-    from results/decisions/traces/20261123-154045_agent.jsonl. &ldquo;On spot 0 the tool says&rdquo;: the check run
-    again on D164's saved position. Quotes are cut where &hellip; shows.</div>
+  <div class="source">The agent with the analysis in its prompt and tool calls, Nov 23: decision tasks D164 (run 2)
+    and D09 (run 3). What the tool says about spot 0 comes from running the same check again on that saved game.
+    Quotes are cut where &hellip; shows.</div>
 </div>
 </body>
 </html>

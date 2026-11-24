@@ -1,4 +1,4 @@
-# Two failed runs, traced: notes
+# Two failures, step by step: notes
 
 This is `slides/failures.html`, an appendix: the last page of `presentation.pdf`, after the talk's slides, and not in
 the video (build.py's `APPENDIX`; it has no narration). It traces two of the agent's 24 failed decision-task runs
