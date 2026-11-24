@@ -19,13 +19,13 @@
       <li data-step="1">
         <div class="number">1</div>
         <div><strong>Does it hold up?</strong>
-          <span>Each line: the agent's lead over baseline + analyses, with its 95% interval.</span></div>
+          <span>Each line: agent + analysis in prompt and tool calls, minus baseline + analysis in prompt, with its 95% interval.</span></div>
       </li>
       <li data-step="2">
         <div class="number">2</div>
         <div><strong>More thinking isn't the fix</strong>
-          <span>At high effort, baseline + analyses still trails the agent at low effort, and takes twice as
-            long.</span></div>
+          <span>At high effort, baseline + analysis in prompt still trails the agent at low effort, and takes
+            twice as long.</span></div>
       </li>
       <li data-step="3">
         <div class="number">3</div>
@@ -40,7 +40,7 @@
     </ul>
 
     <div class="card">
-      <div class="title">The agent minus baseline + analyses, points</div>
+      <div class="title">Agent + analysis in prompt and tool calls, minus baseline + analysis in prompt, points</div>
       <div class="chart intervals" data-min="-15" data-max="20">
         <div class="rows">
           <div class="row keep" data-step="1" data-est="9.2" data-lo="5.5" data-hi="13.0">
@@ -79,8 +79,9 @@
             data-at="20">+20</span></div>
         </div>
       </div>
-      <div class="note keep" data-step="2">At high effort, baseline + analyses took <b>15.5 s</b> a decision; the
-        agent at low effort took <b>7.8 s</b> and still led by 6.5 points.</div>
+      <div class="note keep" data-step="2">At high effort, baseline + analysis in prompt took <b>15.5 s</b> a
+        decision; agent + analysis in prompt and tool calls, at low effort, took <b>7.8 s</b> and still led by 6.5
+        points.</div>
     </div>
   </div>
   <div class="source">Tasks: 200 × 3 runs per player. Low effort: Nov 23; medium and high effort, Claude Haiku and

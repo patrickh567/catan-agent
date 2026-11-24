@@ -29,12 +29,12 @@
       <li data-step="2">
         <div class="number">3</div>
         <div><strong>Two baselines: one call</strong>
-          <span>Game state in, moves out. <b>+&nbsp;analyses</b> adds our board analyses.</span></div>
+          <span>Game state in, moves out. <b>+&nbsp;analysis in prompt</b> adds our board analysis.</span></div>
       </li>
       <li data-step="3">
         <div class="number">4</div>
         <div><strong>Two agents: up to 4 calls</strong>
-          <span>They check a plan with tools before committing.</span></div>
+          <span>They check a plan with tool calls before committing; one also has the analysis in its prompt.</span></div>
       </li>
     </ul>
 
@@ -46,20 +46,20 @@
             <th>Impossible<small>24</small></th><th>Edge cases<small>12</small></th><th>Unanswerable<small>8</small></th></tr>
         </thead>
         <tbody>
-          <tr class="keep" data-step="2"><th>Baseline<small>one call, the game state only</small></th>
+          <tr class="keep" data-step="2"><th>Baseline</th>
             <td class="all">82%</td><td>81%</td><td>76%</td><td>94%</td><td>100%</td></tr>
-          <tr class="keep" data-step="2"><th>Baseline + analyses<small>one call, analyses in its prompt</small></th>
+          <tr class="keep" data-step="2"><th>Baseline + analysis in prompt</th>
             <td class="all">87%</td><td>90%</td><td>64%</td><td>89%</td><td>100%</td></tr>
-          <tr class="keep" data-step="3"><th>Agent, analyses as tools<small>up to 4 calls, runs its analyses</small></th>
+          <tr class="keep" data-step="3"><th>Agent + only tool calls</th>
             <td class="all">94%</td><td>93%</td><td>96%</td><td>97%</td><td>100%</td></tr>
-          <tr class="agent keep" data-step="3"><th>Agent<small>up to 4 calls, analyses in its prompt</small></th>
+          <tr class="agent keep" data-step="3"><th>Agent + analysis in prompt and tool calls</th>
             <td class="all">96%</td><td>96%</td><td>93%</td><td>100%</td><td>100%</td></tr>
         </tbody>
       </table>
     </div>
   </div>
   <div class="source">GPT-5.6 Luna at low reasoning effort for every player; replies graded by GPT-5.6 Terra; 200 tasks ×
-    3 runs per player, Nov 23. The agent made 1.9 model calls a decision, in 6.6 s, for 0.12¢.</div>
+    3 runs per player, Nov 23. Agent + analysis in prompt and tool calls made 1.9 model calls a decision, in 6.6 s, for 0.12¢.</div>
 </div>
 <script>
   // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished slide.

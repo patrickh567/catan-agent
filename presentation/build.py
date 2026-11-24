@@ -55,7 +55,7 @@ BOARD_TASK = "D34"  # the decision task whose board the title slide shows: White
 LEAD, TAIL = 0.6, 1.2  # seconds of silence before the narration and after it
 LENGTH = 180  # seconds the video runs: the take is slowed or sped up to fit, its pitch kept (ffmpeg's atempo).
 # The voices read at 160-175 words a minute and don't reliably slow down when told to, or with the API's speed setting.
-SPEEDS = (0.92, 1.08)  # how far a take may be slowed or sped up to fit LENGTH; past that, add or cut words instead
+SPEEDS = (0.92, 1.1)  # how far a take may be slowed or sped up to fit LENGTH; past that, add or cut words instead
 # (slowed much further, a voice drags and sounds flat)
 LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"  # the usual loudness for online video: -16 LUFS
 
