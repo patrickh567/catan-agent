@@ -26,16 +26,16 @@ road, worth 2 points.
 
 The narration for the 3-minute talk, read in one take with the others:
 
-## Clip 0-9.6: You ask White
+## Clip 0-9.6: You ask the agent
 
-Here's the app, mid-game. You're Red, with two points, and you just rolled a nine. You ask White what gets you the
-most points this turn, and to set it up for you.
+Here's the app, mid-game. You have two points, and you just rolled a nine. You ask the agent what gets you the most
+points this turn, and to set it up for you.
 
-## Clip 9.6-12.15: White calls its tools
+## Clip 9.6-12.15: The agent calls its tools
 
-White calls tools that check your cards, where you can build, and who's closest to winning,
+The agent calls tools that check your cards, where you can build, and who's closest to winning,
 
-## Clip 12.15-13.3: White's answer
+## Clip 12.15-13.3: The agent's answer
 
 and finds a road that wins you the Longest Road bonus, worth two points. You can't also build a settlement: the road
 uses your only wood.
@@ -50,4 +50,4 @@ and proposes it, with a Confirm button: nothing is played until you press it.
 
 ## Clip 18.0-18.75: You confirm
 
-You press it, the road is built, and Red jumps from two points to four.
+You press it, the road is built, and you jump from two points to four.

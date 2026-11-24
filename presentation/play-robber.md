@@ -26,16 +26,16 @@ The narration for the talk, read in one take with the others:
 ## Clip 0-8.2: You ask where to put the robber
 
 In another game, you've rolled a seven, so you have to move the robber: it stops a tile from producing, and lets you
-take a card from a player next to it. You ask White where to put it, and to set it up.
+take a card from a player next to it. You ask the agent where to put it, and to set it up.
 
-## Clip 8.2-11.5: White calls its tools
+## Clip 8.2-11.5: The agent calls its tools
 
-White checks who's closest to winning, where the robber would hurt them most, and what you can build,
+The agent checks who's closest to winning, where the robber would hurt them most, and what you can build,
 
-## Clip 11.5-12.4: White's answer
+## Clip 11.5-12.4: The agent's answer
 
-and answers: put it on tile H, and steal from Orange. That blocks the brick from Orange's city, without blocking
-either of you.
+and answers: put it on tile H, and steal from the leading opponent. That blocks the brick from their city, without
+blocking either of you.
 
 ## Clip 12.4-13.5: Its mark on the board
 
@@ -47,4 +47,4 @@ and proposes the move.
 
 ## Clip 16.9-17.95: You confirm
 
-You press Confirm: the robber moves to H, and Red takes a card from Orange.
+You press Confirm: the robber moves to H, and you steal one of their cards.
