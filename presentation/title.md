@@ -5,7 +5,7 @@ where White asks Red to steal from Orange), drawn by the project's own renderer:
 draws it to `out/board.svg` before rendering.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277):
+the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step 1: Title
 

@@ -26,10 +26,10 @@ Where the numbers come from (each is in the results files under `results/`, and 
 slide to `out/tradeoffs.png`. It makes no API calls.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277):
+the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: Limits
 
-Finally, the limits. The agent's lead holds at every reasoning effort we tested and with Claude Haiku, but not with
-DeepSeek, which runs out of output budget. And 200 games measure a win rate only to within about seven points.
-Thank you.
+Finally, the limits. The agent's lead holds at every reasoning effort we tested, and with Claude Haiku, but not
+with DeepSeek, which runs out of output budget. And 200 games measure a win rate only to within about seven points,
+so there's more to test. Thank you!

@@ -14,9 +14,10 @@ settlement.
 `out/demo.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277):
+the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: White marks the board
 
 Here it is mid-game. You ask White what to do; it checks your cards and the open spots, marks a road toward the
-best one, and offers it as a Confirm card. The bar at the top is your shared plan.
+best one, and offers it as a Confirm card. The bar at the top is your shared plan. Ask what White is going for, and
+it marks its own target with a W.

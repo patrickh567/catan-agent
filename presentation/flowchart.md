@@ -12,11 +12,10 @@ It's followed by `slides/demo.html` ("Playing with White"), narrated in [demo.md
 with White's marks, drawn with the app's own board code, beside a mock of the chat whose text matches that position.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277):
+the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: The design
 
-Here is the design. You play Red, and White is an agent you can talk to. Before answering, it calls tools that
-analyze the board, and it maintains a plan you share. It never moves for you: each suggestion becomes a Confirm
-card, played only when you confirm it. White sees only the public board, its own cards, and yours if you share
-them.
+Here's the design. You play Red, and White is an agent you can talk to. Before answering, it calls tools that
+analyze the board, and it keeps a plan you share. It never moves for you: each suggestion becomes a Confirm card,
+played only when you confirm it. And White sees only the public board, its own cards, and yours if you share them.

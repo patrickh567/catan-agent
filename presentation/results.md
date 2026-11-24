@@ -26,18 +26,19 @@ off`), 3 runs of each task, GPT-5.6 Luna at low effort, the judge GPT-5.6 Terra.
 finished slide to `out/results.png`. It makes no API calls.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277):
+the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step 1: The test
 
-Does it decide better? We tested it on 200 decisions from real games, three runs each.
+So, does it decide better? We tested it on 200 decisions from real games, three runs each.
 
 ## Step 2: One call
 
-A single model call gets 82 percent right; with our board analyses in its prompt, 87.
+A single model call gets 82 percent right. With our board analyses in its prompt, 87.
 
 ## Step all: The agent
 
-The agent reaches 96 percent, and handles moves the rules forbid far better: 93 percent, against 64. In 200 full
-games it won 169, against 155 for the single call with analyses; without them, a single call won only 24 of another
-200. Each decision takes about two model calls and seven seconds, at about a tenth of a cent.
+The agent reaches 96 percent, with all three runs right on 92 percent of tasks, and it handles moves the rules
+forbid far better: 93 percent, against 64. In 200 full games it won 169, against 155 for the single call with
+analyses; without them, a single call won only 24 of another 200. And each decision takes about two model calls and
+seven seconds, at a tenth of a cent.
