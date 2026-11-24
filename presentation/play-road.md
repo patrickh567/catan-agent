@@ -33,21 +33,21 @@ most points this turn, and to set it up for you.
 
 ## Clip 9.6-12.15: White calls its tools
 
-White calls its tools on your cards, the open spots and the threats,
+White calls tools that check your cards, where you can build, and who's closest to winning,
 
 ## Clip 12.15-13.3: White's answer
 
-and finds that road zero-one gives you Longest Road, worth two points. A settlement can't follow: the road uses
-your only wood.
+and finds a road that wins you the Longest Road bonus, worth two points. You can't also build a settlement: the road
+uses your only wood.
 
 ## Clip 13.3-14.6: Its mark on the board
 
 It marks the road on the board,
 
-## Clip 16.8-18.0: The Confirm card
+## Clip 16.8-18.0: The Confirm button
 
-and sets it up as a Confirm card: nothing is played until you press it.
+and proposes it, with a Confirm button: nothing is played until you press it.
 
 ## Clip 18.0-18.75: You confirm
 
-You press it, the engine plays the road, and Red jumps from two points to four.
+You press it, the road is built, and Red jumps from two points to four.

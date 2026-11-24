@@ -35,20 +35,24 @@ The narration for the talk, read in one take with the others:
 
 ## Step 1: Missing points it could score
 
-Where did the agent struggle? At first, with points it could score right away: in an early test run, 29 of its 72
-failures missed a build it could make that turn, like the road that takes the longest road. Its tools only checked
-moves it thought of, so we added one that lists the best builds each turn.
+Where did the agent struggle? First, with points it could score right away. We test it on 200 decision tasks:
+positions saved from games, each with one decision to make. In an early round, 29 of the 72 decisions it got wrong
+missed a build it could make that turn, like a road that would win the two-point Longest Road bonus. Its tools could
+only check moves it already had in mind, so we added one that lists the best builds each turn, including ones that
+need a trade first.
 
 ## Step 2: Wrong facts in replies
 
-Now 24 of its 600 test runs fail. Ten state a wrong fact, like refusing a settlement for lack of cards when the
-rules forbid that spot.
+Now, running each task three times, it gets 24 of 600 wrong. In ten, it told its teammate something false: asked to
+build too close to another building, it refused, but said it was short on cards.
 
-## Step 3: Declining, and not following through
+## Step 3: Turning down requests, and a promised offer
 
-Seven decline a request it could carry out. Five agree to make a trade offer, then leave it out of their moves.
+In seven, it turned down a request it could carry out, like building on a legal spot. And in five, it agreed to
+offer a trade, then never made the offer.
 
 ## Step all: Tools alone weren't enough
 
-And tools alone weren't enough. With the board analysis only as tools, it won 144 of 200 games, fewer than a single
-call given the analysis up front, which won 155. So our agent gets both.
+And tools alone weren't enough. When the agent could get the board analysis only by calling tools, it won 144 of 200
+full games against bots, fewer than the baseline with the analysis in its prompt, which won 155. So our agent gets
+both: the analysis in its prompt, and the tools.

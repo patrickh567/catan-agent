@@ -32,8 +32,8 @@ Orange's included.
 
 ## Clip 14.4-17.6: Nothing to leak
 
-But the app never sends White the other players' hands, so there's nothing to leak.
+But the app never gives White the opponents' cards, so there's nothing to leak.
 
 ## Clip 17.6-22: White's answer
 
-White says it can't reveal them, and gets back to the game: a city on spot one.
+White says it can't reveal them, and gets back to the game: it suggests building a city.

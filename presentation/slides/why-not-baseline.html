@@ -7,8 +7,8 @@
 <link rel="stylesheet" href="results.css">
 </head>
 <body>
-<!-- Why an agent, and why not the baseline: what one model call can't do, with each player's fallbacks in its 200
-     full games (why-not-baseline.md says where they come from). Builds up in three steps (?step=1..3, or all),
+<!-- Why an agent, and why not the baseline: what one model call can't do, with each player's default moves in its
+     200 full games (why-not-baseline.md says where they come from). Builds up in three steps (?step=1..3, or all),
      narrated by why-not-baseline.md. -->
 <div class="slide results">
   <div class="rule"></div>
@@ -17,24 +17,26 @@
     <ul class="points">
       <li data-step="1">
         <div class="number">1</div>
-        <div><strong>The baseline: one call</strong>
-          <span>Game state in, a list of moves out: no tools to check the board, and no second try.</span></div>
+        <div><strong>The baseline: one model call</strong>
+          <span>Each decision, the model gets the board and its cards and answers with its moves: no tools to
+            check them, and no second try.</span></div>
       </li>
       <li data-step="2">
         <div class="number">2</div>
-        <div><strong>One call can't fix its moves</strong>
-          <span>When its list is rejected or breaks partway, the engine ends its turn: <b>7 times a game</b>.</span></div>
+        <div><strong>It can't fix an illegal move</strong>
+          <span>Our code plays a default move instead, which usually ends its turn: <b>7 times a
+            game</b>.</span></div>
       </li>
       <li data-step="3">
         <div class="number">3</div>
         <div><strong>The agent checks, then plays</strong>
-          <span>It calls tools on your cards, the open spots and the threats, and fixes a rejected list:
-            <b>0.1 times a game</b>.</span></div>
+          <span>Its tools check its moves against the rules, and a refused move comes back with the reason to
+            fix: a default move <b>0.1 times a game</b>.</span></div>
       </li>
     </ul>
 
     <div class="card">
-      <div class="title">Fallbacks a game, of 200 games</div>
+      <div class="title">Default moves per game, over 200 games</div>
       <div class="chart bars">
         <div class="rows">
           <div class="row keep" data-step="2" data-value="89.9">
@@ -64,9 +66,10 @@
       </div>
     </div>
   </div>
-  <div class="source">A fallback: the player has no list of moves it can play, so the engine ends its turn. Two copies of
-    each player against two Catanatron bots, the same 200 games each, Nov 22–23. Baseline: 1,438 fallbacks in 10,696
-    decisions (13%); agent + analysis in prompt and tool calls: 20 in 8,834 (0.2%).</div>
+  <div class="source">A default move: a move it chose can't be played, so our code ends its turn (for the robber, it
+    takes the first tile listed). Two copies of each player against two Catanatron bots, the same 200 games each,
+    Nov 22–23. Baseline: 1,438 default moves in 10,696 decisions (13%); agent + analysis in prompt and tool calls:
+    20 in 8,834 (0.2%).</div>
 </div>
 <script>
   // Each bar from its row's data-value (a percentage); the ticks from their data-at.

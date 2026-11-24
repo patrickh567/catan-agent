@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="results.css">
 <style>
   .pain .card { flex: 0 0 800px; }
+  .pain .points.compact li { margin-bottom: 18px; }  /* five points: at 26px the slide overflows, hiding the rule */
   .pain .chart { --label: 340px; --plot: 300px; }
   .pain .chart .label small { font-size: 21px; }
 </style>
@@ -23,34 +24,35 @@
       <li data-step="1">
         <div class="number">1</div>
         <div><strong>Missing points it could score</strong>
-          <span>Early on, 29 of its 72 failed test runs missed a build it could make that turn. A tool now lists
-            the best builds, trades included.</span></div>
+          <span>Early on, 29 of the 72 test decisions it got wrong missed a build it could make that turn. We
+            added a tool that lists the best builds, even ones that need a trade first.</span></div>
       </li>
       <li data-step="2">
         <div class="number">2</div>
-        <div><strong>Wrong facts in replies</strong>
-          <span>It refused an illegal spot for lack of cards, not the rule, or called a 2:1 port 4:1.</span></div>
+        <div><strong>Wrong facts in its replies</strong>
+          <span>It refused a spot too close to another building, but blamed missing cards, or gave a wrong
+            trade rate.</span></div>
       </li>
       <li data-step="3">
         <div class="number">3</div>
-        <div><strong>Declining requests it could carry out</strong>
-          <span>Like a legal settlement, or robbing the player you named.</span></div>
+        <div><strong>Turning down requests it could carry out</strong>
+          <span>Like building on a legal spot, or stealing from the player its teammate named.</span></div>
       </li>
       <li data-step="3">
         <div class="number">4</div>
-        <div><strong>Agreeing to an offer, not making it</strong>
+        <div><strong>Promising a trade offer it never made</strong>
           <span>&ldquo;I will offer 2 brick for 1 ore,&rdquo; then no offer in its moves.</span></div>
       </li>
       <li data-step="4">
         <div class="number">5</div>
         <div><strong>Tools alone weren't enough</strong>
-          <span>With the analysis only as tools it won <b>144</b> of 200 games; one call given it up front won
-            <b>155</b>.</span></div>
+          <span>With the board analysis only through tools, it won <b>144</b> of 200 games; the baseline with
+            it in its prompt won <b>155</b>.</span></div>
       </li>
     </ul>
 
     <div class="card">
-      <div class="title">The agent's 24 failed test runs, of 600</div>
+      <div class="title">The 24 test decisions it got wrong, of 600</div>
       <div class="chart bars">
         <div class="rows">
           <div class="row keep" data-step="2" data-value="100">
@@ -59,17 +61,17 @@
             <div class="value">10</div>
           </div>
           <div class="row keep" data-step="3" data-value="70">
-            <div class="label">Declined a request it could carry out</div>
+            <div class="label">Turned down a request it could do</div>
             <div class="plot"><div class="bar"></div></div>
             <div class="value">7</div>
           </div>
           <div class="row keep" data-step="3" data-value="50">
-            <div class="label">Agreed to an offer, didn't make it</div>
+            <div class="label">Promised an offer, never made it</div>
             <div class="plot"><div class="bar"></div></div>
             <div class="value">5</div>
           </div>
           <div class="row keep" data-step="1" data-value="20">
-            <div class="label">Missed a build it could make<small>29 of 72 before the tool</small></div>
+            <div class="label">Missed a build it could make<small>29 of 72 before the new tool</small></div>
             <div class="plot"><div class="bar"></div></div>
             <div class="value">2</div>
           </div>
@@ -80,8 +82,8 @@
       </div>
     </div>
   </div>
-  <div class="source">Test runs: 200 positions from bot games, 3 runs each, GPT-5.6 Luna at low effort, Nov 23; the early
-    run was Nov 21, before the tool. Games: two copies of each player against two Catanatron bots, the same 200 games
+  <div class="source">Decision tasks: 200 positions saved from bot games, 3 runs each, GPT-5.6 Luna at low effort,
+    Nov 23; the early round was Nov 21, before the new tool. Games: two copies of each player against two Catanatron bots, the same 200 games
     each.</div>
 </div>
 <script>

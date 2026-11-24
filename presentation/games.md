@@ -25,7 +25,8 @@ The narration for the 3-minute talk, read in one take with the others:
 
 ## Step 1: The test
 
-Then full games: two copies of each player against two of Catanatron's bots, the same 200 games for every player.
+Then full games. Each player played as a team of two copies of itself, against two bots from Catanatron, the
+open-source Catan simulator our app runs on. Every player got the same 200 boards and dice rolls.
 
 ## Step 2: The baselines
 

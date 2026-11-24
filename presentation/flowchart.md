@@ -17,16 +17,18 @@ f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e3
 
 ## Step 1: You and your teammate
 
-Here's how it works. You play Red, and White is an agent you can talk to.
+Here's how it works. You play Red. White, your teammate, is the agent, and you can chat with it.
 
 ## Step 2: Tools and a shared plan
 
-Before answering, it calls tools that analyze the board, and keeps a plan you share.
+Before it answers, it calls tools that analyze the board, and it keeps a team plan you can both read.
 
 ## Step 3: You confirm, the engine plays
 
-It never moves for you: each suggestion becomes a Confirm card, played only when you confirm it.
+It never moves for you: it shows the moves it suggests with a Confirm button, and they're played only when you press
+it.
 
 ## Step 4: What it sees, and what code checks
 
-Code checks each reply, and White sees only the public board, its own cards, and yours if shared.
+Our code checks every reply before you see it, for things like pointing you to a spot nobody can build on, or saying
+a move was made when it wasn't. And White sees only the public board, its own cards, and yours if you share them.

@@ -25,11 +25,12 @@ The narration for the talk, read in one take with the others:
 
 ## Clip 0-8.2: You ask where to put the robber
 
-In another game, Red rolls a seven, so it has to move the robber. You ask White where to put it, and to set it up.
+In another game, you've rolled a seven, so you have to move the robber: it stops a tile from producing, and lets you
+take a card from a player next to it. You ask White where to put it, and to set it up.
 
 ## Clip 8.2-11.5: White calls its tools
 
-White calls its tools on the threats and the resources,
+White checks who's closest to winning, where the robber would hurt them most, and what you can build,
 
 ## Clip 11.5-12.4: White's answer
 
@@ -40,10 +41,10 @@ either of you.
 
 It marks the tile,
 
-## Clip 15.8-16.9: The Confirm card
+## Clip 15.8-16.9: The proposed move
 
-and offers it as a Confirm card.
+and proposes the move.
 
 ## Clip 16.9-17.95: You confirm
 
-You press it: the robber moves to H, and Red takes a card from Orange.
+You press Confirm: the robber moves to H, and Red takes a card from Orange.
