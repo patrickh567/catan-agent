@@ -1,4 +1,4 @@
-/* The results slides (results-tasks.html, results-games.html, tradeoffs.html): the title across the top, numbered
+/* The results slides (results.html, results-games.html, tradeoffs.html): the title across the top, numbered
    points on the left, and a chart on a card on the right. Builds up in steps (?step=1..4, or all).
 
    The charts follow the dataviz mark specs: bars at most 24px thick, grown from one baseline, with a 4px rounded

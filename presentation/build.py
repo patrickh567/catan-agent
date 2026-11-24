@@ -6,10 +6,11 @@ narration voiced by OpenAI text-to-speech; all of it joined by ffmpeg into prese
   python presentation/build.py --slides safety  # only that slide's images
 
 The talk is SLIDES, in order. Each slide is slides/<name>.html, narrated by <name>.md: the text under each
-"## Step N" heading is one step, shown as slides/<name>.html?step=N (steps 1 to N, the earlier ones faded) while
-it is read. A voiced clip is kept under a hash of its text, voice and model, so an unchanged step isn't voiced (or
-paid for) again. Generated files go to presentation/out/: <name>-step<N>.png for each step, <name>.png for the
-finished slide, and the clips.
+"## Step N" heading is one step, shown as slides/<name>.html?step=N (its steps 1 to N, the earlier ones faded)
+while it is read, and "## Step all" shows the finished slide. A section ends at the next "##" heading, so a
+narration file can hold notes that aren't read. A voiced clip is kept under a hash of its text, voice and model,
+so an unchanged step isn't voiced (or paid for) again. Generated files go to presentation/out/: <name>-step<N>.png
+for each step narrated, <name>.png for the finished slide, and the clips.
 """
 
 from __future__ import annotations
@@ -30,8 +31,8 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
-SLIDES = ("title", "overview", "problem", "why-agent", "flowchart", "demo", "results-tasks", "results-games", "safety",
-          "safety-demo", "tradeoffs")
+SLIDES = ("title", "problem", "why-agent", "flowchart", "demo", "results", "safety", "tradeoffs")  # about 3 minutes
+# Also in slides/, out of the talk for time: overview (how Catan works), results-games, safety-demo.
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
 VOICE = "coral"
@@ -43,10 +44,12 @@ FIRST_LEAD, LEAD, STEP_GAP, LINGER = 0.5, 0.3, 0.2, 1.0  # seconds of silence: b
 LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"  # the usual loudness for online video: -16 LUFS
 
 
-def steps(name: str) -> list[tuple[str, str]]:
-    """Each step's title and narration, as one paragraph, from <name>.md's "## Step N" sections."""
-    parts = re.split(r"^## (Step \d+.*)$", (HERE / f"{name}.md").read_text(encoding="utf-8"), flags=re.M)[1:]
-    found = [(title, " ".join(text.split())) for title, text in zip(parts[::2], parts[1::2])]
+def steps(name: str) -> list[tuple[str, str, str]]:
+    """Each narrated step of <name>.md, in order: (the slide step it shows, N or "all"; its title; its narration as
+    one paragraph). A section runs to the next "##" heading; only "## Step N" and "## Step all" ones are read."""
+    parts = re.split(r"^## (.*)$", (HERE / f"{name}.md").read_text(encoding="utf-8"), flags=re.M)[1:]
+    found = [(m[1], title, " ".join(text.split())) for title, text in zip(parts[::2], parts[1::2])
+             if (m := re.match(r"Step (\d+|all)\b", title))]
     if not found:
         sys.exit(f"{name}.md has no '## Step' sections to narrate.")
     return found
@@ -84,8 +87,8 @@ def screenshot(chrome: str, name: str, query: str, image: Path) -> Path:
 def render(chrome: str, name: str) -> list[Path]:
     """A slide's images, one per narration step, and the finished slide. Returns the steps' images."""
     images, total = [], 0
-    for n, (title, text) in enumerate(steps(name), start=1):
-        images.append(screenshot(chrome, name, f"?step={n}", OUT / f"{name}-step{n}.png"))
+    for shown, title, text in steps(name):
+        images.append(screenshot(chrome, name, f"?step={shown}", OUT / f"{name}-step{shown}.png"))
         words = len(text.split())
         total += words
         print(f"  {title}: {words} words, about {words * 60 / WORDS_PER_MINUTE:.0f} s")
@@ -94,10 +97,11 @@ def render(chrome: str, name: str) -> list[Path]:
     return images
 
 
-def voice(name: str, n: int, text: str) -> Path:
-    """Step n's narration as speech, voiced only if its text, voice or model changed."""
+def voice(name: str, shown: str, text: str) -> Path:
+    """The narration of the step that shows slide step `shown`, as speech, voiced only if its text, voice or model
+    changed."""
     key = hashlib.sha256(json.dumps([TTS_MODEL, VOICE, STYLE, text]).encode()).hexdigest()[:12]
-    clip = OUT / f"{name}-step{n}-{key}.mp3"
+    clip = OUT / f"{name}-step{shown}-{key}.mp3"
     if not clip.exists():
         from dotenv import load_dotenv
         from openai import OpenAI
@@ -105,7 +109,7 @@ def voice(name: str, n: int, text: str) -> Path:
         with OpenAI().audio.speech.with_streaming_response.create(
                 model=TTS_MODEL, voice=VOICE, input=text, instructions=STYLE, response_format="mp3") as response:
             response.stream_to_file(clip)
-        print(f"{name} step {n}: voiced {len(text.split())} words")
+        print(f"{name} step {shown}: voiced {len(text.split())} words")
     return clip
 
 
@@ -173,9 +177,9 @@ def main() -> None:
         return
     steps_in_order = []
     for name in SLIDES:
-        texts = [text for _, text in steps(name)]
-        for n, (image, text) in enumerate(zip(images[name], texts), start=1):
-            steps_in_order.append((image, voice(name, n, text), n == len(texts)))
+        narrated = steps(name)
+        for i, (image, (shown, _, text)) in enumerate(zip(images[name], narrated), start=1):
+            steps_in_order.append((image, voice(name, shown, text), i == len(narrated)))
     used = {clip for _, clip, _ in steps_in_order}
     for stale in OUT.glob("*.mp3"):  # clips of steps whose text changed, or that are gone
         if stale not in used:

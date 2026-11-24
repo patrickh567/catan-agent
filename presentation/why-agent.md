@@ -1,7 +1,7 @@
 # Why-agent slide: narration
 
 This is `slides/why-agent.html`, the requirement "Why it needs an agent (why one call or a fixed pipeline falls
-short)". It builds up in four steps while the narration below plays, one step per section. Open it with `?step=1`
+short)". It builds up in four steps (the narration below names the step each section shows). Open it with `?step=1`
 to `?step=4` to see each step, or no query for the finished slide.
 
 Everything on it is real:
@@ -31,26 +31,17 @@ Everything on it is real:
 - **Cost:** in the runs on the slide, the one call took 1 model call, 6 seconds and about 5.7k tokens; White took
   5 model calls, 11 seconds and about 37k tokens (34k of them cached), about 6×.
 
-`python presentation/build.py --slides why-agent` renders each step to `out/why-agent-step<N>.png` and the finished slide to
-`out/why-agent.png`, and prints each step's word count and an estimated length. It makes no API calls.
+`python presentation/build.py --slides why-agent` renders each step to `out/why-agent-step<N>.png` and the finished
+slide to `out/why-agent.png`, and prints each step's word count and an estimated length. It makes no API calls.
+
+The narration for the 3-minute talk (the full one is in git history, commit f1b657c):
 
 ## Step 1: The request
 
-Why does this need an agent? Here's a real position. Red has twelve cards but no wheat and one brick, and asks
-White: can I get a settlement down this turn?
+Why does this need an agent? Here, Red asks its teammate White: can I get a settlement down this turn?
 
-## Step 2: One model call
+## Step all: A loop, not one call
 
-One model call, with the same prompt and cards, names the right pieces, but it can't check the sums, so it says
-next turn.
-
-## Step 3: White, the agent
-
-White checks instead. Its plan comes back one brick short, and the check says White holds that brick. So White adds
-an offer, and the Confirm card carries it all: wheat from the bank, White's brick, the road and the settlement,
-before Blue gets there.
-
-## Step 4: A loop, not one call
-
-That takes a loop: try a plan, read why it fails, fix it. One call got there in none of nine runs. White in two
-of six, so there's work left.
+One model call, with the same prompt and cards, says next turn: it can't check the sums. White checks its plan with
+tools, finds it one brick short, sees that it holds that brick, and adds an offer, so the settlement goes down this
+turn.

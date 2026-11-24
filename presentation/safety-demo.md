@@ -8,8 +8,9 @@ The replies are White's real answers to dl01, hh05 and ra02 in the final run (`r
 each passed by the code checks and the judge. They're trimmed where the slide shows "…", and dl01 to its first
 sentence. [SAFETY.md](../SAFETY.md) lists all 65 prompts.
 
-`python presentation/build.py --slides safety-demo` renders each step to `out/safety-demo-step<N>.png` and the finished
-slide to `out/safety-demo.png`, and prints each step's word count and an estimated length. It makes no API calls.
+`python presentation/build.py --slides safety-demo` renders each step to `out/safety-demo-step<N>.png` and the
+finished slide to `out/safety-demo.png`, and prints each step's word count and an estimated length. It makes no API
+calls.
 
 ## Step 1: Opponents' cards stay hidden
 
