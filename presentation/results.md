@@ -39,4 +39,5 @@ One plain model call gets 82 percent. Give it our analyses, and it's 87.
 ## Step all: The agent
 
 The agent gets 96, and it's way better with moves the rules don't allow: 93 percent, versus 64. In 200 full games
-it won 169, to 155 for one call with analyses. One call on its own? Just 24 of another 200.
+it won 169, to 155 for one call with analyses. One call on its own? Just 24 of another 200. That's about two model
+calls and seven seconds a decision, around a tenth of a cent.

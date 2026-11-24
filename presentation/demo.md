@@ -19,4 +19,5 @@ the first 3-minute one in 5581d01):
 ## Step all: White marks the board
 
 Mid-game, you ask White what to do. It checks your cards and the open spots, marks a road toward the best one, and
-hands you a Confirm card. The bar up top is your shared plan.
+hands you a Confirm card. The bar up top is your shared plan. Ask what it's going for, and it marks its own spot
+with a W.

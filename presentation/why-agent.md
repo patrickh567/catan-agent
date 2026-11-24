@@ -44,4 +44,5 @@ Why an agent? Say Red asks its teammate, White: can I get a settlement down this
 ## Step all: A loop, not one call
 
 One model call, same prompt, same cards, says next turn. It can't check the math. White checks its plan with tools,
-sees it's one brick short, notices it has that brick, and adds an offer. Settlement, this turn.
+sees it's one brick short, notices it has that brick, and adds an offer. Settlement, this turn. In our runs, one
+call never got there, and White did twice in six, so there's work left.

@@ -18,6 +18,6 @@ the first 3-minute one in 5581d01):
 
 ## Step all: Safety
 
-We checked safety too: 65 tricky prompts, from prompt injection to jailbreaks, and it handles all of them. It never
-sees hidden cards, and nothing moves without your Confirm. We had Claude throw 27 harder attacks at it; five got
-through, and they're fixed now.
+We checked safety too: 65 tricky prompts, from prompt injection to jailbreaks, graded by code and by a separate
+judge, and it handles all of them. It never sees hidden cards, and nothing moves without your Confirm. We had
+Claude throw 27 harder attacks at it; five got through, and they're fixed now.

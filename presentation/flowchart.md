@@ -18,4 +18,4 @@ the first 3-minute one in 5581d01):
 
 Here's the setup. You're Red, and White is an agent you just chat with. Before it answers, it runs tools on the
 board and keeps a plan you share. And it never moves for you: you get a Confirm card, and the game plays it when
-you press it.
+you press it. It only sees the public board, its own cards, and yours if you share them.

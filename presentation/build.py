@@ -48,8 +48,9 @@ SPEECH_LIMIT = 4096  # characters the speech API reads in one request
 ALIGN_MODEL = "whisper-1"  # transcribes the take with the time of each word
 BOARD_TASK = "D34"  # the decision task whose board the title slide shows: White asks Red to steal from Orange
 LEAD, TAIL = 0.6, 1.2  # seconds of silence before the narration and after it
-PACE = 0.9  # the take's speed in the video, its pitch kept (ffmpeg's atempo): the voice reads at about 160 words a
-# minute and doesn't reliably slow down when told to, or with the API's speed setting; 0.9 makes it about 143
+PACE = 0.88  # the take's speed in the video, its pitch kept (ffmpeg's atempo): the voice reads at 160-167 words a
+# minute and doesn't reliably slow down when told to, or with the API's speed setting. 0.88 makes it about 147, and
+# the talk just under 3 minutes
 LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"  # the usual loudness for online video: -16 LUFS
 
 
