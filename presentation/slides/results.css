@@ -75,13 +75,13 @@
 
 /* The table of tasks passed, all and by kind (tasks.html): players down, kinds across, the agent's row emphasized with
    a tint and an accent marker while its numbers stay in ink. */
-.card.wide { flex-basis: 1010px; }
+.card.wide { flex-basis: 1060px; }
 .kinds { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .kinds th, .kinds td { padding: 16px 12px; border-top: 1px solid var(--rule); text-align: right; }
 .kinds thead th { border-top: none; padding-top: 0; vertical-align: bottom; font-size: 22px; font-weight: 900;
                   color: var(--ink); white-space: nowrap; }
 .kinds small { display: block; margin-top: 2px; font-size: 19px; font-weight: 400; color: var(--muted); }
-.kinds tbody th { width: 290px; text-align: left; font-size: 25px; font-weight: 700; line-height: 1.2; }
+.kinds tbody th { width: 250px; text-align: left; font-size: 25px; font-weight: 700; line-height: 1.2; }
 .kinds td { font-size: 32px; font-weight: 700; color: var(--ink); }
 .kinds tr.agent th, .kinds tr.agent td { background: rgba(198, 40, 40, 0.07); font-weight: 900; }
 .kinds tr.agent th { box-shadow: inset 6px 0 0 var(--accent); padding-left: 20px; }
@@ -92,3 +92,11 @@
 .results .points.compact span { font-size: 27px; }
 .card.wide .kinds .all { border-left: 2px solid var(--rule); font-weight: 900; }
 .kinds td.all { font-size: 34px; }
+
+/* The decision-tasks table names its metric: pass^1 (all and by kind) and pass^3 (all 3 runs right). */
+.card .title.metric { text-transform: none; letter-spacing: 0; font-size: 23px; font-weight: 400; line-height: 1.35; }
+.card .title.metric b { font-weight: 900; color: var(--ink); }
+.card.wide .kinds .all3 { border-right: 2px solid var(--rule); font-weight: 900; color: var(--muted); }
+.card.wide .kinds th, .card.wide .kinds td { padding-left: 9px; padding-right: 9px; }
+.card.wide .kinds td { font-size: 30px; }
+.card.wide .kinds td.all { font-size: 32px; }

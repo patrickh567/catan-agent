@@ -9,8 +9,7 @@ Where the numbers come from: the decision tasks of `eval/tasks.jsonl` (README, "
 code (commit aefd8c7) on Nov 23 with `PYTHONHASHSEED=0` and `python -m eval.decisions run --player baseline` (and
 `baseline_analyses`, `agent`, and `agent --prompt-analyses off`), 3 runs of each task, GPT-5.6 Luna at low effort,
 the judge GPT-5.6 Terra. Results in `results/decisions/20261123-154039_baseline.jsonl`, `-154042_baseline_analyses`,
-`-154045_agent` and `-154048_agent` (agent + only tool calls). Each number is pass^1, the share of runs
-passed, over the tasks of that kind.
+`-154045_agent` and `-154048_agent` (agent + only tool calls). The table's metric: pass^1, the share of runs passed (all tasks, and by kind), and pass^3, the share of tasks with all 3 runs right (all tasks).
 - **The players** (README): the baseline makes one model call per decision, with the game state only; baseline +
   analysis in prompt (`baseline_analyses`) makes the same call after every analysis that needs no input has run,
   with the results in its prompt; the agent loops up to 4 calls, with those analyses in its prompt and tools that
@@ -36,7 +35,7 @@ The narration for the 3-minute talk, read in one take with the others:
 ## Step 1: The test
 
 So, does it decide better? We tested four players on the same model, on 200 decisions from real games, three runs
-each.
+each, and counted the share of runs that pass.
 
 ## Step 2: Two baselines
 
@@ -46,5 +45,5 @@ analysis in prompt gets 87.
 ## Step all: Two agents
 
 The agents loop instead, checking a plan with tool calls before committing. Agent plus only tool calls gets 94
-percent; agent plus analysis in prompt and tool calls, 96. It leads most on requests the rules forbid: 93 percent,
-against 64. And every player saw the unanswerable questions can't be answered.
+percent; agent plus analysis in prompt and tool calls, 96, with all three runs right on 92 percent of tasks. It
+leads most on requests the rules forbid: 93 percent, against 64.

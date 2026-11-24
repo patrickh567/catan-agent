@@ -34,4 +34,4 @@ The baseline won only 24 of 200; baseline plus analysis in prompt won 142 of the
 ## Step all: The agent
 
 On another 200, agent plus analysis in prompt and tool calls won 169, against 155 for baseline plus analysis in
-prompt, and it almost never fell back to a default move.
+prompt.
