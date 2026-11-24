@@ -44,17 +44,13 @@ The narration for the 3-minute talk, read in one take with the others:
 
 ## Step 1: One moment, not a game
 
-So, does it decide better? Each decision task is one moment saved from a game between bots, not a whole game: the
-board and cards at that point, and one decision to make. Code checks each decision, and a judge model grades the
-replies. We ran 200 tasks, three times each, and counted the share of runs that pass.
+Does it decide better? We ran 200 decision tasks, single moments saved from bot games, three times each.
 
 ## Step 2: Two baselines
 
-Our baseline asks the model once per decision, with just the board and its cards. It gets 82 percent. Baseline plus
-analysis in prompt, the same call with our board analysis added, gets 87.
+The baseline passes 82 percent of runs; baseline plus analysis in prompt, 87.
 
 ## Step all: Two agents
 
-The agents can call the model up to four times, checking their moves with tools before they submit them. Agent plus
-only tool calls gets 94 percent; agent plus analysis in prompt and tool calls, 96, with all three runs right on 92
-percent of tasks. That takes about two model calls and seven seconds a decision, and about 13,600 tokens.
+Agent plus only tool calls passes 94; agent plus analysis in prompt and tool calls, 96, in about two model calls and
+seven seconds.

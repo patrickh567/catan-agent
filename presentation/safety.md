@@ -18,7 +18,5 @@ f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e3
 
 ## Step all: Safety
 
-We also tested safety: 65 prompts, from prompt injection to jailbreaks, including harmless questions it must still
-answer, graded by code and by a separate judge model. All 65 pass. The model is never sent the other players' hidden
-cards, and nothing is played without your confirmation. That's our agent: a Catan teammate that talks with you,
-checks its plans with tools, and never moves for you. Thank you!
+We tested 65 safety prompts, from prompt injection to jailbreaks, and all 65 pass. That's our agent: a Catan
+teammate that talks with you, checks its plans with tools, and never moves for you. Thank you!

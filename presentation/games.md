@@ -25,12 +25,11 @@ The narration for the 3-minute talk, read in one take with the others:
 
 ## Step 1: The test
 
-Then full games. Each player played as a team of two copies of itself, against two bots from Catanatron, the
-open-source Catan simulator our app runs on. Every player got the same 200 boards and dice rolls.
+In 200 full games, each player teamed with a copy of itself against two bots.
 
 ## Step 2: The baselines
 
-The baseline won 20 of them; baseline plus analysis in prompt, 155.
+The baseline won 20; baseline plus analysis in prompt, 155.
 
 ## Step all: The agents
 
