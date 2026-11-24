@@ -1,0 +1,21 @@
+{
+  "scene": "play-robber",
+  "seed": 20,
+  "from_turn": 26,
+  "message": "Where should I put the robber? Set it up for me.",
+  "offline": false,
+  "answer": "White \u00b7 your partner\nturn 27\n\nPut it on H and steal from Orange. H blocks their city\u2019s brick production (6 pips) and doesn\u2019t block either of us; you have no affordable build afterward, so the proposal ends the turn.\n\nMarked on the board\nthreats, resources, show_on_board, propose_moves \u00b7 8.08s \u00b7 19,468 in / 419 out tokens",
+  "moments": {
+    "start": 0.0,
+    "clicked_box": 2.47,
+    "typing": 3.24,
+    "typed": 7.47,
+    "sent": 7.93,
+    "answered": 11.48,
+    "at_mark": 13.5,
+    "at_confirm": 16.69,
+    "clicked": 17.09,
+    "played": 17.81,
+    "end": 19.82
+  }
+}

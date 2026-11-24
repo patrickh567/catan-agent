@@ -13,7 +13,7 @@ settlement.
 `python presentation/build.py --slides demo` renders each step to `out/demo-step<N>.png` and the finished slide to
 `out/demo.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
-Out of the talk now: the recording of the app in use (`recording.md`) shows the same moment in the real app.
+Out of the talk now: the recordings of the app in use (`play-road.md` first) show it in the real app.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
 f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):

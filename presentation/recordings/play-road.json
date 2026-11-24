@@ -1,0 +1,22 @@
+{
+  "scene": "play-road",
+  "seed": 9,
+  "from_turn": 40,
+  "message": "What gets me the most points this turn? Set it up for me.",
+  "offline": false,
+  "answer": "White \u00b7 your partner turn 43 Road 0-1 takes Longest Road immediately, giving you +2 VP and bringing you to 4. I proposed it and marked spots 0/1; settlement cannot follow because the road consumes your only wood. Marked on the board resources, expansion, threats, actions, show_on_board, propose_moves \u00b7 8.63s \u00b7 35,687 in / 359 out tokens",
+  "moments": {
+    "start": 0,
+    "clicked_box": 2.03,
+    "typing": 3.27,
+    "typed": 9.0,
+    "sent": 9.33,
+    "answered": 12.23,
+    "at_mark": 14.5,
+    "at_confirm": 17.75,
+    "clicked": 18.05,
+    "played": 18.67,
+    "end": 20.77
+  },
+  "moments_from": "the video's frames: this take was recorded before record_demo.py wrote these files"
+}

@@ -6,11 +6,12 @@ narration voiced by OpenAI text-to-speech in one take; all of it joined by ffmpe
   python presentation/build.py --slides safety  # only that slide's images
   python presentation/build.py --pdf            # only presentation/presentation.pdf (no API calls)
 
-The talk is SLIDES, in order. Each slide is slides/<name>.html, narrated by <name>.md: the text under each
-"## Step N" heading is one step, shown as slides/<name>.html?step=N (its steps 1 to N, the earlier ones faded)
-while it is read, and "## Step all" shows the finished slide. Under a "## Clip A-B" heading, the step shows
-RECORDING (the app in use, made by record_demo.py) from A to B seconds instead, at its own pace, then holds its last
-frame until the next step; when the words are shorter than the stretch, it plays faster to fit. A section ends at
+The talk is SLIDES, in order. Each slide is slides/<name>.html, narrated by <name>.md: the text under each "## Step
+N" heading is one step, shown as slides/<name>.html?step=N (its steps 1 to N, the earlier ones faded) while it is
+read, and "## Step all" shows the finished slide. Under a "## Clip A-B" heading, the step shows the slide's
+recording of the app in use, recordings/<name>.mp4 (made by record_demo.py), from A to B seconds instead, at its own
+pace, then holds its last frame until the next step; when the words are shorter than the stretch, it plays faster to
+fit. Such a slide's page, slides/<name>.html, is for the PDF: a still of the recording (STILLS). A section ends at
 the next "##" heading, so a narration file can hold notes that aren't read.
 
 The steps are read as one script, a paragraph each, so the voice stays one take. A transcription of the take, with
@@ -42,11 +43,13 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
 PDF = HERE / "presentation.pdf"
-SLIDES = ("title", "problem", "flowchart", "recording", "tasks", "games", "safety")  # 3 minutes
+SLIDES = ("title", "problem", "flowchart", "play-road", "play-robber", "prompt-injection", "tasks", "games",
+          "safety")
 # Also in slides/, out of the talk: overview (how Catan works), why-agent (one model call against the agent's loop),
 # demo (the board with White's marks beside a mock of the chat), safety-demo, tradeoffs (limits).
-RECORDING = HERE / "demo-recording.mp4"  # the app in use, played by "## Clip" steps
-STILL = 16.0  # seconds into RECORDING for its page in the PDF (slides/recording.html): White's answer and its mark
+RECORDINGS = HERE / "recordings"  # the app in use (record_demo.py): a slide's "## Clip" steps play <name>.mp4
+# Seconds into each recording for its page in the PDF (slides/<name>.html, showing out/<name>-still.jpg).
+STILLS = {"play-road": 16.0, "play-robber": 14.5, "prompt-injection": 21.0}
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
 VOICE = "ash"
@@ -67,8 +70,8 @@ LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"  # the usual loudness for online vide
 
 
 def steps(name: str) -> list[tuple[str | tuple[float, float], str, str]]:
-    """Each narrated step of <name>.md, in order: (what it shows: the slide's step, N or "all", or a stretch of
-    RECORDING, (from, to) in seconds; its title; its narration as one paragraph). A section runs to the next "##"
+    """Each narrated step of <name>.md, in order: (what it shows: the slide's step, N or "all", or a stretch of its
+    recording, (from, to) in seconds; its title; its narration as one paragraph). A section runs to the next "##"
     heading; only "## Step N", "## Step all" and "## Clip A-B" ones are read."""
     parts = re.split(r"^## (.*)$", (HERE / f"{name}.md").read_text(encoding="utf-8"), flags=re.M)[1:]
     found = []
@@ -111,21 +114,22 @@ def screenshot(chrome: str, name: str, query: str, image: Path) -> Path:
     return image
 
 
-def still() -> None:
-    """RECORDING at STILL seconds, for its page in the PDF (slides/recording.html)."""
-    subprocess.run([program("ffmpeg", "/snap/bin/ffmpeg"), "-y", "-loglevel", "error", "-ss", f"{STILL}", "-i",
-                    str(RECORDING), "-frames:v", "1", "-q:v", "2", str(OUT / "recording-still.jpg")], check=True)
+def still(name: str) -> None:
+    """The slide's recording at its STILLS seconds, for its page in the PDF (slides/<name>.html)."""
+    subprocess.run([program("ffmpeg", "/snap/bin/ffmpeg"), "-y", "-loglevel", "error", "-ss", f"{STILLS[name]}",
+                    "-i", str(RECORDINGS / f"{name}.mp4"), "-frames:v", "1", "-q:v", "2",
+                    str(OUT / f"{name}-still.jpg")], check=True)
 
 
-def render(chrome: str, name: str) -> list[Path | tuple[float, float]]:
-    """A slide's pictures, one per narration step (an image of the slide's step, or a stretch of RECORDING), and an
-    image of the finished slide. Returns the steps' pictures."""
+def render(chrome: str, name: str) -> list[Path | tuple[Path, float, float]]:
+    """A slide's pictures, one per narration step (an image of the slide's step, or a stretch of its recording: the
+    file, from and to in seconds), and an image of the finished slide. Returns the steps' pictures."""
     shown_by, total = [], 0
     for shown, title, text in steps(name):
         words = len(text.split())
         total += words
         if isinstance(shown, tuple):
-            shown_by.append(shown)
+            shown_by.append((RECORDINGS / f"{name}.mp4", *shown))
             over = f", over {shown[1] - shown[0]:.1f} s of the recording"
         else:
             shown_by.append(screenshot(chrome, name, f"?step={shown}", OUT / f"{name}-step{shown}.png"))
@@ -253,12 +257,12 @@ def pace(audio: Path) -> float:
     return min(max(wanted, slowest), fastest)
 
 
-def join(pictures: list[Path | tuple[float, float]], audio: Path, starts: list[float], slides: int,
+def join(pictures: list[Path | tuple[Path, float, float]], audio: Path, starts: list[float], slides: int,
          speed: float) -> None:
     """One video: the take as one track at `speed`, after LEAD seconds of silence and before TAIL, and each step's
-    picture from where its words begin: an image, or a stretch of RECORDING, (from, to) in seconds, played at its
-    own pace and then held on its last frame (or sped up to fit, when its words are shorter). `starts`: each step's
-    start after the first, in seconds into the take."""
+    picture from where its words begin: an image, or a stretch of a recording (the file, from and to in seconds),
+    played at its own pace and then held on its last frame (or sped up to fit, when its words are shorter).
+    `starts`: each step's start after the first, in seconds into the take."""
     total = LEAD + seconds(audio) / speed + TAIL
     cuts = [0.0, *(LEAD + start / speed for start in starts), total]
     count = len(pictures)
@@ -266,12 +270,12 @@ def join(pictures: list[Path | tuple[float, float]], audio: Path, starts: list[f
     for i, (picture, begin, end) in enumerate(zip(pictures, cuts, cuts[1:])):
         slot = end - begin
         if isinstance(picture, tuple):
-            (start, stop), length = picture, picture[1] - picture[0]
+            (video, start, stop), length = picture, picture[2] - picture[1]
             faster = max(1.0, length / slot)
             if faster > 1.0:
-                print(f"  the recording's {start:g}-{stop:g} s plays at {faster:.2f}x to fit its words")
+                print(f"  {video.stem}'s {start:g}-{stop:g} s plays at {faster:.2f}x to fit its words")
             hold = slot - length / faster + 0.5  # a little extra, trimmed off: the slot is exact
-            args += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(RECORDING)]
+            args += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(video)]
             parts.append(f"[{i}:v]setpts=(PTS-STARTPTS)/{faster:.4f},fps=30,tpad=stop_mode=clone:"
                          f"stop_duration={hold:.3f},trim=duration={slot:.3f},setpts=PTS-STARTPTS,"
                          f"format=yuv420p,setsar=1[v{i}]")
@@ -304,8 +308,9 @@ def main() -> None:
     OUT.mkdir(exist_ok=True)
     if "title" in names:
         draw_board()
-    if "recording" in names:
-        still()
+    for name in names:
+        if name in STILLS:
+            still(name)
     chrome = browser()
     if args.pdf:
         print_pdf(chrome)

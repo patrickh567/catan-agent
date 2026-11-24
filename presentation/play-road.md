@@ -1,13 +1,15 @@
 # The app in use: narration
 
-This is the recording of the app in use, `demo-recording.mp4`, played full screen right after the flowchart. Each
+The first of three recordings of the app in use, right after the flowchart: `recordings/play-road.mp4`, played
+full screen; [play-robber.md](play-robber.md) and [prompt-injection.md](prompt-injection.md) follow. Each
 "## Clip A-B" section below plays the recording from A to B seconds while it is read, at the recording's own pace;
 when the words run longer, the stretch's last frame holds until the next section, and when they run shorter, the
 stretch plays faster to fit (build.py prints by how much). The gap between 14.6 and 16.8 s is cut: the pointer rests
-beside White's mark there. In the PDF, the recording is one page, `slides/recording.html`: the recording at
-build.py's STILL seconds.
+beside White's mark there. In the PDF, the recording is one page, `slides/play-road.html`: the recording at
+build.py's STILLS seconds.
 
-`python presentation/record_demo.py` makes the recording (a few cents a take; `--offline` tries it for free). It
+`python presentation/record_demo.py play-road` makes the recording (a few cents a take; `--offline` tries it for
+free), and `recordings/play-road.json` has the take's moments, found from the video's frames for this take. It
 starts the app mid-game (`play --teams --seed 9 --from-turn 40`, with check-ins off, so you speak first) and uses it
 like a person in headless Chrome. The moments the sections are cut at, in this take: the pointer reaches the chat
 box at 2.0 s; typing 3.3-9.0 s; Enter at 9.3 s; White thinking 9.3-12.2 s (its 9 s, sped up), the tool names
