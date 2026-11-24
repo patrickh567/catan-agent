@@ -19,6 +19,10 @@ html, body {
   font-family: "Lato", "DejaVu Sans", sans-serif;
 }
 
+/* Printing (build.py's PDF): a page the slide's size, with no margin, and the backgrounds kept. */
+@page { size: 1920px 1080px; margin: 0; }
+html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
 .slide {
   box-sizing: border-box;
   width: 1920px;

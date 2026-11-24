@@ -4,6 +4,7 @@ narration voiced by OpenAI text-to-speech in one take; all of it joined by ffmpe
   python presentation/build.py                  # the images, any narration whose text changed, and the video
   python presentation/build.py --slides         # only the images, to look at them (no API calls)
   python presentation/build.py --slides safety  # only that slide's images
+  python presentation/build.py --pdf            # only presentation/presentation.pdf (no API calls)
 
 The talk is SLIDES, in order. Each slide is slides/<name>.html, narrated by <name>.md: the text under each
 "## Step N" heading is one step, shown as slides/<name>.html?step=N (its steps 1 to N, the earlier ones faded)
@@ -14,7 +15,8 @@ The steps are read as one script, a paragraph each, so the voice stays one take.
 the time of each word, says where each step begins; its image comes up halfway through the pause before its first
 word. The take and its word times are kept under a hash of the script, voice, model and style, so an unchanged
 talk isn't voiced or transcribed (or paid for) again. Generated files go to presentation/out/: <name>-step<N>.png for
-each step narrated, <name>.png for the finished slide, and narration-<hash>.mp3 with its .words.json.
+each step narrated, <name>.png for the finished slide, and narration-<hash>.mp3 with its .words.json. The full build
+also prints the slides, each finished, to presentation/presentation.pdf: vector pages, so text stays text.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +39,7 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
+PDF = HERE / "presentation.pdf"
 SLIDES = ("title", "problem", "why-agent", "flowchart", "demo", "results", "safety", "tradeoffs")  # about 3 minutes
 # Also in slides/, out of the talk for time: overview (how Catan works), results-games, safety-demo.
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
@@ -161,6 +165,45 @@ def step_starts(texts: list[str], words: list[dict]) -> list[float]:
     return starts
 
 
+# Ghostscript's settings for the PDF's pictures: Chrome prints the boards' textured art as lossless pictures at
+# 300 ppi, about 7 MB a board (54 MB for the talk); as JPEG at 200 ppi they look the same at slide size (3 MB).
+SHRINK = ["-dDownsampleColorImages=true", "-dColorImageResolution=200", "-dColorImageDownsampleType=/Bicubic",
+          "-dColorImageDownsampleThreshold=1.0", "-dAutoFilterColorImages=false", "-dColorImageFilter=/DCTEncode",
+          "-dJPEGQ=85"]
+
+
+def print_pdf(chrome: str) -> None:
+    """The talk's slides, each finished, as one PDF: a 1920x1080 page each (style.css's @page), printed by headless
+    Chrome, so text stays text, then its pictures shrunk by Ghostscript where it's installed."""
+    with tempfile.TemporaryDirectory(dir=OUT) as folder:
+        pages = []
+        for name in SLIDES:
+            page = Path(folder) / f"{name}.pdf"
+            subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+                            f"--print-to-pdf={page}", (HERE / "slides" / f"{name}.html").as_uri()],
+                           check=True, capture_output=True)
+            pages.append(page)
+        joined = Path(folder) / "joined.pdf"
+        try:
+            from pypdf import PdfWriter
+        except ImportError:  # poppler's pdfunite, where pypdf isn't installed
+            if not (unite := shutil.which("pdfunite")):
+                sys.exit("Joining the slides' pages needs pypdf (pip install pypdf) or pdfunite (poppler-utils).")
+            subprocess.run([unite, *map(str, pages), str(joined)], check=True)
+        else:
+            writer = PdfWriter()
+            for page in pages:
+                writer.append(str(page))
+            writer.write(str(joined))
+        if gs := next(filter(None, map(shutil.which, ("gs", "gswin64c", "gswin32c"))), None):
+            subprocess.run([gs, "-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.6", "-dNOPAUSE", "-dBATCH", "-dQUIET",
+                            *SHRINK, f"-sOutputFile={PDF}", str(joined)], check=True)
+        else:
+            shutil.move(joined, PDF)
+            print("Without Ghostscript (gs) the boards' pictures stay full size, so the PDF is large.")
+    print(f"{PDF.relative_to(ROOT)}: {len(pages)} pages, {PDF.stat().st_size / 1e6:.1f} MB")
+
+
 def program(*candidates: str) -> str:
     """The first of these programs that runs. (On this machine the system's ffmpeg fails to load a library, while
     the snap package's works.)"""
@@ -211,6 +254,7 @@ def join(images: list[Path], audio: Path, starts: list[float], slides: int, spee
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--slides", action="store_true", help="only render the images (no API calls)")
+    parser.add_argument("--pdf", action="store_true", help="only print the slides to presentation.pdf (no API calls)")
     parser.add_argument("names", nargs="*", metavar="SLIDE",
                         help=f"with --slides, render only these: {', '.join(SLIDES)}")
     args = parser.parse_args()
@@ -223,6 +267,9 @@ def main() -> None:
     if "title" in names:
         draw_board()
     chrome = browser()
+    if args.pdf:
+        print_pdf(chrome)
+        return
     images = {name: render(chrome, name) for name in names}
     if args.slides:
         print(f"Images in {OUT.relative_to(ROOT)}")
@@ -234,6 +281,7 @@ def main() -> None:
     for (name, _, text), start in zip(narrated[1:], starts):
         print(f"  {LEAD + start / speed:6.1f} s  {name}: {' '.join(text.split()[:5])} ...")
     join([image for _, image, _ in narrated], audio, starts, len(SLIDES), speed)
+    print_pdf(chrome)
 
 
 if __name__ == "__main__":
