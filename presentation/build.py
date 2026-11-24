@@ -51,7 +51,7 @@ PDF = HERE / "presentation.pdf"
 SLIDES = ("title", "problem", "why-not-baseline", "pain-points", "flowchart", "play-road", "play-robber",
           "prompt-injection", "tasks", "games", "safety")
 # In the PDF only, after SLIDES: slides/<name>.html with notes in <name>.md, not narrated, so not in the video.
-APPENDIX = ("failures",)
+APPENDIX = ("failures", "tools")
 # Also in slides/, out of the talk: overview (how Catan works), why-agent (one model call against the agent's loop),
 # demo (the board with White's marks beside a mock of the chat), safety-demo, tradeoffs (limits).
 RECORDINGS = HERE / "recordings"  # the app in use (record_demo.py): a slide's "## Clip" steps play <name>.mp4

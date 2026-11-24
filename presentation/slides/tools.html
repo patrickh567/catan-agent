@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The agent's analysis tools</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="tools.css">
+</head>
+<body>
+<!-- In the PDF only, after the talk's slides (build.py's APPENDIX): the nine tools that work things out for the agent,
+     named as on the flowchart slide, with what each gives it and where it's used. tools.md says where each line comes
+     from. -->
+<div class="tools-page">
+  <div class="rule"></div>
+  <div class="kicker">Appendix</div>
+  <h2>The agent's analysis tools</h2>
+  <p class="lead">Nine tools work things out for the agent. None of them changes the game.
+    <span class="chip prompt">in its prompt</span> means the agent with analysis in its prompt gets that result at
+    every decision without asking; the agent with only tool calls has to call all nine itself.</p>
+
+  <table>
+    <thead>
+      <tr><th>Tool</th><th>What it tells the agent</th><th>On its own turn</th><th>In the chat with you</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>What you can build</strong><code>analyze_resources</code></td>
+        <td>Its cards and what it expects to collect, what each build still needs, its bank trade rates, the risk on
+          a 7, and the robber; after rolling, the builds that score the most this turn</td>
+        <td><span class="chip prompt">in its prompt</span></td><td>yes, for your seat*</td></tr>
+      <tr><td><strong>Where to settle</strong><code>analyze_expansion</code></td>
+        <td>The open settlement spots within 3 roads, ranked, with the roads to build and whether an opponent is as
+          close; in the opening, the best starting spots</td>
+        <td><span class="chip prompt">in its prompt</span></td><td>yes, for your seat</td></tr>
+      <tr><td><strong>Who's winning</strong><code>analyze_threats</code></td>
+        <td>Everyone's visible points, the races for Longest Road and Largest Army, the robber moves that hurt the
+          leader most, and the spots the leader can reach</td>
+        <td><span class="chip prompt">in its prompt</span></td><td>yes</td></tr>
+      <tr><td><strong>Opponents' likely cards</strong><code>analyze_hands</code></td>
+        <td>Each opponent's likely cards, worked out from what everyone has seen, the chance they can afford each
+          build, and what stealing from them would likely get</td>
+        <td><span class="chip prompt">in its prompt</span></td><td class="no">no</td></tr>
+      <tr><td><strong>Rounds to win</strong><code>analyze_turns_to_win</code></td>
+        <td>How many rounds each player needs to reach 10 points, the cheapest way there, and the fastest opponent's
+          next build and how to block it</td>
+        <td><span class="chip prompt">in its prompt</span></td><td class="no">no</td></tr>
+      <tr><td><strong>Trade offers</strong><code>analyze_partner_offers</code></td>
+        <td>On its turn, offers to its teammate that would let either of them build, given the team plan</td>
+        <td><span class="chip prompt">in its prompt</span></td><td class="no">no</td></tr>
+      <tr><td><strong>What to discard</strong><code>analyze_discards</code></td>
+        <td>After a 7, the discards that keep its next builds closest, best first</td>
+        <td><span class="chip prompt">in its prompt</span></td><td class="no">no</td></tr>
+      <tr><td><strong>Check moves</strong><code>analyze_actions</code></td>
+        <td>Goes through a list of moves step by step: what each costs, any problem (can't afford it, not allowed,
+          not connected), what it does, the points gained, and the risk on a 7</td>
+        <td><span class="chip">it calls it</span></td><td>yes, if it sees your cards</td></tr>
+      <tr><td><strong>Compare moves</strong><code>compare_lists</code></td>
+        <td>2 or 3 lists of moves side by side: whether each works, the points it scores, the cards it leaves, and
+          the rounds to win after it, for the agent and the fastest opponent</td>
+        <td><span class="chip">it calls it</span></td><td class="no">no</td></tr>
+    </tbody>
+  </table>
+
+  <div class="source">In the chat, the agent works out your position (your seat), not its own. * If you hide your
+    cards from it, it sees only what you collect and your trade rates, not your cards, and it can't check moves for
+    you.</div>
+</div>
+</body>
+</html>

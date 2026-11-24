@@ -1,0 +1,38 @@
+/* The appendix slide of the agent's analysis tools (tools.html): the title across the top, then one table, a row
+   per tool. Uses style.css's colors, and the flowchart's yellow (flowchart.css) for results already in the prompt.
+   In the PDF only, so it has no steps. */
+
+.tools-page {
+  box-sizing: border-box; width: 1920px; height: 1080px;
+  padding: 52px 80px 36px;
+  display: flex; flex-direction: column;
+}
+.tools-page > * { flex-shrink: 0; }
+.tools-page .rule { margin-bottom: 22px; }
+.tools-page .kicker { font-size: 22px; font-weight: 900; letter-spacing: 3px; text-transform: uppercase;
+                      color: var(--muted); }
+.tools-page h2 { margin: 2px 0 8px; font-size: 66px; }
+.tools-page .lead { margin: 0 0 18px; font-size: 25px; line-height: 1.35; color: var(--muted); }
+
+.chip { display: inline-block; padding: 1px 10px; border-radius: 8px; white-space: nowrap; color: var(--ink);
+        border: 2px solid var(--rule); }
+.chip.prompt { background: #fde68a; border-color: #fde68a; }
+
+table {
+  width: 100%; border-collapse: separate; border-spacing: 0;
+  background: var(--card); border-radius: 20px; overflow: hidden;
+  box-shadow: 0 10px 32px rgba(29, 39, 51, 0.12);
+}
+th { padding: 12px 18px; text-align: left; font-size: 16px; font-weight: 900; letter-spacing: 2px;
+     text-transform: uppercase; color: var(--muted); border-bottom: 2px solid var(--rule); }
+td { padding: 8px 18px; vertical-align: top; font-size: 21px; line-height: 1.3; border-bottom: 1px solid var(--rule); }
+tbody tr:last-child td { border-bottom: 0; }
+th:first-child, td:first-child { padding-left: 28px; width: 290px; }
+th:nth-child(3), td:nth-child(3) { width: 190px; }
+th:last-child, td:last-child { padding-right: 28px; width: 250px; }
+td strong { display: block; font-size: 23px; font-weight: 900; }
+td code { display: block; margin-top: 2px; font-family: "DejaVu Sans Mono", monospace; font-size: 15px;
+          color: var(--muted); }
+td.no { color: var(--muted); }
+
+.tools-page .source { margin-top: 16px; font-size: 19px; line-height: 1.35; color: var(--muted); }

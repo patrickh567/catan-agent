@@ -1,6 +1,6 @@
 # Two failures, step by step: notes
 
-This is `slides/failures.html`, an appendix: the last page of `presentation.pdf`, after the talk's slides, and not in
+This is `slides/failures.html`, an appendix: page 12 of `presentation.pdf`, after the talk's slides, and not in
 the video (build.py's `APPENDIX`; it has no narration). It traces two of the agent's 24 failed decision-task runs
 step by step and says why each failed.
 
@@ -38,4 +38,4 @@ failures by cause). Each run's prompt, tool calls and reply are in its trace,
   bank rate.
 
 `python presentation/build.py --slides failures` renders it to `out/failures.png`, and `--pdf` prints it as the
-PDF's last page. Neither makes API calls.
+PDF's page 12. Neither makes API calls.
