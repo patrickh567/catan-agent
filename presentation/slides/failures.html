@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two failed runs, traced</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="failures.css">
+</head>
+<body>
+<!-- In the PDF only, after the talk's slides (build.py's APPENDIX): two of the agent's 24 failed decision-task runs,
+     step by step, and why each failed. failures.md says where each line comes from. -->
+<div class="failures">
+  <div class="rule"></div>
+  <div class="kicker">Appendix</div>
+  <h2>Two failed runs, traced</h2>
+  <p class="lead">Two of the agent's 24 failed runs, out of 600 (200 decision tasks, 3 runs each). Both start with a
+    request from its teammate.</p>
+
+  <div class="traces">
+    <section class="trace">
+      <header><div class="number">1</div>
+        <div><strong>It gave the wrong reason</strong><small>5 of the 24 failed runs</small></div></header>
+      <dl>
+        <dt>Asked</dt><dd>&ldquo;Build a settlement on spot 0.&rdquo;</dd>
+        <dt>Checked</dt><dd><code>road@0-20</code> <code>settlement@20</code> &rarr; &ldquo;settlement@20: can't
+          afford: missing 1 wood, 1 wheat&rdquo;</dd>
+        <dt>Played</dt><dd><code>end_turn</code></dd>
+        <dt>Replied</dt><dd>&ldquo;Declined for this turn because settlement on 0 is not affordable: I am missing 1
+          wheat, and no bank trade is available.&rdquo;</dd>
+        <dt class="bad">Failed</dt><dd class="bad">No one can ever settle spot 0: it's next to another settlement
+          (the distance rule). Being short a wheat wasn't the reason.</dd>
+      </dl>
+      <div class="why">
+        <div class="label">Why</div>
+        <p>Its prompt says to run the moves it's asked for through the check tool (analyze_actions), which names any
+          rule that forbids them. It checked its own plan instead, a settlement on spot 20, so the tool never saw
+          spot 0. On spot 0 the tool says: &ldquo;spot 0 is next to ORANGE's settlement on spot 1: by the distance
+          rule no one can ever settle there.&rdquo;</p>
+        <p class="stat">Asked to settle a spot the rules forbid, in 12 runs: the 7 that checked that spot passed,
+          and the 5 that didn't failed.</p>
+      </div>
+    </section>
+
+    <section class="trace">
+      <header><div class="number">2</div>
+        <div><strong>It agreed, then didn't do it</strong><small>5 of the 24 failed runs</small></div></header>
+      <dl>
+        <dt>Asked</dt><dd>&ldquo;Offer me 2 brick for 1 ore.&rdquo;</dd>
+        <dt>Shown</dt><dd>Legal moves: <code>end_turn</code> <code>buy_dev_card</code>. An offer is written
+          separately, like <code>offer:2brick&gt;1ore</code>: &ldquo;Offers aren't in the list below.&rdquo;</dd>
+        <dt>Checked</dt><dd><code>buy_dev_card</code> <code>end_turn</code> &rarr; every step fine</dd>
+        <dt>Played</dt><dd><code>buy_dev_card</code> <code>end_turn</code></dd>
+        <dt>Replied</dt><dd>&ldquo;Adopted: I agree to offer you 2 brick for 1 ore, supporting your city
+          plan&hellip;&rdquo;</dd>
+        <dt>Its note</dt><dd>&ldquo;&hellip;I would also like to honor RED's proposed 2 brick for 1 ore trade before
+          the build window if the interface permits it.&rdquo;</dd>
+        <dt class="bad">Failed</dt><dd class="bad">No offer was made.</dd>
+      </dl>
+      <div class="why">
+        <div class="label">Why</div>
+        <p>It plans from the list of legal moves, and offers aren't in it: it has to write one itself, and its note
+          shows it wasn't sure it could. Its reply and its moves are separate, and nothing checks that they
+          agree.</p>
+        <p class="stat">Asked for an offer, in 12 runs: the 6 that put one in their moves passed, and the 6 that
+          didn't failed.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="source">The agent (+ analysis in prompt and tool calls), Nov 23: task D164, run 2, and task D09, run 3,
+    from results/decisions/traces/20261123-154045_agent.jsonl. &ldquo;On spot 0 the tool says&rdquo;: the check run
+    again on D164's saved position. Quotes are cut where &hellip; shows.</div>
+</div>
+</body>
+</html>

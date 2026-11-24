@@ -22,7 +22,8 @@ its first word. Each take and its word times are kept under a hash of its script
 unchanged take isn't voiced or transcribed (or paid for) again. Generated files go to presentation/out/:
 <name>-step<N>.png for each step narrated, <name>.png for the finished slide, and narration-<hash>.mp3 with its
 .words.json for each take. The full build also prints the slides, each finished, to presentation/presentation.pdf:
-vector pages, so text stays text.
+vector pages, so text stays text. The APPENDIX slides come after the talk's in the PDF only: they have no
+narration, so the video leaves them out, and each is rendered once, to <name>.png.
 """
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ VIDEO = HERE / "presentation.mp4"
 PDF = HERE / "presentation.pdf"
 SLIDES = ("title", "problem", "why-not-baseline", "pain-points", "flowchart", "play-road", "play-robber",
           "prompt-injection", "tasks", "games", "safety")
+# In the PDF only, after SLIDES: slides/<name>.html with notes in <name>.md, not narrated, so not in the video.
+APPENDIX = ("failures",)
 # Also in slides/, out of the talk: overview (how Catan works), why-agent (one model call against the agent's loop),
 # demo (the board with White's marks beside a mock of the chat), safety-demo, tradeoffs (limits).
 RECORDINGS = HERE / "recordings"  # the app in use (record_demo.py): a slide's "## Clip" steps play <name>.mp4
@@ -240,11 +243,11 @@ SHRINK = ["-dDownsampleColorImages=true", "-dColorImageResolution=200", "-dColor
 
 
 def print_pdf(chrome: str) -> None:
-    """The talk's slides, each finished, as one PDF: a 1920x1080 page each (style.css's @page), printed by headless
-    Chrome, so text stays text, then its pictures shrunk by Ghostscript where it's installed."""
+    """The talk's slides, each finished, then the APPENDIX, as one PDF: a 1920x1080 page each (style.css's @page),
+    printed by headless Chrome, so text stays text, then its pictures shrunk by Ghostscript where it's installed."""
     with tempfile.TemporaryDirectory(dir=OUT) as folder:
         pages = []
-        for name in SLIDES:
+        for name in SLIDES + APPENDIX:
             page = Path(folder) / f"{name}.pdf"
             subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
                             f"--print-to-pdf={page}", (HERE / "slides" / f"{name}.html").as_uri()],
@@ -357,13 +360,13 @@ def main() -> None:
     parser.add_argument("--slides", action="store_true", help="only render the images (no API calls)")
     parser.add_argument("--pdf", action="store_true", help="only print the slides to presentation.pdf (no API calls)")
     parser.add_argument("names", nargs="*", metavar="SLIDE",
-                        help=f"with --slides, render only these: {', '.join(SLIDES)}")
+                        help=f"with --slides, render only these: {', '.join(SLIDES + APPENDIX)}")
     args = parser.parse_args()
-    if unknown := [name for name in args.names if name not in SLIDES]:
-        parser.error(f"no slide named {', '.join(unknown)}; the slides are {', '.join(SLIDES)}")
+    if unknown := [name for name in args.names if name not in SLIDES + APPENDIX]:
+        parser.error(f"no slide named {', '.join(unknown)}; the slides are {', '.join(SLIDES + APPENDIX)}")
     if args.names and not args.slides:
         parser.error("name slides only with --slides: the video always has every slide")
-    names = args.names or SLIDES
+    names = args.names or SLIDES + APPENDIX
     OUT.mkdir(exist_ok=True)
     if "title" in names:
         draw_board()
@@ -375,7 +378,11 @@ def main() -> None:
     if args.pdf:
         print_pdf(chrome)
         return
-    pictures = {name: render(chrome, name) for name in names}
+    pictures = {name: render(chrome, name) for name in names if name in SLIDES}
+    for name in names:
+        if name in APPENDIX:
+            screenshot(chrome, name, "", OUT / f"{name}.png")
+            print(f"{name}: in the PDF only")
     if args.slides:
         print(f"Images in {OUT.relative_to(ROOT)}")
         return
