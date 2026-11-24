@@ -11,8 +11,8 @@ slide to `out/flowchart.png`, and prints each step's word count and an estimated
 It's followed by `slides/demo.html` ("Playing with White"), narrated in [demo.md](demo.md): a real mid-game board
 with White's marks, drawn with the app's own board code, beside a mock of the chat whose text matches that position.
 
-The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
+f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: The design
 

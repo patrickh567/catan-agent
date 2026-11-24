@@ -13,8 +13,8 @@ every run, what failed and what we fixed, for the Q&A.
 It's followed by `slides/safety-demo.html` ("Safety guards in action"), narrated in
 [safety-demo.md](safety-demo.md): three real, lightly trimmed replies from the final run, one per guard.
 
-The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
+f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: Safety
 

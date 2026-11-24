@@ -34,8 +34,8 @@ Everything on it is real:
 `python presentation/build.py --slides why-agent` renders each step to `out/why-agent-step<N>.png` and the finished
 slide to `out/why-agent.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
-The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
+f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step 1: The request
 
@@ -45,5 +45,5 @@ Why an agent? Here's a real position: Red asks its teammate, White, whether it c
 
 A single model call, with the same prompt and cards, says next turn: it can't check the arithmetic. White checks
 its plan with tools, finds it one brick short, sees that it holds that brick, and adds a trade offer. The Confirm
-card carries it all: wheat from the bank, White's brick, the road and the settlement, before Blue gets there. In
-our runs, a single call never found this plan; White found it in two of six.
+card carries it all: wheat from the bank, White's brick, the road and the settlement. In our runs, a single call
+never found this plan; White found it in two of six.

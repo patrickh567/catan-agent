@@ -25,8 +25,8 @@ Where the facts come from:
 `python presentation/build.py --slides problem` renders each step to `out/problem-step<N>.png` and the finished
 slide to `out/problem.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
-The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
-the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
+f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 
 ## Step all: Why the problem matters
 
