@@ -9,8 +9,8 @@ own.
 slide to `out/flowchart.png`, and prints each step's word count and an estimated length. It makes no API calls.
 `python presentation/build.py` voices each step, one clip per step, and builds the video.
 
-It's followed by `slides/demo.html` ("Playing with White"), narrated in [demo.md](demo.md): a real mid-game board
-with White's marks, drawn with the app's own board code, beside a mock of the chat whose text matches that position.
+It's followed by the recording of the app in use (`demo-recording.mp4`), narrated in [recording.md](recording.md):
+the same design, mid-game in the real app.
 
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
 f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
