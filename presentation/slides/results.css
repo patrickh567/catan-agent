@@ -1,0 +1,74 @@
+/* The results slides (results-tasks.html, results-games.html, tradeoffs.html): the title across the top, numbered
+   points on the left, and a chart on a card on the right. Builds up in steps (?step=1..4, or all).
+
+   The charts follow the dataviz mark specs: bars at most 24px thick, grown from one baseline, with a 4px rounded
+   end; the agent in the accent and every other player in one gray (#858c93: 3:1 against the paper, ΔE 14 from the
+   accent for color-blind readers); values and labels in the text colors, never in a mark's color. Interval rows
+   are a 2px line with a 16px dot ringed in the card's white. The page script sizes each mark from its data. */
+
+.slide.results { flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+                 padding: 48px 128px; }
+.results h2 { margin-bottom: 32px; }
+.results .body { display: flex; align-items: center; gap: 64px; }
+.results .points { flex: 1 1 0; min-width: 0; }
+.results .points li { margin-bottom: 34px; }
+.results .points li:last-child { margin-bottom: 0; }
+.results .points strong { font-size: 40px; }
+.results .points span { font-size: 30px; line-height: 1.3; }
+.results .points b { color: var(--ink); }
+.results .source { margin-top: 30px; font-size: 21px; line-height: 1.35; color: var(--muted); }
+
+.card {
+  flex: 0 0 880px;
+  box-sizing: border-box;
+  padding: 34px 44px 38px;
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: 0 10px 32px rgba(29, 39, 51, 0.12);
+}
+.card .title { margin-bottom: 22px; font-size: 24px; font-weight: 900; letter-spacing: 2px;
+               text-transform: uppercase; color: var(--muted); }
+.card .group { margin: 4px 0 16px; font-size: 22px; font-weight: 700; color: var(--muted); }
+.card .group:not(:first-child) { margin-top: 22px; }
+
+/* Rows: a label, the plot, and the value, on one grid so every plot starts at the same x. */
+.chart { --label: 330px; --plot: 380px; position: relative; }
+.chart .row { display: grid; grid-template-columns: var(--label) var(--plot) 1fr; align-items: center;
+              column-gap: 24px; margin-bottom: 15px; }
+.chart .label { font-size: 29px; font-weight: 700; line-height: 1.15; }
+.chart .label small { display: block; margin-top: 3px; font-size: 20px; font-weight: 400; color: var(--muted); }
+.chart .value { font-size: 30px; font-weight: 900; color: var(--ink); white-space: nowrap; }
+.chart .value small { font-size: 20px; font-weight: 400; color: var(--muted); }
+
+/* One hairline down the rows at 0: the bars' baseline, or the intervals' no-difference line. --zero-f is where 0
+   falls on the plot, as a fraction (0 for bars; the page script sets it for intervals). */
+.chart .rows { position: relative; }
+.chart .rows::before { content: ""; position: absolute; top: -8px; bottom: 14px; width: 1px; background: #c9c3b7;
+                       left: calc(var(--label) + 24px + var(--plot) * var(--zero-f, 0)); }
+.chart .plot { position: relative; height: 24px; }
+
+/* Bars */
+.bars .bar { position: relative; width: var(--v); height: 24px; border-radius: 0 4px 4px 0; background: #858c93; }
+.bars .row.agent .bar { background: var(--accent); }
+
+/* Intervals: each row's line and dot. */
+.intervals .plot { height: 36px; }
+.intervals .line { position: absolute; top: 17px; left: var(--lo); width: calc(var(--hi) - var(--lo)); height: 2px;
+                   background: var(--accent); }
+.intervals .dot { position: absolute; top: 10px; left: calc(var(--est) - 8px); width: 16px; height: 16px;
+                  border-radius: 8px; background: var(--accent); box-shadow: 0 0 0 2px var(--card); }
+.intervals .value { font-size: 26px; }
+
+/* The scale under a chart, on the plot's column. */
+.chart .axis { display: grid; grid-template-columns: var(--label) var(--plot) 1fr; column-gap: 24px; margin-top: 4px; }
+.chart .axis .ticks { position: relative; height: 26px; }
+.chart .axis .ticks span { position: absolute; transform: translateX(-50%); font-size: 19px; color: var(--muted); }
+
+.card .note { margin-top: 18px; padding: 14px 22px; border-left: 6px solid var(--accent); border-radius: 0 12px 12px 0;
+              background: var(--paper); font-size: 25px; line-height: 1.35; }
+.card .note b { color: var(--ink); }
+
+/* Steps: what's coming is hidden; with ?step=N, earlier points fade so the new part stands out. Chart parts are
+   marked keep: a chart's earlier rows stay as they are, to compare with. */
+.future { opacity: 0; }
+.past { opacity: 0.45; }

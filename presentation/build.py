@@ -30,7 +30,8 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
-SLIDES = ("title", "overview", "problem", "why-agent", "flowchart", "demo", "safety", "safety-demo")
+SLIDES = ("title", "overview", "problem", "why-agent", "flowchart", "demo", "results-tasks", "results-games", "safety",
+          "safety-demo", "tradeoffs")
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
 VOICE = "coral"

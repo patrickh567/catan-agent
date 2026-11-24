@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tradeoffs and limits</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="results.css">
+</head>
+<body>
+<!-- The closing slide: does the agent's lead over the fixed pipeline hold across reasoning efforts, other models
+     and full games, and what the measurements can't tell. Each interval row is the agent minus analyses-then-one-
+     call, in percentage points, with its 95% interval. Builds up in four steps (?step=1..4, or all), narrated by
+     tradeoffs.md, which says where each number comes from. -->
+<div class="slide results">
+  <div class="rule"></div>
+  <h2>Tradeoffs and limits</h2>
+  <div class="body">
+    <ul class="points">
+      <li data-step="1">
+        <div class="number">1</div>
+        <div><strong>Does it hold up?</strong>
+          <span>Each line: the agent's lead over the fixed pipeline, with its 95% interval.</span></div>
+      </li>
+      <li data-step="2">
+        <div class="number">2</div>
+        <div><strong>More thinking isn't the fix</strong>
+          <span>At high effort, one call still trails the agent at low effort, and takes twice as long.</span></div>
+      </li>
+      <li data-step="3">
+        <div class="number">3</div>
+        <div><strong>Other models</strong>
+          <span>Claude Haiku: still ahead. DeepSeek reasons until it runs out of room, and falls behind.</span></div>
+      </li>
+      <li data-step="4">
+        <div class="number">4</div>
+        <div><strong>Limits</strong>
+          <span>200 games pin a win rate down only to about ±7 points, and tasks and games can disagree.</span></div>
+      </li>
+    </ul>
+
+    <div class="card">
+      <div class="title">The agent minus the fixed pipeline, points</div>
+      <div class="chart intervals" data-min="-15" data-max="20">
+        <div class="rows">
+          <div class="row keep" data-step="1" data-est="9.2" data-lo="5.5" data-hi="13.0">
+            <div class="label">Tasks, low effort<small>GPT-5.6 Luna</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">+9.2</div>
+          </div>
+          <div class="row keep" data-step="2" data-est="7.7" data-lo="4.7" data-hi="11.0">
+            <div class="label">Tasks, medium effort<small>GPT-5.6 Luna</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">+7.7</div>
+          </div>
+          <div class="row keep" data-step="2" data-est="6.7" data-lo="3.3" data-hi="10.2">
+            <div class="label">Tasks, high effort<small>GPT-5.6 Luna</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">+6.7</div>
+          </div>
+          <div class="row keep" data-step="3" data-est="6.0" data-lo="2.7" data-hi="9.8">
+            <div class="label">Tasks<small>Claude Haiku 5.5</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">+6.0</div>
+          </div>
+          <div class="row keep" data-step="3" data-est="-5.0" data-lo="-9.8" data-hi="-0.3">
+            <div class="label">Tasks<small>DeepSeek V4.1 Flash</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">−5.0</div>
+          </div>
+          <div class="row keep" data-step="4" data-est="7.0" data-lo="-0.5" data-hi="14.5">
+            <div class="label">200 full games<small>GPT-5.6 Luna</small></div>
+            <div class="plot"><div class="line"></div><div class="dot"></div></div>
+            <div class="value">+7.0</div>
+          </div>
+        </div>
+        <div class="axis"><div></div>
+          <div class="ticks"><span data-at="-10">−10</span><span data-at="0">0</span><span data-at="10">+10</span><span
+            data-at="20">+20</span></div>
+        </div>
+      </div>
+      <div class="note keep" data-step="2">At high effort the fixed pipeline took <b>15.5 s</b> a decision; the agent
+        at low effort <b>7.8 s</b>, and still led by 6.5 points.</div>
+    </div>
+  </div>
+  <div class="source">Tasks: 200 × 3 runs per player. Low effort: Nov 23; medium and high effort, Claude Haiku and
+    DeepSeek: Nov 22–23, before the board was lettered (low effort then: +7.5). DeepSeek with 16,000 output tokens a
+    decision. Games: seeds 3000–3199.</div>
+</div>
+<script>
+  // Each interval row's dot and line from its data-est, data-lo and data-hi, on the chart's scale (data-min to
+  // data-max); the no-difference line at 0 and the ticks on the same scale.
+  for (const chart of document.querySelectorAll(".intervals")) {
+    const min = Number(chart.dataset.min), max = Number(chart.dataset.max);
+    const fraction = (v) => (Number(v) - min) / (max - min);
+    chart.style.setProperty("--zero-f", fraction(0));
+    for (const row of chart.querySelectorAll("[data-est]"))
+      for (const key of ["est", "lo", "hi"]) row.style.setProperty(`--${key}`, `${100 * fraction(row.dataset[key])}%`);
+    for (const tick of chart.querySelectorAll(".ticks span")) tick.style.left = `${100 * fraction(tick.dataset.at)}%`;
+  }
+  // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>
