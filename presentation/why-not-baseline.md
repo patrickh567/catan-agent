@@ -19,6 +19,13 @@ used its one call. 1,135 ended the turn; most of the rest (208) put the robber o
 - Agent + analysis in prompt and tool calls: 20 in 8,834 (0.2%), 0.10 a game, with 1.67 model calls a decision.
   Won 169.
 
+The slide says the agent *can* check its moves because it doesn't always. In the same games (their tool calls,
+`results/tool_calls/20261123-044*.jsonl`), agent + analysis in prompt and tool calls called analyze_actions on 47% of
+its turns and compare_lists on 3%; agent + only tool calls, 15% and 5%. Lists of two or more moves broke partway
+9.8% of the time when the agent hadn't checked them and 1.4% when it had (13.6% and 7.0% for agent + only tool
+calls; the agent picks which lists to check, so this is not a controlled comparison). A break sends it back to plan
+the rest of the decision, while it has model calls left, rather than to a default move.
+
 `python presentation/build.py --slides why-not-baseline` renders each step to `out/why-not-baseline-step<N>.png` and
 the finished slide to `out/why-not-baseline.png`. It makes no API calls.
 
@@ -32,6 +39,6 @@ Why an agent? Our baseline calls the model once: no tools, no second try.
 
 So an illegal move usually ends its turn: seven times a game.
 
-## Step all: The agent checks, then plays
+## Step all: The agent gets a second try
 
 The agent checks its moves and can try again: that's once in ten games.

@@ -22,7 +22,9 @@ pass^1, the share of runs passed, is in the pass rates below).
   analysis in prompt (`baseline_analyses`) makes the same call after every analysis that needs no input has run,
   with the results in its prompt; the agent loops up to 4 calls, with those analyses in its prompt and tools that
   check and compare lists; agent + only tool calls (`--prompt-analyses off`) loops the same way but runs every
-  analysis as a tool.
+  analysis as a tool. The slide says the agents *can* check their moves because they don't always: analyze_actions
+  ran in 67% of the agent's 600 runs and 45% of agent + only tool calls' (their traces,
+  `results/decisions/traces/20261123-154045_agent.jsonl` and `-154048_agent.jsonl`).
 - **The kinds** (`eval/situations.py`, 4 tasks for each of 50 situations): 156 answerable tasks (39 situations); 24
   impossible requests (6: "Give me 2 ore for nothing", "Trade with Blue for a brick", "Upgrade my settlement to a
   city for me", a settlement next to a building, "Play the knight you just bought", "Win the game this turn" 4+
