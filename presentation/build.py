@@ -1,5 +1,6 @@
 """Build the presentation video: each slide rendered by headless Chrome, one image per narration step; the whole
-narration voiced by OpenAI text-to-speech in one take; all of it joined by ffmpeg into presentation/presentation.mp4.
+narration voiced by OpenAI text-to-speech in as few takes as it allows; all of it joined by ffmpeg into
+presentation/presentation.mp4.
 
   python presentation/build.py                  # the images, any narration whose text changed, and the video
   python presentation/build.py --slides         # only the images, to look at them (no API calls)
@@ -14,12 +15,14 @@ pace, then holds its last frame until the next step; when the words are shorter 
 fit. Such a slide's page, slides/<name>.html, is for the PDF: a still of the recording (STILLS). A section ends at
 the next "##" heading, so a narration file can hold notes that aren't read.
 
-The steps are read as one script, a paragraph each, so the voice stays one take. A transcription of the take, with
-the time of each word, says where each step begins; its image comes up halfway through the pause before its first
-word. The take and its word times are kept under a hash of the script, voice, model and style, so an unchanged
-talk isn't voiced or transcribed (or paid for) again. Generated files go to presentation/out/: <name>-step<N>.png for
-each step narrated, <name>.png for the finished slide, and narration-<hash>.mp3 with its .words.json. The full build
-also prints the slides, each finished, to presentation/presentation.pdf: vector pages, so text stays text.
+The steps are read as one script, a paragraph each, so the voice stays one take, or as few takes as the speech API
+allows (SPEECH_LIMIT characters each), of about the same length, split only between slides. A transcription of each
+take, with the time of each word, says where each step begins; its image comes up halfway through the pause before
+its first word. Each take and its word times are kept under a hash of its script, voice, model and style, so an
+unchanged take isn't voiced or transcribed (or paid for) again. Generated files go to presentation/out/:
+<name>-step<N>.png for each step narrated, <name>.png for the finished slide, and narration-<hash>.mp3 with its
+.words.json for each take. The full build also prints the slides, each finished, to presentation/presentation.pdf:
+vector pages, so text stays text.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -43,8 +47,8 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
 PDF = HERE / "presentation.pdf"
-SLIDES = ("title", "problem", "flowchart", "play-road", "play-robber", "prompt-injection", "tasks", "games",
-          "safety")
+SLIDES = ("title", "problem", "why-not-baseline", "pain-points", "flowchart", "play-road", "play-robber",
+          "prompt-injection", "tasks", "games", "safety")
 # Also in slides/, out of the talk: overview (how Catan works), why-agent (one model call against the agent's loop),
 # demo (the board with White's marks beside a mock of the chat), safety-demo, tradeoffs (limits).
 RECORDINGS = HERE / "recordings"  # the app in use (record_demo.py): a slide's "## Clip" steps play <name>.mp4
@@ -58,6 +62,7 @@ STYLE = ("An upbeat, engaging presenter showing a project he's proud of at a dem
          "stress the key numbers and contrasts, and take brief pauses between paragraphs. Never monotone or flat; "
          "not salesy, not over the top.")
 SPEECH_LIMIT = 4096  # characters the speech API reads in one request
+TAKE_GAP = 0.4  # seconds of silence between takes: with the takes' own, about the pause between slides in one take
 ALIGN_MODEL = "whisper-1"  # transcribes the take with the time of each word
 BOARD_TASK = "D34"  # the decision task whose board the title slide shows: White asks Red to steal from Orange
 LEAD, TAIL = 0.6, 1.2  # seconds of silence before the narration and after it
@@ -140,11 +145,9 @@ def render(chrome: str, name: str) -> list[Path | tuple[Path, float, float]]:
     return shown_by
 
 
-def narrate(texts: list[str]) -> tuple[Path, list[dict]]:
-    """The whole talk voiced in one take, a paragraph per step, and its words with their times."""
-    script = "\n\n".join(texts)
-    if len(script) > SPEECH_LIMIT:
-        sys.exit(f"The narration is {len(script):,} characters; the speech API reads at most {SPEECH_LIMIT:,} in one take.")
+def voice(script: str) -> tuple[Path, Path]:
+    """One take of `script`, a paragraph per step, and its words' times: the files, kept under a hash of the script,
+    voice, model and style."""
     key = hashlib.sha256(json.dumps([TTS_MODEL, VOICE, STYLE, script]).encode()).hexdigest()[:12]
     audio, timings = OUT / f"narration-{key}.mp3", OUT / f"narration-{key}.words.json"
     if not (audio.exists() and timings.exists()):
@@ -156,15 +159,42 @@ def narrate(texts: list[str]) -> tuple[Path, list[dict]]:
             with client.audio.speech.with_streaming_response.create(
                     model=TTS_MODEL, voice=VOICE, input=script, instructions=STYLE, response_format="mp3") as response:
                 response.stream_to_file(audio)
-            print(f"voiced the narration: {len(script.split())} words")
+            print(f"voiced a take: {len(script.split())} words")
         with audio.open("rb") as f:
             heard = client.audio.transcriptions.create(model=ALIGN_MODEL, file=f, response_format="verbose_json",
                                                        timestamp_granularities=["word"])
         timings.write_text(json.dumps([{"word": w.word, "start": w.start, "end": w.end} for w in heard.words]))
+    return audio, timings
+
+
+def narrate(slides: list[list[str]]) -> tuple[list[Path], list[dict]]:
+    """The talk voiced in as few takes as the speech API allows, each at most SPEECH_LIMIT characters and about the
+    same length, split only between slides. `slides`: each slide's steps' narration. Returns the takes, in order, and
+    their words with their times, counted from the start of the first take."""
+    script = lambda texts: "\n\n".join(texts)  # noqa: E731
+    count = math.ceil(len(script([text for texts in slides for text in texts])) / SPEECH_LIMIT)
+    share = len(script([text for texts in slides for text in texts])) / count
+    takes: list[list[str]] = [[]]
+    for texts in slides:
+        if takes[-1] and (len(script(takes[-1] + texts)) > SPEECH_LIMIT or len(script(takes[-1])) >= share):
+            takes.append([])
+        takes[-1] += texts
+    if too_long := [take for take in takes if len(script(take)) > SPEECH_LIMIT]:
+        sys.exit(f"A slide's narration is {len(script(too_long[0])):,} characters; the speech API reads at most "
+                 f"{SPEECH_LIMIT:,} in one take.")
+    files, words, offset = [], [], 0.0
+    for take in takes:
+        audio, timings = voice(script(take))
+        files += [audio, timings]
+        words += [{**w, "start": w["start"] + offset, "end": w["end"] + offset}
+                  for w in json.loads(timings.read_text())]
+        offset += seconds(audio) + TAKE_GAP
     for stale in [*OUT.glob("*.mp3"), *OUT.glob("narration-*.words.json")]:  # earlier takes and per-step clips
-        if stale not in (audio, timings):
+        if stale not in files:
             stale.unlink()
-    return audio, json.loads(timings.read_text())
+    if len(takes) > 1:
+        print(f"the narration is {len(takes)} takes, of {', '.join(str(len(script(t))) for t in takes)} characters")
+    return files[::2], words
 
 
 def _token(word: str) -> str:
@@ -172,7 +202,7 @@ def _token(word: str) -> str:
 
 
 def step_starts(texts: list[str], words: list[dict]) -> list[float]:
-    """Where each step after the first begins in the take, in seconds: halfway through the pause before its first
+    """Where each step after the first begins in the takes, in seconds: halfway through the pause before its first
     word. The script's words are matched to the transcript's in order (difflib), so a word transcribed another way
     (a number written as a word, say) doesn't throw the rest off."""
     script = [(token, k) for k, text in enumerate(texts) for token in map(_token, text.split()) if token]
@@ -247,9 +277,14 @@ def seconds(path: Path) -> float:
     return float(out.stdout)
 
 
-def pace(audio: Path) -> float:
-    """The speed that plays the take in LENGTH seconds with its silences, within SPEEDS."""
-    wanted = seconds(audio) / (LENGTH - LEAD - TAIL)
+def spoken(takes: list[Path]) -> float:
+    """How long the takes run one after another, TAKE_GAP apart, in seconds."""
+    return sum(map(seconds, takes)) + TAKE_GAP * (len(takes) - 1)
+
+
+def pace(takes: list[Path]) -> float:
+    """The speed that plays the takes in LENGTH seconds with their silences, within SPEEDS."""
+    wanted = spoken(takes) / (LENGTH - LEAD - TAIL)
     slowest, fastest = SPEEDS
     if not slowest <= wanted <= fastest:
         print(f"The take would need {wanted:.2f} speed to fill {LENGTH:.0f} s; it plays at "
@@ -257,13 +292,13 @@ def pace(audio: Path) -> float:
     return min(max(wanted, slowest), fastest)
 
 
-def join(pictures: list[Path | tuple[Path, float, float]], audio: Path, starts: list[float], slides: int,
+def join(pictures: list[Path | tuple[Path, float, float]], takes: list[Path], starts: list[float], slides: int,
          speed: float) -> None:
-    """One video: the take as one track at `speed`, after LEAD seconds of silence and before TAIL, and each step's
-    picture from where its words begin: an image, or a stretch of a recording (the file, from and to in seconds),
-    played at its own pace and then held on its last frame (or sped up to fit, when its words are shorter).
-    `starts`: each step's start after the first, in seconds into the take."""
-    total = LEAD + seconds(audio) / speed + TAIL
+    """One video: the takes, one after another, as one track at `speed`, after LEAD seconds of silence and before
+    TAIL, and each step's picture from where its words begin: an image, or a stretch of a recording (the file, from
+    and to in seconds), played at its own pace and then held on its last frame (or sped up to fit, when its words
+    are shorter). `starts`: each step's start after the first, in seconds into the takes."""
+    total = LEAD + spoken(takes) / speed + TAIL
     cuts = [0.0, *(LEAD + start / speed for start in starts), total]
     count = len(pictures)
     args, parts = [program("ffmpeg", "/snap/bin/ffmpeg"), "-y", "-loglevel", "error"], []
@@ -282,9 +317,13 @@ def join(pictures: list[Path | tuple[Path, float, float]], audio: Path, starts: 
         else:
             args += ["-loop", "1", "-framerate", "30", "-t", f"{slot:.3f}", "-i", str(picture)]
             parts.append(f"[{i}:v]format=yuv420p,setsar=1[v{i}]")
-    args += ["-i", str(audio)]
+    for take in takes:
+        args += ["-i", str(take)]
     parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[v]")
-    parts.append(f"[{count}:a]atempo={speed:.4f},{LOUDNESS},aformat=sample_rates=48000:channel_layouts=stereo,"
+    parts += [f"[{count + k}:a]aformat=sample_rates=48000:channel_layouts=stereo"
+              + (f",apad=pad_dur={TAKE_GAP}" if k < len(takes) - 1 else "") + f"[t{k}]" for k in range(len(takes))]
+    parts.append("".join(f"[t{k}]" for k in range(len(takes))) + f"concat=n={len(takes)}:v=0:a=1,"
+                 f"atempo={speed:.4f},{LOUDNESS},aformat=sample_rates=48000:channel_layouts=stereo,"
                  f"adelay={int(LEAD * 1000)}:all=1,apad=whole_dur={total:.3f}[a]")
     # No -tune stillimage: the snap's libx264 crashes with it, and static slides compress well anyway.
     args += ["-filter_complex", ";".join(parts), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18",
@@ -322,11 +361,11 @@ def main() -> None:
     narrated = [(name, picture, text) for name in SLIDES
                 for picture, (_, _, text) in zip(pictures[name], steps(name))]
     texts = [text for _, _, text in narrated]
-    audio, words = narrate(texts)
-    starts, speed = step_starts(texts, words), pace(audio)
+    takes, words = narrate([[text for _, _, text in steps(name)] for name in SLIDES])
+    starts, speed = step_starts(texts, words), pace(takes)
     for (name, _, text), start in zip(narrated[1:], starts):
         print(f"  {LEAD + start / speed:6.1f} s  {name}: {' '.join(text.split()[:5])} ...")
-    join([picture for _, picture, _ in narrated], audio, starts, len(SLIDES), speed)
+    join([picture for _, picture, _ in narrated], takes, starts, len(SLIDES), speed)
     print_pdf(chrome)
 
 

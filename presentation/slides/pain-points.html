@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where the agent struggled</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="results.css">
+<style>
+  .pain .card { flex: 0 0 800px; }
+  .pain .chart { --label: 340px; --plot: 300px; }
+  .pain .chart .label small { font-size: 21px; }
+</style>
+</head>
+<body>
+<!-- Five things that hurt the agent's results, before the design slide: one fixed during the project, three from its
+     24 failed decision-task runs (the chart, by cause), one from the full games. pain-points.md says where each
+     number comes from. Builds up in four steps (?step=1..4, or all), narrated by pain-points.md. -->
+<div class="slide results pain">
+  <div class="rule"></div>
+  <h2>Where the agent struggled</h2>
+  <div class="body">
+    <ul class="points compact">
+      <li data-step="1">
+        <div class="number">1</div>
+        <div><strong>Missing points it could score</strong>
+          <span>Early on, 29 of its 72 failed test runs missed a build it could make that turn. A tool now lists
+            the best builds, trades included.</span></div>
+      </li>
+      <li data-step="2">
+        <div class="number">2</div>
+        <div><strong>Wrong facts in replies</strong>
+          <span>It refused an illegal spot for lack of cards, not the rule, or called a 2:1 port 4:1.</span></div>
+      </li>
+      <li data-step="3">
+        <div class="number">3</div>
+        <div><strong>Declining requests it could carry out</strong>
+          <span>Like a legal settlement, or robbing the player you named.</span></div>
+      </li>
+      <li data-step="3">
+        <div class="number">4</div>
+        <div><strong>Agreeing to an offer, not making it</strong>
+          <span>&ldquo;I will offer 2 brick for 1 ore,&rdquo; then no offer in its moves.</span></div>
+      </li>
+      <li data-step="4">
+        <div class="number">5</div>
+        <div><strong>Tools alone weren't enough</strong>
+          <span>With the analysis only as tools it won <b>144</b> of 200 games; one call given it up front won
+            <b>155</b>.</span></div>
+      </li>
+    </ul>
+
+    <div class="card">
+      <div class="title">The agent's 24 failed test runs, of 600</div>
+      <div class="chart bars">
+        <div class="rows">
+          <div class="row keep" data-step="2" data-value="100">
+            <div class="label">Wrong fact in a reply</div>
+            <div class="plot"><div class="bar"></div></div>
+            <div class="value">10</div>
+          </div>
+          <div class="row keep" data-step="3" data-value="70">
+            <div class="label">Declined a request it could carry out</div>
+            <div class="plot"><div class="bar"></div></div>
+            <div class="value">7</div>
+          </div>
+          <div class="row keep" data-step="3" data-value="50">
+            <div class="label">Agreed to an offer, didn't make it</div>
+            <div class="plot"><div class="bar"></div></div>
+            <div class="value">5</div>
+          </div>
+          <div class="row keep" data-step="1" data-value="20">
+            <div class="label">Missed a build it could make<small>29 of 72 before the tool</small></div>
+            <div class="plot"><div class="bar"></div></div>
+            <div class="value">2</div>
+          </div>
+        </div>
+        <div class="axis"><div></div>
+          <div class="ticks"><span data-at="0">0</span><span data-at="50">5</span><span data-at="100">10</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="source">Test runs: 200 positions from bot games, 3 runs each, GPT-5.6 Luna at low effort, Nov 23; the early
+    run was Nov 21, before the tool. Games: two copies of each player against two Catanatron bots, the same 200 games
+    each.</div>
+</div>
+<script>
+  // Each bar from its row's data-value (a percentage); the ticks from their data-at.
+  for (const row of document.querySelectorAll(".bars [data-value]")) row.style.setProperty("--v", row.dataset.value + "%");
+  for (const tick of document.querySelectorAll(".bars .ticks span")) tick.style.left = tick.dataset.at + "%";
+  // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>
