@@ -33,4 +33,4 @@ f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e3
 
 Finally, the limits. The agent's lead over the baseline with analyses holds at every reasoning effort we tested,
 and with Claude Haiku, but not with DeepSeek, which runs out of output budget. And 200 games measure a win rate
-only to within about seven points, so there's more to test. Thank you!
+only to within about seven points. Thank you!

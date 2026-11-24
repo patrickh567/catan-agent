@@ -40,7 +40,8 @@ sys.path.insert(0, str(ROOT))  # for catan_agent and eval
 OUT = HERE / "out"
 VIDEO = HERE / "presentation.mp4"
 PDF = HERE / "presentation.pdf"
-SLIDES = ("title", "problem", "why-agent", "flowchart", "demo", "results", "safety", "tradeoffs")  # about 3 minutes
+SLIDES = ("title", "problem", "why-agent", "flowchart", "demo", "results", "task-types", "safety",
+          "tradeoffs")  # 3 minutes
 # Also in slides/, out of the talk for time: overview (how Catan works), results-games, safety-demo.
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
@@ -53,7 +54,7 @@ SPEECH_LIMIT = 4096  # characters the speech API reads in one request
 ALIGN_MODEL = "whisper-1"  # transcribes the take with the time of each word
 BOARD_TASK = "D34"  # the decision task whose board the title slide shows: White asks Red to steal from Orange
 LEAD, TAIL = 0.6, 1.2  # seconds of silence before the narration and after it
-LENGTH = 178.5  # seconds the video runs: the take is slowed or sped up to fit, its pitch kept (ffmpeg's atempo).
+LENGTH = 180  # seconds the video runs: the take is slowed or sped up to fit, its pitch kept (ffmpeg's atempo).
 # The voices read at 160-175 words a minute and don't reliably slow down when told to, or with the API's speed setting.
 SPEEDS = (0.92, 1.08)  # how far a take may be slowed or sped up to fit LENGTH; past that, add or cut words instead
 # (slowed much further, a voice drags and sounds flat)

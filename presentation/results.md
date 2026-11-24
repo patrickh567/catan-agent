@@ -41,5 +41,5 @@ board analyses added to its prompt, 87.
 ## Step all: The agent
 
 The agents work in a loop instead: they check a plan with tools before committing. The agent reaches 96 percent, or
-94 with its analyses only as tools, and handles moves the rules forbid far better: 93 percent, against 64. In 200
-full games it won 169, against 155 for the baseline with analyses; the plain baseline won only 24 of another 200.
+94 with its analyses only as tools. In 200 full games it won 169, against 155 for the baseline with analyses; the
+plain baseline won only 24 of another 200.

@@ -44,6 +44,5 @@ Why an agent? Here's a real position: Red asks its teammate, White, whether it c
 ## Step all: A loop, not one call
 
 A single model call, with the same prompt and cards, says next turn: it can't check the arithmetic. White checks
-its plan with tools, finds it one brick short, sees that it holds that brick, and adds a trade offer. The Confirm
-card carries it all: wheat from the bank, White's brick, the road and the settlement. In our runs, a single call
-never found this plan; White found it in two of six.
+its plan with tools, finds it one brick short, sees that it holds that brick, and adds a trade offer. In our runs,
+a single call never found this plan; White found it in two of six.
