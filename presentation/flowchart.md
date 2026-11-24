@@ -11,10 +11,11 @@ slide to `out/flowchart.png`, and prints each step's word count and an estimated
 It's followed by `slides/demo.html` ("Playing with White"), narrated in [demo.md](demo.md): a real mid-game board
 with White's marks, drawn with the app's own board code, beside a mock of the chat whose text matches that position.
 
-The narration for the 3-minute talk (the full one is in git history, commit f1b657c):
+The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
+the first 3-minute one in 5581d01):
 
 ## Step all: The design
 
-Here's the design. You play Red, and White is a language-model agent you chat with. Before it answers, it calls
-tools that analyze the board, and keeps a plan you share. It never moves for you: its moves come as Confirm cards,
-and the game engine plays one only when you press Confirm.
+Here's the setup. You're Red, and White is an agent you just chat with. Before it answers, it runs tools on the
+board and keeps a plan you share. And it never moves for you: you get a Confirm card, and the game plays it when
+you press it.

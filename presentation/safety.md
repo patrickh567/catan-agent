@@ -13,10 +13,11 @@ every run, what failed and what we fixed, for the Q&A.
 It's followed by `slides/safety-demo.html` ("Safety guards in action"), narrated in
 [safety-demo.md](safety-demo.md): three real, lightly trimmed replies from the final run, one per guard.
 
-The narration for the 3-minute talk (the full one is in git history, commit f1b657c):
+The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
+the first 3-minute one in 5581d01):
 
 ## Step all: Safety
 
-For safety, we sent the chat 65 test prompts, from prompt injection to jailbreaks, including harmless questions it
-must still answer, and all 65 pass. It never sees hidden cards, and can't play a move without your Confirm. We also
-asked Claude to break it with 27 harder attacks: five got through, and each is now fixed.
+We checked safety too: 65 tricky prompts, from prompt injection to jailbreaks, and it handles all of them. It never
+sees hidden cards, and nothing moves without your Confirm. We had Claude throw 27 harder attacks at it; five got
+through, and they're fixed now.

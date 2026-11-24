@@ -25,9 +25,11 @@ Where the numbers come from (each is in the results files under `results/`, and 
 `python presentation/build.py --slides tradeoffs` renders each step to `out/tradeoffs-step<N>.png` and the finished
 slide to `out/tradeoffs.png`. It makes no API calls.
 
-The narration for the 3-minute talk (the full one is in git history, commit f1b657c):
+The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
+the first 3-minute one in 5581d01):
 
 ## Step all: Limits
 
-The agent's lead holds at every reasoning effort we tried, and with Claude Haiku, but not with DeepSeek, which runs
-out of room. And 200 games pin a win rate down only to within about 7 points, so there's more to test.
+A few honest caveats. The lead holds at every reasoning effort we tried, and with Claude Haiku, but not with
+DeepSeek, which runs out of room to think. And 200 games only pin a win rate to about 7 points. Thanks for
+watching!
