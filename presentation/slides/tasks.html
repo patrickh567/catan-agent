@@ -8,7 +8,7 @@
 </head>
 <body>
 <!-- The decision tasks (the requirements "Non-agentic baseline" and "At least 200 tasks"): the test, the four
-     players, their pass rates (pass^1 and pass^3) and what a decision takes (turns, latency, tokens). Builds up in
+     players, their pass rates (pass@3 and pass^3) and what a decision takes (turns, latency, tokens). Builds up in
      three steps (?step=1..3, or all), narrated by tasks.md, which says where each number comes from. -->
 <div class="slide results">
   <div class="rule"></div>
@@ -35,23 +35,23 @@
     </ul>
 
     <div class="card wide">
-      <div class="title metric"><b>pass^1</b>: the share of runs that pass &nbsp;·&nbsp; <b>pass^3</b>: the share
-        of tasks with all 3 runs right &nbsp;·&nbsp; the rest: averages per decision</div>
+      <div class="title metric"><b>pass@3</b>: the share of tasks with at least 1 of 3 runs right &nbsp;·&nbsp;
+        <b>pass^3</b>: with all 3 right &nbsp;·&nbsp; the rest: averages per decision</div>
       <table class="kinds">
         <thead>
-          <tr><th></th><th class="all">All<small>pass^1</small></th><th class="all3">All 3 runs<small>pass^3</small></th>
+          <tr><th></th><th class="all">Any of 3 runs<small>pass@3</small></th><th class="all3">All 3 runs<small>pass^3</small></th>
             <th>Turns<small>model calls</small></th><th>Latency<small>seconds</small></th>
             <th>Tokens<small>in + out</small></th></tr>
         </thead>
         <tbody>
           <tr class="keep" data-step="2"><th>Baseline</th>
-            <td class="all">82%</td><td class="all3">75%</td><td>1.0</td><td>5.2</td><td>4.3k</td></tr>
+            <td class="all">91.0%</td><td class="all3">74.5%</td><td>1.0</td><td>5.2</td><td>4.3k</td></tr>
           <tr class="keep" data-step="2"><th>Baseline + analysis in prompt</th>
-            <td class="all">87%</td><td class="all3">78%</td><td>1.0</td><td>4.4</td><td>7.4k</td></tr>
+            <td class="all">95.5%</td><td class="all3">78.0%</td><td>1.0</td><td>4.4</td><td>7.4k</td></tr>
           <tr class="keep" data-step="3"><th>Agent + only tool calls</th>
-            <td class="all">94%</td><td class="all3">87%</td><td>2.1</td><td>7.8</td><td>12.4k</td></tr>
+            <td class="all">99.0%</td><td class="all3">87.0%</td><td>2.1</td><td>7.8</td><td>12.4k</td></tr>
           <tr class="agent keep" data-step="3"><th>Agent + analysis in prompt and tool calls</th>
-            <td class="all">96%</td><td class="all3">92%</td><td>1.9</td><td>6.6</td><td>13.6k</td></tr>
+            <td class="all">99.5%</td><td class="all3">91.5%</td><td>1.9</td><td>6.6</td><td>13.6k</td></tr>
         </tbody>
       </table>
     </div>

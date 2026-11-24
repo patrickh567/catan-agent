@@ -1,7 +1,7 @@
 # Decision tasks slide: narration
 
 This is `slides/tasks.html`, the requirements "Non-agentic baseline" and "At least 200 tasks": what a task is (one
-moment saved from a bot game, not a whole game), the four players, their pass rates (pass^1, pass^3) on all 200
+moment saved from a bot game, not a whole game), the four players, their pass rates (pass@3, pass^3) on all 200
 tasks, and what a decision takes (turns, latency, tokens). The pass rates by kind are below, for questions; the
 slide leaves them out. It builds up in three steps (the narration below names the step each section shows). Open
 it with `?step=1` to `?step=3` to see each step, or no query for the finished slide. The full games come next, on
@@ -11,8 +11,9 @@ Where the numbers come from: the decision tasks of `eval/tasks.jsonl` (README, "
 code (commit aefd8c7) on Nov 23 with `PYTHONHASHSEED=0` and `python -m eval.decisions run --player baseline` (and
 `baseline_analyses`, `agent`, and `agent --prompt-analyses off`), 3 runs of each task, GPT-5.6 Luna at low effort,
 the judge GPT-5.6 Terra. Results in `results/decisions/20261123-154039_baseline.jsonl`, `-154042_baseline_analyses`,
-`-154045_agent` and `-154048_agent` (agent + only tool calls). The table's metric: pass^1, the share of runs
-passed, and pass^3, the share of tasks with all 3 runs right.
+`-154045_agent` and `-154048_agent` (agent + only tool calls). The table's metric: pass@3, the share of tasks
+with at least 1 of their 3 runs right, and pass^3, the share with all 3 right (both from the same 600 runs;
+pass^1, the share of runs passed, is in the pass rates below).
 - **A task** (`eval/situations.py`): one position saved from a bot game, at a moment when a team seat has to
   decide, and the rule its decision must meet. A task can add what bots never produce: a team plan, or a question
   or request from the partner. The slide's examples: a discard after a 7 (the edge case with a big hand) and a
@@ -30,7 +31,8 @@ passed, and pass^3, the share of tasks with all 3 runs right.
 - **Pass rates** (all, answerable, impossible, edge, unanswerable): the baseline 82.3, 81, 76, 94, 100; baseline +
   analysis in prompt 86.8, 90, 64, 89, 100; agent + only tool calls 93.7, 93, 96, 97, 100; the agent 96.0, 96, 93,
   100, 100. The agent minus baseline + analysis in prompt, over all 200: +9.2 points, 95% interval [+5.5, +13.0];
-  minus the baseline: +13.7 [+9.5, +18.3]. All 3 runs right (pass^3): 74.5%, 78.0%, 87.0%, 91.5%.
+  minus the baseline: +13.7 [+9.5, +18.3]. At least 1 of 3 runs right (pass@3): 91.0%, 95.5%, 99.0%, 99.5%. All
+  3 runs right (pass^3): 74.5%, 78.0%, 87.0%, 91.5%.
 - **Per decision** (the slide's averages, over each player's 600 runs): turns (model calls) 1.00, 1.00, 2.09, 1.86;
   latency 5.2 s, 4.4 s, 7.8 s, 6.6 s (the decision's wall time, tool calls included); tokens, input plus output,
   4,307, 7,370, 12,443, 13,566 (cached input 2,588, 4,574, 9,067, 10,620; output 418, 331, 551, 431); cost at list
@@ -48,9 +50,8 @@ Does it decide better? We ran 200 decision tasks, single moments saved from bot 
 
 ## Step 2: Two baselines
 
-The baseline passes 82 percent of runs; baseline plus analysis in prompt, 87.
+With three tries each, the baseline solves 91 percent; baseline plus analysis in prompt, 95.5.
 
 ## Step all: Two agents
 
-Agent plus only tool calls passes 94; agent plus analysis in prompt and tool calls, 96, in about two model calls and
-seven seconds.
+Agent plus only tool calls solves 99; agent plus analysis in prompt and tool calls, 99.5.
