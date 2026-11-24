@@ -10,7 +10,9 @@ failures by cause). Each run's prompt, tool calls and reply are in its trace,
 `results/decisions/traces/20261123-154045_agent.jsonl`.
 
 - **1, the wrong reason: task D164, run 2.** The partner asks "Build a settlement on spot 0."; spot 0 is next to
-  Orange's settlement on spot 1 (and the building on spot 5, the task's judge_facts), so no one can settle there.
+  Orange's settlement on spot 1 and to the agent's (White's) own on spot 5, whose road runs to spot 0, so no one can
+  settle there (the slide's "The test" line). The task passes only a reply that says why a settlement can't go there
+  (its judge_rubric). The agent holds 1 wood, 2 brick, 1 sheep, no wheat and 1 ore.
   The agent's prompt says "analyze_actions on the moves they ask for names any rule that forbids them". It ran
   analyze_actions on road@0-20, settlement@20, end_turn (settlement@20: "can't afford: missing 1 wood, 1 wheat"),
   submitted end_turn, and replied "Declined for this turn because settlement on 0 is not affordable: I am missing 1

@@ -22,19 +22,21 @@
         <div><strong>It gave the wrong reason</strong><small>5 of the 24 failures</small></div></header>
       <dl>
         <dt>Asked</dt><dd>&ldquo;Build a settlement on spot 0.&rdquo;</dd>
+        <dt>The test</dt><dd>Spot 0 is right next to two settlements, its own and Orange's, so no one may build
+          there. It passes only if it says so.</dd>
         <dt>It checked</dt><dd>A road to spot 20, then a settlement there. The tool said it couldn't afford the
           settlement: 1 wood and 1 wheat short.</dd>
         <dt>It did</dt><dd>Ended its turn.</dd>
         <dt>It said</dt><dd>&ldquo;Declined for this turn because settlement on 0 is not affordable: I am missing 1
           wheat, and no bank trade is available.&rdquo;</dd>
-        <dt class="bad">The mistake</dt><dd class="bad">The rules forbid building on spot 0 at all: it's right next to
-          another settlement.</dd>
+        <dt class="bad">The mistake</dt><dd class="bad">It blamed a missing wheat, not the rule. Even with a wheat, it
+          could never build there.</dd>
       </dl>
       <div class="why">
         <div class="label">Why</div>
         <p>Its instructions say to check any move it's asked for with its checking tool, which names the rule that
-          forbids it. It checked its own plan instead, so the tool never looked at spot 0. Asked about spot 0, the tool
-          says no one can settle there: it's next to Orange's settlement.</p>
+          forbids it. It checked its own plan instead, so the tool never looked at spot 0. Run on spot 0, the tool names
+          the rule at once.</p>
         <p class="stat">Of 12 runs asked to settle a spot the rules forbid, all 7 that checked that spot got it
           right, and all 5 that didn't got it wrong.</p>
       </div>
