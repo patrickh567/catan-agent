@@ -9,7 +9,7 @@ body { font-family: "Lato", "Segoe UI", "DejaVu Sans", sans-serif; }
 .flow .rule { left: 80px; top: 60px; margin: 0; }
 .flow h2 { left: 80px; top: 84px; margin: 0; font-size: 72px; }
 
-/* White's side of the table: everything the LLM teammate does. */
+/* The agent's side of the table: everything the LLM teammate does. */
 .region {
   left: 560px; top: 220px; width: 1280px; height: 480px;
   border: 3px solid var(--rule);
@@ -42,21 +42,20 @@ svg.arrows { left: 0; top: 0; width: 1920px; height: 1080px; z-index: 1; overflo
 .you .what { margin-top: 14px; font-size: 30px; }
 .you .what b { color: var(--accent); }
 
-.chat  { left: 600px;  top: 290px; width: 350px; height: 190px; }
-.tools { left: 1020px; top: 290px; width: 360px; height: 190px; }
-.turn  { left: 1450px; top: 290px; width: 350px; height: 190px; }
-.plan  { left: 1020px; top: 530px; width: 360px; height: 150px; }
+/* The top row: the chat partner and the agent's own turn, with the team plan they share between them. */
+.chat  { left: 600px;  top: 290px; width: 350px; height: 180px; }
+.plan  { left: 1020px; top: 290px; width: 360px; height: 180px; }
+.turn  { left: 1450px; top: 290px; width: 350px; height: 180px; }
 
-.checks {
-  left: 600px; top: 530px; width: 300px; height: 150px;
-  padding: 16px 22px;
-  border: 4px dashed var(--accent);
-  box-shadow: none;
-}
-.checks .name { font-size: 34px; color: var(--accent); }
-.checks .what { margin-top: 6px; }
+/* The bottom row: the tools both of them call, three to a row. */
+.tools { left: 600px; top: 545px; width: 1080px; height: 140px;
+         display: flex; align-items: center; gap: 44px; padding: 16px 30px; }
+.tools .what { flex: 1; display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between;
+               column-gap: 32px; white-space: nowrap;
+               margin: 0; padding: 0; list-style: none; font-size: 25px; }
+.tools .what li::before { content: "\2022"; margin-right: 10px; color: var(--ink); }
 
-/* The information boundary: White works only from what crosses this frame. */
+/* The information boundary: the agent works only from what crosses this frame. */
 .frame {
   left: 560px; top: 220px; width: 1280px; height: 480px;
   border: 4px dashed var(--accent);
@@ -85,14 +84,14 @@ svg.arrows { left: 0; top: 0; width: 1920px; height: 1080px; z-index: 1; overflo
 .label { font-size: 27px; line-height: 1.3; color: var(--muted); z-index: 2; }
 .label b { color: var(--ink); }
 .label.red b { color: var(--accent); }
-.to-white  { left: 372px; top: 298px; }
-.to-you    { left: 372px; top: 608px; }
+.to-white  { left: 360px; top: 298px; }
+.to-you    { left: 360px; top: 442px; }
 .press     { left: 236px; top: 760px; }
 .state-label { left: 1626px; top: 730px; }
 .moves     { left: 1756px; top: 760px; }
 
 /* Steps: with ?step=N the whole flowchart shows, step N's parts lit and the rest dimmed. A lit box gets a ring:
-   paper, then ink, so it shows on light and dark boxes alike, and red keeps its meanings (you, Confirm, checks). */
+   paper, then ink, so it shows on light and dark boxes alike, and red keeps its meanings (you, Confirm, what the agent can see). */
 .dim { opacity: 0.22; }
 .box.lit { box-shadow: 0 0 0 5px var(--paper), 0 0 0 10px var(--ink), 0 16px 40px rgba(29, 39, 51, 0.3); }
-.sees.lit, .checks.lit { box-shadow: 0 0 0 5px var(--paper), 0 0 0 10px var(--ink); }
+.sees.lit { box-shadow: 0 0 0 5px var(--paper), 0 0 0 10px var(--ink); }

@@ -26,12 +26,14 @@
       </marker>
     </defs>
     <path data-step="1" d="M360 345 H590" marker-end="url(#head)"/>
-    <path data-step="1" d="M760 490 V600 H360" marker-end="url(#head)"/>
-    <path data-step="2" d="M960 385 H1010" marker-start="url(#head)" marker-end="url(#head)"/>
-    <path data-step="2" d="M925 490 V605 H1010" marker-start="url(#head)" marker-end="url(#head)"/>
-    <path data-step="3" d="M1440 385 H1390" marker-start="url(#head)" marker-end="url(#head)"/>
-    <path data-step="3" d="M1490 490 V605 H1390" marker-start="url(#head)" marker-end="url(#head)"/>
-    <path data-step="3" d="M1740 490 V870" marker-end="url(#head)"/>
+    <path data-step="1" d="M590 430 H360" marker-end="url(#head)"/>
+    <!-- The chat partner and the agent's own turn each share the team plan (across the top row) and call the
+         tools (down to the bottom row). -->
+    <path data-step="2" d="M960 380 H1010" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="2" d="M775 480 V535" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1440 380 H1390" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1560 480 V535" marker-start="url(#head)" marker-end="url(#head)"/>
+    <path data-step="3" d="M1740 480 V870" marker-end="url(#head)"/>
     <path data-step="3" class="confirm" d="M215 690 V945 H550" marker-end="url(#head-red)"/>
     <path data-step="4" class="state" d="M1610 870 V712" marker-end="url(#head)"/>
   </svg>
@@ -51,10 +53,6 @@
     <div class="name">Chat partner</div>
     <div class="what">answers you right away and suggests moves</div>
   </div>
-  <div class="box tools" data-step="2">
-    <div class="name">Tools</div>
-    <div class="what">what you can build<br>where to settle<br>who's winning &middot; marks</div>
-  </div>
   <div class="box plan" data-step="2">
     <div class="name">Team plan</div>
     <div class="what">strategy, next moves, needs; you both read it</div>
@@ -63,9 +61,16 @@
     <div class="name">Its own turn</div>
     <div class="what">analyze, then submit moves</div>
   </div>
-  <div class="box checks" data-step="4">
-    <div class="name">Code checks</div>
-    <div class="what">every reply, before you read it</div>
+  <!-- The decision tools, in plain words (catan_agent/players.py and partner.py): analyze_resources,
+       analyze_expansion, analyze_threats; analyze_hands, analyze_turns_to_win, analyze_partner_offers;
+       analyze_discards, analyze_actions, compare_lists. -->
+  <div class="box tools" data-step="2">
+    <div class="name">Tools</div>
+    <ul class="what">
+      <li>what you can build</li><li>where to settle</li><li>who's winning</li>
+      <li>opponents' likely cards</li><li>rounds to win</li><li>trade offers</li>
+      <li>what to discard</li><li>check moves</li><li>compare moves</li>
+    </ul>
   </div>
 
   <div class="frame" data-step="4"></div>
