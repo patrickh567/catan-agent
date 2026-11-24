@@ -20,6 +20,11 @@ two people edit the plan directly.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import hashlib
+import hmac
+import os
+import secrets
 import time
 
 from catanatron import Color
@@ -35,7 +40,7 @@ from catanatron.state_functions import (
     player_num_dev_cards,
     player_num_resource_cards,
 )
-from nicegui import ui
+from nicegui import app, ui
 
 from .actions import cards_text, describe, parse_id
 from .analysis import COSTS, hand
@@ -1366,8 +1371,61 @@ def main() -> None:
     ui.timer(0.3, update)
 
 
-def run(host: str = "127.0.0.1", port: int = 8502, show: bool = False) -> None:
-    ui.run(main, title="Catan viewer", dark=True, favicon="🎲", host=host, port=port, reload=False, show=show)
+# ---- the password page ----
+# Set CATAN_PASSWORD (on a host, as a secret) and the page asks for it before showing the game. Hosted, everyone
+# with the link shares the one table, and its LLM seats spend the OpenAI key, so serving beyond this computer
+# needs a password unless --no-password says otherwise.
+PASSWORD_ENV = "CATAN_PASSWORD"
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def signed_in_as(password: str) -> str:
+    """What a signed-in browser keeps: a hash of the password, so changing the password signs everyone out."""
+    return hashlib.sha256(password.encode()).hexdigest()
+
+
+def gated(root):
+    """`root` behind the password page when CATAN_PASSWORD is set, else `root` itself. A browser that enters the
+    password sees the game from then on (app.storage.user, signed with the storage secret); a wrong one waits a
+    second before it can try again, which slows guessing."""
+    def page() -> None:
+        password = os.environ.get(PASSWORD_ENV, "")
+        if not password or app.storage.user.get("signed_in") == signed_in_as(password):
+            root()
+            return
+        ui.page_title("Catan viewer")
+        with ui.column().classes("absolute-center items-center gap-3"):
+            ui.label("Catan viewer").classes("text-2xl font-bold")
+            box = ui.input("Password", password=True, password_toggle_button=True) \
+                .props("outlined autofocus").classes("w-72")
+            wrong = ui.label().classes("text-red-400")
+
+            async def enter() -> None:
+                if hmac.compare_digest((box.value or "").encode(), password.encode()):
+                    app.storage.user["signed_in"] = signed_in_as(password)
+                    ui.navigate.reload()
+                    return
+                box.value = ""
+                await asyncio.sleep(1)
+                wrong.text = "Wrong password."
+
+            box.on("keydown.enter", enter)
+            ui.button("Enter", on_click=enter).classes("w-72")
+    return page
+
+
+def require_password(host: str, open_without_password: bool = False) -> None:
+    """Stop before serving beyond this computer without a password, unless asked to."""
+    if host not in LOCAL_HOSTS and not os.environ.get(PASSWORD_ENV) and not open_without_password:
+        raise SystemExit(f"Set {PASSWORD_ENV} to serve on {host}: anyone who can reach the page shares this game, "
+                         "and its LLM seats spend the OpenAI key. (--no-password serves it without one.)")
+
+
+def run(host: str = "127.0.0.1", port: int = 8502, show: bool = False, open_without_password: bool = False) -> None:
+    require_password(host, open_without_password)
+    # STORAGE_SECRET signs the browser's sign-in; without it, a new one each start (everyone signs in again).
+    ui.run(gated(main), title="Catan viewer", dark=True, favicon="🎲", host=host, port=port, reload=False, show=show,
+           storage_secret=os.environ.get("STORAGE_SECRET") or secrets.token_urlsafe(32))
 
 
 if __name__ == "__main__":
@@ -1375,5 +1433,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8502)
     parser.add_argument("--open", action="store_true", help="open a browser tab")
+    parser.add_argument("--no-password", action="store_true",
+                        help=f"serve beyond this computer without {PASSWORD_ENV} (anyone with the link can play)")
     args = parser.parse_args()
-    run(args.host, args.port, args.open)
+    run(args.host, args.port, args.open, args.no_password)

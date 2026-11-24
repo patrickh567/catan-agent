@@ -9,6 +9,9 @@ a coach on your side in the chat. --offline uses the free offline stand-ins for 
 --seed picks the board and dice. --from-turn N starts mid-game: bots play every seat (Catanatron's
 ValueFunction bot in yours and your partner's) until turn N, and you take over at the start of your next turn.
 Setup in the page changes any of this.
+
+To serve it beyond this computer (--host 0.0.0.0, as on Render: render.yaml), set CATAN_PASSWORD: the page asks
+for it first. Without it the app won't start on such a host, unless --no-password.
 """
 
 from __future__ import annotations
@@ -37,10 +40,11 @@ def preset(table: Table, teams: bool = False, offline: bool = False, seed: int =
 
 
 def run(host: str = "127.0.0.1", port: int = 8503, show: bool = False, teams: bool = False,
-        offline: bool = False, seed: int = 0, from_turn: int = 0) -> None:
+        offline: bool = False, seed: int = 0, from_turn: int = 0, no_password: bool = False) -> None:
+    viewer.require_password(host, no_password)  # before the bots play to from_turn, so a missing password fails fast
     preset(viewer.table, teams, offline, seed, from_turn)
     app.on_startup(viewer.table.start)
-    viewer.run(host, port, show)
+    viewer.run(host, port, show, no_password)
 
 
 if __name__ == "__main__":
@@ -53,5 +57,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0, help="the game's seed: the board and dice (default 0)")
     parser.add_argument("--from-turn", type=int, default=0, metavar="N",
                         help="bots play every seat until turn N; you take over at the start of your next turn")
+    parser.add_argument("--no-password", action="store_true",
+                        help=f"serve beyond this computer without {viewer.PASSWORD_ENV} (anyone with the link can play)")
     args = parser.parse_args()
-    run(args.host, args.port, args.open, args.teams, args.offline, args.seed, args.from_turn)
+    run(args.host, args.port, args.open, args.teams, args.offline, args.seed, args.from_turn, args.no_password)

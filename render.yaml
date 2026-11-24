@@ -1,0 +1,21 @@
+# Render Blueprint: the play app (python -m catan_agent.play --teams) as one web service. In Render, New >
+# Blueprint, pick this repo and branch; it asks once for OPENAI_API_KEY and CATAN_PASSWORD (the page asks visitors
+# for the password before showing the game). README, "Hosting it on Render", has the steps.
+services:
+  - type: web
+    name: catan-agent
+    runtime: python  # the version is in .python-version (3.12, as Catanatron is developed on)
+    plan: free       # 0.1 CPU, 512 MB, and it sleeps after about 15 idle minutes; "starter" stays on and is faster
+    buildCommand: pip install -r requirements.txt
+    # SEED and FROM_TURN, if set in the dashboard, start on that board and turn (README); 0 is a new game.
+    startCommand: python -m catan_agent.play --teams --host 0.0.0.0 --port $PORT --seed ${SEED:-0} --from-turn ${FROM_TURN:-0}
+    autoDeployTrigger: commit
+    envVars:
+      - key: OPENAI_API_KEY  # entered in Render, never in this repo
+        sync: false
+      - key: CATAN_PASSWORD  # the password the page asks for
+        sync: false
+      - key: STORAGE_SECRET  # signs each browser's sign-in, so it survives restarts
+        generateValue: true
+      - key: PYTHONHASHSEED  # the same dice and bot moves for the same seed, as in the tests
+        value: "0"

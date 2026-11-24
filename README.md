@@ -194,6 +194,23 @@ With either kind of chat:
 - **Facts in tool results and a fact check:** proposals and drawings come back with facts, for example "ends at spot 17, which can never be settled once we settle spot 18". A suggestion circle on a spot that can never be settled is refused. Code also reads the reply: if it says to settle, expand toward or contest a spot that can never be settled, the chat is asked once to fix it before you see the reply.
 - **Cost:** with the LLM, a chat message or check-in typically takes 2–3 model calls; the chat card shows the tokens used. Your LLM teammate's own decisions cost what any agent's do. `--offline` makes no model calls: the chat is a scripted stand-in that analyses, draws, updates the plan and proposes moves, and with `--teams` the teammate's seat is the offline agent too.
 
+### Hosting it on Render
+
+`render.yaml` describes the app as a Render web service, so it can be opened from any computer. It runs `python -m catan_agent.play --teams` on Python 3.12 (`.python-version`), behind a password page.
+
+1. Push the branch to GitHub.
+2. In Render, choose **New > Blueprint** and pick this repository and branch.
+3. Render asks once for two values. `OPENAI_API_KEY` is the key the LLM players and chat use. `CATAN_PASSWORD` is the password the page asks visitors for. Render generates `STORAGE_SECRET` itself; it signs each browser's sign-in.
+4. After the build, open the service's `onrender.com` address and enter the password. A browser stays signed in until the password changes.
+
+Things to know:
+
+- **One shared game.** Everyone signed in sees and controls the same table, as with the viewer on your own computer. **New game** in Setup starts over.
+- **Starting mid-game.** Add `SEED` and `FROM_TURN` in the service's Environment settings (for example 9 and 40) and redeploy. The start command passes them to `--seed` and `--from-turn`; unset, it's a new game.
+- **The free plan** (0.1 CPU, 512 MB) sleeps after about 15 minutes without visits, and waking takes up to a minute. Open the page a little before you need it, or switch `plan` to `starter`, which stays on and is faster.
+- **No key, no cost.** The `--offline` stand-ins need no API key. Change the start command to add `--offline` for a free version.
+- **Without a password,** the app won't start on a public address (`--host 0.0.0.0`), since anyone with the link could play and spend the key. `--no-password` overrides that. With `CATAN_PASSWORD` set locally (for example in `.env`), the page asks for it on your own computer too.
+
 ## Compare players
 
 Running with `--player baseline agent` plays every game with both players in turn, then prints a comparison. You can also compare saved results later:
