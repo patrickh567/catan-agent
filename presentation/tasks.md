@@ -1,7 +1,8 @@
 # Decision tasks slide: narration
 
-This is `slides/tasks.html`, the requirements "Non-agentic baseline", "At least 200 tasks" and "Edge cases and
-unanswerable tasks": the test, the four players, and their pass rates on all 200 tasks and on each kind. It builds
+This is `slides/tasks.html`, the requirements "Non-agentic baseline" and "At least 200 tasks": the test, the
+four players, their pass rates (pass^1, pass^3) on all 200 tasks, and what a decision takes (turns, latency,
+tokens). The pass rates by kind are below, for questions; the slide leaves them out. It builds
 up in three steps (the narration below names the step each section shows). Open it with `?step=1` to `?step=3` to
 see each step, or no query for the finished slide. The full games come next, on `slides/games.html`.
 
@@ -23,9 +24,12 @@ built); 8 unanswerable questions (2: "What development cards does Blue have?", "
 - **Pass rates** (all, answerable, impossible, edge, unanswerable): the baseline 82.3, 81, 76, 94, 100; baseline +
 analysis in prompt 86.8, 90, 64, 89, 100; agent + only tool calls 93.7, 93, 96, 97, 100; the agent 96.0, 96, 93,
 100, 100. The agent minus baseline + analysis in prompt, over all 200: +9.2 points, 95% interval [+5.5, +13.0];
-minus the baseline: +13.7 [+9.5, +18.3]. All 3 runs right (pass^3): 74.5%, 78.0%, 87.0%, 91.5%. - **Per decision:**
-model calls 1, 1, 2.09, 1.86; mean time 5.2 s, 4.4 s, 7.8 s, 6.6 s; cost at list price without the judge $0.00081,
-$0.00098, $0.00141, $0.00123.
+minus the baseline: +13.7 [+9.5, +18.3]. All 3 runs right (pass^3): 74.5%, 78.0%, 87.0%, 91.5%. - **Per decision**
+(the slide's averages, over each player's 600 runs): turns (model calls) 1.00, 1.00, 2.09, 1.86; latency 5.2 s, 4.4
+s, 7.8 s, 6.6 s (the decision's wall time, tool calls included); tokens, input plus output, 4,307, 7,370, 12,443,
+13,566 (cached input 2,588, 4,574, 9,067, 10,620; output 418, 331, 551, 431); cost at list price without the judge
+$0.00081, $0.00098, $0.00141, $0.00123. In the order: the baseline, baseline + analysis in prompt, agent + only
+tool calls, agent + analysis in prompt and tool calls.
 
 `python presentation/build.py --slides tasks` renders each step to `out/tasks-step<N>.png` and the finished slide
 to `out/tasks.png`. It makes no API calls.
@@ -45,5 +49,5 @@ analysis in prompt gets 87.
 ## Step all: Two agents
 
 The agents loop instead, checking a plan with tool calls before committing. Agent plus only tool calls gets 94
-percent; agent plus analysis in prompt and tool calls, 96, with all three runs right on 92 percent of tasks. It
-leads most on requests the rules forbid: 93 percent, against 64.
+percent; agent plus analysis in prompt and tool calls, 96, with all three runs right on 92 percent of tasks. That
+takes about two turns and seven seconds a decision, and about 13,600 tokens.
