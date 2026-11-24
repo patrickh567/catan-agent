@@ -1,4 +1,5 @@
-/* The design flowchart: one slide that builds up in steps (?step=1..4, or all). Uses style.css's colors. */
+/* The design flowchart: one slide that walks through its parts in steps (?step=1..4, or all). Uses style.css's
+   colors. */
 
 body { font-family: "Lato", "Segoe UI", "DejaVu Sans", sans-serif; }
 
@@ -90,6 +91,8 @@ svg.arrows { left: 0; top: 0; width: 1920px; height: 1080px; z-index: 1; overflo
 .state-label { left: 1626px; top: 730px; }
 .moves     { left: 1756px; top: 760px; }
 
-/* Steps: what's coming is hidden; with ?step=N, earlier steps fade so the new part stands out. */
-.future { opacity: 0; }
-.past { opacity: 0.45; }
+/* Steps: with ?step=N the whole flowchart shows, step N's parts lit and the rest dimmed. A lit box gets a ring:
+   paper, then ink, so it shows on light and dark boxes alike, and red keeps its meanings (you, Confirm, checks). */
+.dim { opacity: 0.22; }
+.box.lit { box-shadow: 0 0 0 5px var(--paper), 0 0 0 10px var(--ink), 0 16px 40px rgba(29, 39, 51, 0.3); }
+.sees.lit, .checks.lit { box-shadow: 0 0 0 5px var(--paper), 0 0 0 10px var(--ink); }

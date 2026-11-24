@@ -7,9 +7,9 @@
 <link rel="stylesheet" href="results.css">
 </head>
 <body>
-<!-- Full games: two copies of each player as a team against two bots. Two sets of 200 games: the first has the
-     plain one call, the second the agent. Builds up in four steps (?step=1..4, or all), narrated by
-     games.md, which says where each number comes from. -->
+<!-- Full games: two copies of each player as a team against two bots, the same 200 games for all four players (the
+     ones tasks.html defines). Builds up in three steps (?step=1..3, or all), narrated by games.md, which says where
+     each number comes from. -->
 <div class="slide results">
   <div class="rule"></div>
   <h2>Results: 200 full games</h2>
@@ -18,48 +18,32 @@
       <li data-step="1">
         <div class="number">1</div>
         <div><strong>The test</strong>
-          <span>Two copies of each player as a team, against two Catanatron bots: 200 games each, on the same
-            boards and dice, first team to 10 points.</span></div>
+          <span>Two copies of each player as a team, against two Catanatron bots: the same 200 games for every
+            player, first team to 10 points.</span></div>
       </li>
       <li data-step="2">
         <div class="number">2</div>
         <div><strong>The baselines</strong>
-          <span>Baseline: 24 of 200 games. Baseline + analysis in prompt: 142 of the same 200.</span></div>
+          <span>Baseline: 20 of 200 games. Baseline + analysis in prompt: 155.</span></div>
       </li>
       <li data-step="3">
         <div class="number">3</div>
         <div><strong>The agents</strong>
-          <span>On 200 other games, agent + analysis in prompt and tool calls won 169, against 155: 7 points more,
-            give or take 7.</span></div>
-      </li>
-      <li data-step="4">
-        <div class="number">4</div>
-        <div><strong>What it costs</strong>
-          <span>6¢ a game instead of 5¢, and 5.4 seconds a decision instead of 3.3.</span></div>
+          <span>Agent + only tool calls: 144. Agent + analysis in prompt and tool calls: 169, 7 more than baseline +
+            analysis in prompt, give or take 7.</span></div>
       </li>
     </ul>
 
     <div class="card">
       <div class="title">Games won, of 200</div>
-      <div class="group keep" data-step="2">200 games, seeds 2000–2199</div>
       <div class="chart bars">
         <div class="rows">
-          <div class="row keep" data-step="2" data-value="12">
+          <div class="row keep" data-step="2" data-value="10">
             <div class="label">Baseline</div>
             <div class="plot"><div class="bar"></div></div>
-            <div class="value">24</div>
+            <div class="value">20</div>
           </div>
-          <div class="row keep" data-step="2" data-value="71">
-            <div class="label">Baseline + analysis in prompt</div>
-            <div class="plot"><div class="bar"></div></div>
-            <div class="value">142</div>
-          </div>
-        </div>
-      </div>
-      <div class="group keep" data-step="3">200 other games, seeds 3000–3199</div>
-      <div class="chart bars">
-        <div class="rows">
-          <div class="row keep" data-step="3" data-value="77.5">
+          <div class="row keep" data-step="2" data-value="77.5">
             <div class="label">Baseline + analysis in prompt</div>
             <div class="plot"><div class="bar"></div></div>
             <div class="value">155</div>
@@ -79,13 +63,12 @@
           <div class="ticks"><span data-at="0">0</span><span data-at="50">100</span><span data-at="100">200</span></div>
         </div>
       </div>
-      <div class="note keep" data-step="4">Per game: agent + analysis in prompt and tool calls <b>0.1 default moves,
-        6.4¢</b>, 5.4 s a decision; baseline + analysis in prompt 4.8 default moves, 5.1¢, 3.3 s.</div>
     </div>
   </div>
-  <div class="source">Two copies of each player against two Catanatron ValueFunction bots, the same dice for every
-    player on a seed, 10 points to win. GPT-5.6 Luna at low effort. Nov 22–23, before the board was lettered.
-    Agent + analysis in prompt and tool calls minus baseline + analysis in prompt: +7.0 points, 95% interval [−0.5, +14.5].</div>
+  <div class="source">Two copies of each player against two Catanatron ValueFunction bots, 200 games each with the same
+    boards and dice, 10 points to win; GPT-5.6 Luna at low effort; Nov 22–23, before the board was lettered. Agent +
+    analysis in prompt and tool calls minus baseline + analysis in prompt: +7.0 games in 100, 95% interval [−0.5,
+    +14.5].</div>
 </div>
 <script>
   // Each bar from its row's data-value (a percentage); the ticks from their data-at.
