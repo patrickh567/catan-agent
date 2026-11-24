@@ -21,6 +21,12 @@ plus show_on_board, propose_moves and the plan tool. On its own turn, agent + an
 the analyses that need no input in its prompt and calls analyze_actions and compare_lists; agent + only tool calls
 calls all nine.
 
+The seven highlighted on the slide are those analyses that need no input: both "+ analysis in prompt" players
+(baseline + analysis in prompt, and agent + analysis in prompt and tool calls) get their results in the prompt
+before deciding (`LLMPlayer.analyses_section`: every analysis but `NEEDS_A_LIST`; the discard ranking shows only
+when discarding, the trade offers only on its turn). Check moves and compare moves need a list of moves, so
+they're only ever called as tools.
+
 The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit
 f1b657c, the relaxed 3-minute one in 8905277, the slower professional one in 9e39cfb):
 

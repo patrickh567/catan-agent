@@ -63,13 +63,18 @@
   </div>
   <!-- The decision tools, in plain words (catan_agent/players.py and partner.py): analyze_resources,
        analyze_expansion, analyze_threats; analyze_hands, analyze_turns_to_win, analyze_partner_offers;
-       analyze_discards, analyze_actions, compare_lists. -->
+       analyze_discards, analyze_actions, compare_lists. Highlighted: the ones that need no input, which the
+       "+ analysis in prompt" players also get in their prompt (LLMPlayer.analyses_section: all but NEEDS_A_LIST,
+       analyze_actions and compare_lists; the discard ranking only when discarding, offers only on its turn). -->
   <div class="box tools" data-step="2">
-    <div class="name">Tools</div>
+    <div class="head">
+      <div class="name">Tools</div>
+      <div class="key"><span class="chip"></span>also in the prompt for <b>+&nbsp;analysis in prompt</b></div>
+    </div>
     <ul class="what">
-      <li>what you can build</li><li>where to settle</li><li>who's winning</li>
-      <li>opponents' likely cards</li><li>rounds to win</li><li>trade offers</li>
-      <li>what to discard</li><li>check moves</li><li>compare moves</li>
+      <li class="prompt">what you can build</li><li class="prompt">where to settle</li><li class="prompt">who's winning</li>
+      <li class="prompt">opponents' likely cards</li><li class="prompt">rounds to win</li><li class="prompt">trade offers</li>
+      <li class="prompt">what to discard</li><li>check moves</li><li>compare moves</li>
     </ul>
   </div>
 
