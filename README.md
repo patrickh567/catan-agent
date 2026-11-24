@@ -146,9 +146,12 @@ All open tabs share and control the same table.
 python -m catan_agent.play --teams             # 2 vs 2 with an LLM teammate; then open http://127.0.0.1:8503
 python -m catan_agent.play                     # you against three bots, with an LLM coach in the chat
 python -m catan_agent.play --teams --offline   # the free offline stand-ins: no model calls  (--port, --open)
+python -m catan_agent.play --teams --seed 9 --from-turn 40   # start mid-game: bots play every seat until turn 40
 ```
 
 `play` is a shortcut into the viewer (see above): it puts you in seat 1, turns the chat on and starts the game. With `--teams` it's 2 vs 2, and an agent plays your partner's seat. All of this also works from the viewer's **Setup**: seat yourself as **You (human)** in exactly one seat and the chat is on (the CHAT card, on the right of the board). The **Chat with a partner** switch is on by default and always on in 2 vs 2, where the chat is how you play with your teammate. It uses the LLM (the Model and Reasoning effort in Setup), which costs money. Outside 2 vs 2 you can turn it off. For a free try of the UI, start with `play --offline`: the chat is then a scripted stand-in with the same tools and no model calls, and Setup keeps it offline.
+
+**Starting mid-game.** `--seed` picks the board and dice. `--from-turn N` has bots play every seat until turn N (Catanatron's ValueFunction bot in your seat and your partner's), and you take over at the start of your next turn; the chat's first message says how many turns the bots played. Each new game in that session starts the same way.
 
 **Check in at my decisions** sets whether the chat speaks up on its own.
 

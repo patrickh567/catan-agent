@@ -3,3 +3,4 @@ results/
 .venv/
 __pycache__/
 .pytest_cache/
+presentation/out/demo-frames/

@@ -12,6 +12,7 @@ from catanatron.state_functions import player_has_rolled, player_key
 from catan_agent.actions import action_id
 from catan_agent.boardinfo import edge
 from catan_agent.boardsvg import NODE_OFFSETS, center, node_positions, render_board
+from catan_agent.play import preset
 from catan_agent.table import Seat, Table
 from catan_agent.viewer import dev_card_moves, headline
 
@@ -108,6 +109,26 @@ def test_the_table_seats_players_in_order_and_plays_to_the_end():
     assert table.finished and not table.running and table.error is None
     assert table.view.state.num_turns == table.game.state.num_turns
     assert table.llm[Color.RED].stats["decision_points"] > 0
+
+
+def test_a_game_can_start_mid_game_with_the_person_to_play():
+    table = Table()
+    preset(table, teams=True, offline=True, seed=9, from_turn=40)
+    state = table.game.state
+    assert 40 <= state.num_turns < 44  # bots played every seat to turn 40, then on to the start of Red's turn
+    assert state.current_color() == Color.RED and state.current_prompt == ActionPrompt.PLAY_TURN
+    assert not player_has_rolled(state, Color.RED)
+    assert table.view.state.num_turns == state.num_turns
+    assert table.llm[Color.WHITE].stats["decision_points"] == 0  # a stand-in bot played the agent's seat
+    assert table.chat.feed[0]["text"].startswith(f"Bots played every seat for the first {state.num_turns} turns")
+
+
+def test_bots_play_to_the_turn_asked_for_without_a_person():
+    table = offline_table()
+    table.from_turn = 12
+    table.new_game()
+    assert table.game.state.num_turns == 12 and table.game.winning_color() is None
+    assert table.llm[Color.RED].stats["decision_points"] == 0
 
 
 def test_a_move_from_a_replaced_game_is_discarded():

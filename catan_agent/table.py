@@ -18,14 +18,14 @@ import asyncio
 from dataclasses import dataclass
 
 from catanatron import Color, Game, RandomPlayer
-from catanatron.models.enums import ActionType
+from catanatron.models.enums import ActionPrompt, ActionType
 from catanatron.players.mcts import MCTSPlayer
 from catanatron.players.minimax import AlphaBetaPlayer
 from catanatron.players.playouts import GreedyPlayoutsPlayer
 from catanatron.players.search import VictoryPointPlayer
 from catanatron.players.value import ValueFunctionPlayer
 from catanatron.players.weighted_random import WeightedRandomPlayer
-from catanatron.state_functions import get_player_freqdeck
+from catanatron.state_functions import get_player_freqdeck, player_has_rolled
 
 from .actions import action_id, offer_action
 from .fake_llm import FakeModel, FakePartner
@@ -56,6 +56,7 @@ USES_API = {"Agent (LLM)", "Baseline (LLM)"}
 # offline: it's for tests and play --offline).
 OFFLINE_CHAT = "Offline stand-in (free)"
 CHAT_KINDS = ("Off", "Auto", "LLM", OFFLINE_CHAT)
+STAND_IN = ValueFunctionPlayer  # plays the LLM players' and people's seats for the turns before Table.from_turn
 
 
 @dataclass
@@ -70,6 +71,7 @@ class Table:
                       Seat(Color.WHITE, "WeightedRandom bot"), Seat(Color.ORANGE, "ValueFunction bot")]
         self.seed, self.model, self.effort, self.max_turns = 0, MODELS[0], "low", 250
         self.vps_to_win = 10
+        self.from_turn = 0  # bots play every seat until this turn of each new game (play_to_turn), then the seats do
         self.teams = False  # 2 vs 2: seats 1 and 3 against seats 2 and 4
         self.delay = 0.6  # seconds between moves
         self.game = self.view = None
@@ -101,6 +103,8 @@ class Table:
         self.game = Game(seat_in_order(self.seed, players), seed=self.seed, vps_to_win=self.vps_to_win)
         if list(self.game.state.colors) != [s.color for s in self.seats]:
             raise RuntimeError("Seat placement failed: Catanatron's seat shuffle has changed.")
+        if self.from_turn:
+            play_to_turn(self.game, self.from_turn, players)
         self.labels = {s.color: s.kind for s in self.seats}
         self.llm = {p.color: p for p in players if isinstance(p, LLMPlayer)}
         self.people = {p.color: p for p in players if isinstance(p, PersonPlayer)}
@@ -353,3 +357,25 @@ class Table:
 
     def uses_api(self) -> bool:
         return any(s.kind in USES_API for s in self.seats) or (self.chat_on() and not self.chat_offline())
+
+
+def play_to_turn(game: Game, turn: int, players: list) -> None:
+    """Play `game` with bots until `turn`: each bot seat as itself, each LLM player's or person's seat by a
+    STAND_IN bot. With a person at the table it goes on to the start of a person's turn, before their roll, so
+    they take over with a whole turn to play. It stops early if someone wins. The moves go through the game's
+    own loop, with the seats' players watching, as in any game."""
+    stand_ins = {p.color: STAND_IN(p.color) for p in players if isinstance(p, (LLMPlayer, PersonPlayer))}
+    people = {p.color for p in players if isinstance(p, PersonPlayer)}
+
+    def decide(player, game, playable):
+        return stand_ins.get(player.color, player).decide(game, playable)
+
+    def handed_over(state) -> bool:
+        if state.num_turns < turn:
+            return False
+        color = state.colors[state.current_turn_index]
+        return not people or (color in people and state.current_prompt == ActionPrompt.PLAY_TURN
+                              and not player_has_rolled(state, color))
+
+    while game.winning_color() is None and not handed_over(game.state):
+        game.play_tick(decide_fn=decide)

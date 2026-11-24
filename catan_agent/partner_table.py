@@ -47,17 +47,19 @@ class PartnerChat:
         colors = [s.color for s in self.table.seats]
         seat = lambda c: f"{c.value.title()} (seat {colors.index(c) + 1})"  # noqa: E731
         points = f"first to {self.table.vps_to_win} points wins"
+        turns = self.table.game.state.num_turns  # past 0 when bots played the turns before table.from_turn
+        new = "New game." if not turns else f"Bots played every seat for the first {turns} turns; it's yours from here."
         if self.mate is not None:
             mate = self.mate.value.title()
-            text = (f"New game. You are {seat(self.person)}; your partner is {seat(self.mate)}, an LLM agent that "
+            text = (f"{new} You are {seat(self.person)}; your partner is {seat(self.mate)}, an LLM agent that "
                     f"plays its own seat. Your team wins when either of you reaches {self.table.vps_to_win} points. "
                     + self._sharing_text())
         elif self.agent.partner is not None:
-            text = (f"New game. You are {seat(self.person)}, {points} for your team. Your teammate "
+            text = (f"{new} You are {seat(self.person)}, {points} for your team. Your teammate "
                     f"{seat(self.agent.partner)} plays on its own and can't read this chat; the chat partner here is "
                     "a coach on your side. Ask it anything, or let it propose moves (nothing runs until you Confirm).")
         else:
-            text = (f"New game. You are {seat(self.person)}; {points}. Ask your partner anything, or click a "
+            text = (f"{new} You are {seat(self.person)}; {points}. Ask your partner anything, or click a "
                     "highlighted spot to move.")
         self.post("system", text)
 
