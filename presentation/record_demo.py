@@ -1,13 +1,12 @@
 """Record the app in use, as a person would use it: python presentation/record_demo.py [--offline]
 
 Starts the app (catan_agent.play) mid-game, 2 vs 2 with White, an LLM agent, as your teammate: seed 9, bots play
-every seat until turn 40, and you (Red) take over on turn 42, after a roll of 9, able to build a settlement or
-the road that would give you the longest road. White's check-ins are off, so you speak first. Headless Chrome
-opens the page and this script uses it like a person: the pointer moves to the chat box, types MESSAGE, waits
-for White's answer (its marks on the board and a Confirm card), looks at White's mark on the board, then presses
-Confirm, and the moves are played. Chrome's screencast frames are joined by
-ffmpeg into presentation/demo-recording.mp4 (1920x1080, 30 fps), with the wait while White thinks sped up to
-WAIT seconds.
+every seat until turn 40, and you (Red) take over on turn 43 (they played 42), after a roll of 9, able to build a
+settlement or the road that would give you the longest road. White's check-ins are off, so you speak first.
+Headless Chrome opens the page and this script uses it like a person: the pointer moves to the chat box, types
+MESSAGE, waits for White's answer (its marks on the board and a Confirm card), looks at White's mark on the board,
+then presses Confirm, and the moves are played. Chrome's screencast frames are joined by ffmpeg into
+presentation/demo-recording.mp4 (1920x1080, 30 fps), with the wait while White thinks sped up to WAIT seconds.
 
 Each take calls the model for White's answer (a few cents); --offline uses the app's free offline stand-ins, to
 try the script. White's answer differs from take to take: the video in the repo is the take in which it chose
@@ -46,7 +45,8 @@ SEED, FROM_TURN = 9, 40
 PORT = 8510
 SIZE = {"width": 1920, "height": 1080}
 FPS = 30
-MESSAGE = "What gets me the most points this turn? Set it up for me."  # "Set it up" asks White to propose moves
+# What you type. "Set it up" is wording the app takes as asking White to propose moves (partner.ACT_REQUEST).
+MESSAGE = "What gets me the most points this turn? Set it up for me."
 WAIT = 2.5  # seconds of White thinking kept in the video, sped up from however long it took
 REPLY_TIMEOUT = 120  # seconds to wait for White's answer
 
@@ -57,8 +57,9 @@ POINTER = """
     if (document.getElementById("rec-pointer")) return;
     const pointer = document.createElement("div");
     pointer.id = "rec-pointer";
-    pointer.innerHTML = '<svg width="30" height="30" viewBox="0 0 30 30"><path d="M4 2 L4 24 L9.6 18.8 L13.6 27.6 ' +
-      'L17.6 25.9 L13.7 17.2 L21.4 17.2 Z" fill="#fff" stroke="#111827" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+    pointer.innerHTML = '<svg width="30" height="30" viewBox="0 0 30 30">' +
+      '<path d="M4 2 L4 24 L9.6 18.8 L13.6 27.6 L17.6 25.9 L13.7 17.2 L21.4 17.2 Z" fill="#fff" stroke="#111827" ' +
+      'stroke-width="1.8" stroke-linejoin="round"/></svg>';
     Object.assign(pointer.style, {position: "fixed", left: "-60px", top: "-60px", margin: "-2px 0 0 -4px",
       zIndex: "2147483647", pointerEvents: "none", filter: "drop-shadow(0 2px 3px rgba(0, 0, 0, .5))"});
     document.body.appendChild(pointer);
