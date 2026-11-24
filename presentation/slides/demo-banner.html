@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Demo banner</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* Transparent everywhere but the pill: build.py screenshots this page to out/demo-banner.png and lays it over
+     the app recordings. The pill sits in the empty middle of the app's top bar (its status text ends near x=490,
+     its buttons start near x=1410), so it covers none of the app. */
+  html, body { background: transparent; }
+  .banner {
+    position: absolute; top: 9px; left: 950px; transform: translateX(-50%);
+    display: flex; align-items: baseline; gap: 16px;
+    padding: 9px 24px; border-radius: 999px;
+    background: var(--card); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+    white-space: nowrap; font-size: 24px; color: var(--ink);
+  }
+  .banner .tag { font-size: 16px; font-weight: 900; letter-spacing: 2px; color: var(--accent); }
+  .banner .url { font-weight: 900; }
+  .banner .pw { color: var(--muted); }
+  .banner .pw b { color: var(--ink); letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<!-- Over the three recordings of the app in use (build.py: banner, join) and over their pages in the PDF: where to
+     try the app (render.yaml) and the password its page asks for (CATAN_PASSWORD on Render). -->
+<div class="banner">
+  <span class="tag">TRY IT LIVE</span>
+  <span class="url">https://catan-agent.onrender.com</span>
+  <span class="pw">password <b>EE500D</b></span>
+</div>
+</body>
+</html>

@@ -54,6 +54,9 @@ SLIDES = ("title", "problem", "why-not-baseline", "pain-points", "flowchart", "p
 RECORDINGS = HERE / "recordings"  # the app in use (record_demo.py): a slide's "## Clip" steps play <name>.mp4
 # Seconds into each recording for its page in the PDF (slides/<name>.html, showing out/<name>-still.jpg).
 STILLS = {"play-road": 16.0, "play-robber": 14.5, "prompt-injection": 21.0}
+# Where to try the app and its password, over every recording in the video and on their pages in the PDF:
+# slides/demo-banner.html, screenshot with a transparent background.
+BANNER = OUT / "demo-banner.png"
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
 VOICE = "ash"
@@ -117,6 +120,13 @@ def screenshot(chrome: str, name: str, query: str, image: Path) -> Path:
                     "--window-size=1920,1080", f"--screenshot={image}",
                     (HERE / "slides" / f"{name}.html").as_uri() + query], check=True, capture_output=True)
     return image
+
+
+def banner(chrome: str) -> None:
+    """slides/demo-banner.html as a 1920x1080 PNG, transparent but for the banner (BANNER)."""
+    subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+                    "--window-size=1920,1080", "--default-background-color=00000000", f"--screenshot={BANNER}",
+                    (HERE / "slides" / "demo-banner.html").as_uri()], check=True, capture_output=True)
 
 
 def still(name: str) -> None:
@@ -319,7 +329,17 @@ def join(pictures: list[Path | tuple[Path, float, float]], takes: list[Path], st
             parts.append(f"[{i}:v]format=yuv420p,setsar=1[v{i}]")
     for take in takes:
         args += ["-i", str(take)]
-    parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[v]")
+    # The banner goes over the joined video, on only while a recording plays: one overlay that takes a banner frame
+    # per video frame (a copy per recording stretch would queue the later copies' frames until their turn).
+    shown = "+".join(f"gte(t,{begin:.3f})*lt(t,{end:.3f})" for picture, begin, end in zip(pictures, cuts, cuts[1:])
+                     if isinstance(picture, tuple))
+    if shown:
+        args += ["-loop", "1", "-framerate", "30", "-i", str(BANNER)]
+        parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[joined]")
+        parts.append(f"[{count + len(takes)}:v]format=rgba[banner]")
+        parts.append(f"[joined][banner]overlay=0:0:shortest=1:enable='{shown}',format=yuv420p[v]")
+    else:
+        parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[v]")
     parts += [f"[{count + k}:a]aformat=sample_rates=48000:channel_layouts=stereo"
               + (f",apad=pad_dur={TAKE_GAP}" if k < len(takes) - 1 else "") + f"[t{k}]" for k in range(len(takes))]
     parts.append("".join(f"[t{k}]" for k in range(len(takes))) + f"concat=n={len(takes)}:v=0:a=1,"
@@ -351,6 +371,7 @@ def main() -> None:
         if name in STILLS:
             still(name)
     chrome = browser()
+    banner(chrome)
     if args.pdf:
         print_pdf(chrome)
         return

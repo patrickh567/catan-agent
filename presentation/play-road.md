@@ -6,7 +6,9 @@ full screen; [play-robber.md](play-robber.md) and [prompt-injection.md](prompt-i
 when the words run longer, the stretch's last frame holds until the next section, and when they run shorter, the
 stretch plays faster to fit (build.py prints by how much). The gap between 14.6 and 16.8 s is cut: the pointer rests
 beside White's mark there. In the PDF, the recording is one page, `slides/play-road.html`: the recording at
-build.py's STILLS seconds.
+build.py's STILLS seconds. Over all three recordings, in the video and the PDF, build.py lays a banner along the top
+(`slides/demo-banner.html`, as `out/demo-banner.png`): where to try the app, https://catan-agent.onrender.com,
+and the password its page asks for. It sits in the empty middle of the app's top bar.
 
 `python presentation/record_demo.py play-road` makes the recording (a few cents a take; `--offline` tries it for
 free), and `recordings/play-road.json` has the take's moments, found from the video's frames for this take. It
