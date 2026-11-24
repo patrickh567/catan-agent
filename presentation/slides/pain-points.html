@@ -7,13 +7,12 @@
 <link rel="stylesheet" href="results.css">
 <style>
   .pain .card { flex: 0 0 800px; }
-  .pain .points li { margin-bottom: 30px; }
   .pain .chart { --label: 340px; --plot: 300px; }
 </style>
 </head>
 <body>
-<!-- Five things that hurt the agent's results, before the design slide, each named briefly: one mostly fixed during
-     the project, three from its 24 wrong decision-task runs (the chart, by cause), one from the full games.
+<!-- Four things that hurt the agent's results, before the design slide, each named briefly: one mostly fixed during
+     the project, and three from its 24 wrong decision-task runs (the chart, by cause).
      pain-points.md says where each number comes from. One step, narrated by pain-points.md. -->
 <div class="slide results pain">
   <div class="rule"></div>
@@ -36,11 +35,6 @@
       <li>
         <div class="number">4</div>
         <div><strong>Promising trade offers it never made</strong></div>
-      </li>
-      <li>
-        <div class="number">5</div>
-        <div><strong>Tools alone weren't enough</strong>
-          <span>It wins more with the tools' results in its prompt.</span></div>
       </li>
     </ul>
 
@@ -76,8 +70,7 @@
     </div>
   </div>
   <div class="source">Mistakes: the agent's 600 runs of the 200 decision tasks (3 each), GPT-5.6 Luna at low effort, Nov 23;
-    before the tool (Nov 21), missed builds were 29 of its 72. Games: with the tools' results in its prompt, the agent
-    won 169 of the same 200 games; without them, 144.</div>
+    before the tool (Nov 21), missed builds were 29 of its 72.</div>
 </div>
 <script>
   // Each bar from its row's data-value (a percentage); the ticks from their data-at.
