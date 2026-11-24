@@ -25,10 +25,11 @@ Where the facts come from:
 `python presentation/build.py --slides problem` renders each step to `out/problem-step<N>.png` and the finished
 slide to `out/problem.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
-The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
-the first 3-minute one in 5581d01):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
+the relaxed 3-minute one in 8905277):
 
 ## Step all: Why the problem matters
 
-So, why build it? Catan's sold over 45 million copies, and you get good by playing: around 23 decisions a game. But
-game bots can't talk, and chatbots can't see your board. A teammate that does both helps you learn.
+Why does this matter? Catan has sold over 45 million copies, and players learn by playing: about 23 decisions a
+game, from what to build to what to trade. Today, game bots don't talk, and chatbots can't see your board. An agent
+teammate can do both.

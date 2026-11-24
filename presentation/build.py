@@ -40,17 +40,17 @@ SLIDES = ("title", "problem", "why-agent", "flowchart", "demo", "results", "safe
 # Also in slides/, out of the talk for time: overview (how Catan works), results-games, safety-demo.
 WORDS_PER_MINUTE = 150  # for the lengths printed while rendering
 TTS_MODEL = "gpt-4o-mini-tts"
-VOICE = "coral"
-STYLE = ("Relaxed and conversational, like a student casually walking a friend through a project they enjoyed "
-         "building: easygoing and warm, a little playful. Take your time: a slow, laid-back pace, with relaxed pauses "
-         "between sentences and a longer breath between paragraphs. Not salesy, not dramatic, never rushed.")
+VOICE = "onyx"
+STYLE = ("Professional narration for a technical project presentation: clear, confident and composed, like a "
+         "polished conference talk. A measured, even pace with crisp articulation, natural emphasis on the key "
+         "numbers, and brief pauses between paragraphs. Warm but not casual; not salesy, not dramatic.")
 SPEECH_LIMIT = 4096  # characters the speech API reads in one request
 ALIGN_MODEL = "whisper-1"  # transcribes the take with the time of each word
 BOARD_TASK = "D34"  # the decision task whose board the title slide shows: White asks Red to steal from Orange
 LEAD, TAIL = 0.6, 1.2  # seconds of silence before the narration and after it
-PACE = 0.88  # the take's speed in the video, its pitch kept (ffmpeg's atempo): the voice reads at 160-167 words a
-# minute and doesn't reliably slow down when told to, or with the API's speed setting. 0.88 makes it about 147, and
-# the talk just under 3 minutes
+LENGTH = 178.5  # seconds the video runs: the take is slowed or sped up to fit, its pitch kept (ffmpeg's atempo).
+# The voices read at 160-175 words a minute and don't reliably slow down when told to, or with the API's speed setting.
+SPEEDS = (0.82, 1.1)  # how far a take may be slowed or sped up to fit LENGTH; past that, add or cut words instead
 LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"  # the usual loudness for online video: -16 LUFS
 
 
@@ -175,11 +175,21 @@ def seconds(path: Path) -> float:
     return float(out.stdout)
 
 
-def join(images: list[Path], audio: Path, starts: list[float], slides: int) -> None:
-    """One video: the take as one track at PACE, after LEAD seconds of silence and before TAIL, and each step's image
-    from where its words begin. `starts`: each step's start after the first, in seconds into the take as voiced."""
-    total = LEAD + seconds(audio) / PACE + TAIL
-    cuts = [0.0, *(LEAD + start / PACE for start in starts), total]
+def pace(audio: Path) -> float:
+    """The speed that plays the take in LENGTH seconds with its silences, within SPEEDS."""
+    wanted = seconds(audio) / (LENGTH - LEAD - TAIL)
+    slowest, fastest = SPEEDS
+    if not slowest <= wanted <= fastest:
+        print(f"The take would need {wanted:.2f} speed to fill {LENGTH:.0f} s; it plays at "
+              f"{min(max(wanted, slowest), fastest):.2f} instead: {'add' if wanted < slowest else 'cut'} some words.")
+    return min(max(wanted, slowest), fastest)
+
+
+def join(images: list[Path], audio: Path, starts: list[float], slides: int, speed: float) -> None:
+    """One video: the take as one track at `speed`, after LEAD seconds of silence and before TAIL, and each step's
+    image from where its words begin. `starts`: each step's start after the first, in seconds into the take."""
+    total = LEAD + seconds(audio) / speed + TAIL
+    cuts = [0.0, *(LEAD + start / speed for start in starts), total]
     count = len(images)
     args = [program("ffmpeg", "/snap/bin/ffmpeg"), "-y", "-loglevel", "error"]
     for image, begin, end in zip(images, cuts, cuts[1:]):
@@ -187,13 +197,13 @@ def join(images: list[Path], audio: Path, starts: list[float], slides: int) -> N
     args += ["-i", str(audio)]
     parts = [f"[{i}:v]format=yuv420p,setsar=1[v{i}]" for i in range(count)]
     parts.append("".join(f"[v{i}]" for i in range(count)) + f"concat=n={count}:v=1:a=0[v]")
-    parts.append(f"[{count}:a]atempo={PACE},{LOUDNESS},aformat=sample_rates=48000:channel_layouts=stereo,"
+    parts.append(f"[{count}:a]atempo={speed:.4f},{LOUDNESS},aformat=sample_rates=48000:channel_layouts=stereo,"
                  f"adelay={int(LEAD * 1000)}:all=1,apad=whole_dur={total:.3f}[a]")
     # No -tune stillimage: the snap's libx264 crashes with it, and static slides compress well anyway.
     args += ["-filter_complex", ";".join(parts), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18",
              "-r", "30", "-c:a", "aac", "-b:a", "192k", "-t", f"{total:.3f}", "-movflags", "+faststart", str(VIDEO)]
     subprocess.run(args, check=True)
-    print(f"{VIDEO.relative_to(ROOT)}: {total:.1f} s, {slides} slides in {count} steps")
+    print(f"{VIDEO.relative_to(ROOT)}: {total:.1f} s, {slides} slides in {count} steps, the voice at {speed:.3f} speed")
 
 
 def main() -> None:
@@ -218,10 +228,10 @@ def main() -> None:
     narrated = [(name, image, text) for name in SLIDES for image, (_, _, text) in zip(images[name], steps(name))]
     texts = [text for _, _, text in narrated]
     audio, words = narrate(texts)
-    starts = step_starts(texts, words)
+    starts, speed = step_starts(texts, words), pace(audio)
     for (name, _, text), start in zip(narrated[1:], starts):
-        print(f"  {LEAD + start / PACE:6.1f} s  {name}: {' '.join(text.split()[:5])} ...")
-    join([image for _, image, _ in narrated], audio, starts, len(SLIDES))
+        print(f"  {LEAD + start / speed:6.1f} s  {name}: {' '.join(text.split()[:5])} ...")
+    join([image for _, image, _ in narrated], audio, starts, len(SLIDES), speed)
 
 
 if __name__ == "__main__":

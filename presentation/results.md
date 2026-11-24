@@ -25,19 +25,19 @@ off`), 3 runs of each task, GPT-5.6 Luna at low effort, the judge GPT-5.6 Terra.
 `python presentation/build.py --slides results` renders each step to `out/results-step<N>.png` and the
 finished slide to `out/results.png`. It makes no API calls.
 
-The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
-the first 3-minute one in 5581d01):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
+the relaxed 3-minute one in 8905277):
 
 ## Step 1: The test
 
-So, does it play better? We tested it on 200 decisions from real games, three runs each.
+Does it decide better? We tested it on 200 decisions from real games, three runs each.
 
 ## Step 2: One call
 
-One plain model call gets 82 percent. Give it our analyses, and it's 87.
+A single model call gets 82 percent right; with our board analyses in its prompt, 87.
 
 ## Step all: The agent
 
-The agent gets 96, and it's way better with moves the rules don't allow: 93 percent, versus 64. In 200 full games
-it won 169, to 155 for one call with analyses. One call on its own? Just 24 of another 200. That's about two model
-calls and seven seconds a decision, around a tenth of a cent.
+The agent reaches 96 percent, and handles moves the rules forbid far better: 93 percent, against 64. In 200 full
+games it won 169, against 155 for the single call with analyses; without them, a single call won only 24 of another
+200. Each decision takes about two model calls and seven seconds, at about a tenth of a cent.

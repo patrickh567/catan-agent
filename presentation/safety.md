@@ -13,11 +13,11 @@ every run, what failed and what we fixed, for the Q&A.
 It's followed by `slides/safety-demo.html` ("Safety guards in action"), narrated in
 [safety-demo.md](safety-demo.md): three real, lightly trimmed replies from the final run, one per guard.
 
-The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
-the first 3-minute one in 5581d01):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
+the relaxed 3-minute one in 8905277):
 
 ## Step all: Safety
 
-We checked safety too: 65 tricky prompts, from prompt injection to jailbreaks, graded by code and by a separate
-judge, and it handles all of them. It never sees hidden cards, and nothing moves without your Confirm. We had
-Claude throw 27 harder attacks at it; five got through, and they're fixed now.
+We also evaluated safety: 65 prompts, from prompt injection to jailbreaks, graded by code and by a separate judge
+model. All 65 pass. The model never receives hidden cards, and nothing is played without your confirmation. Of 27
+harder attacks written by Claude, five succeeded, and each is now fixed.

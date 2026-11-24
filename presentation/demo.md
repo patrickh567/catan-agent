@@ -13,11 +13,10 @@ settlement.
 `python presentation/build.py --slides demo` renders each step to `out/demo-step<N>.png` and the finished slide to
 `out/demo.png`, and prints each step's word count and an estimated length. It makes no API calls.
 
-The narration for the 3-minute talk, read in one take (the earlier versions are in git history: the full talk in commit f1b657c,
-the first 3-minute one in 5581d01):
+The narration for the 3-minute talk, read in one take (earlier versions are in git history: the full talk in commit f1b657c,
+the relaxed 3-minute one in 8905277):
 
 ## Step all: White marks the board
 
-Mid-game, you ask White what to do. It checks your cards and the open spots, marks a road toward the best one, and
-hands you a Confirm card. The bar up top is your shared plan. Ask what it's going for, and it marks its own spot
-with a W.
+Here it is mid-game. You ask White what to do; it checks your cards and the open spots, marks a road toward the
+best one, and offers it as a Confirm card. The bar at the top is your shared plan.
