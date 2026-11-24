@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Results: 200 decision tasks</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="results.css">
+</head>
+<body>
+<!-- The decision tasks (the requirements "Non-agentic baseline", "At least 200 tasks" and "Edge cases and
+     unanswerable tasks"): the test, the four players, and their pass rates on all 200 tasks and on each kind. Builds
+     up in three steps (?step=1..3, or all), narrated by tasks.md, which says where each number comes from. -->
+<div class="slide results">
+  <div class="rule"></div>
+  <h2>Results: 200 decision tasks</h2>
+  <div class="body">
+    <ul class="points compact">
+      <li data-step="1">
+        <div class="number">1</div>
+        <div><strong>The test</strong>
+          <span>200 decisions from real games, 3 runs each, graded by code and a judge.</span></div>
+      </li>
+      <li data-step="1">
+        <div class="number">2</div>
+        <div><strong>Four kinds</strong>
+          <span>Answerable, <b>impossible</b> (the rules forbid it), <b>edge cases</b>, and <b>unanswerable</b>
+            (like the next roll).</span></div>
+      </li>
+      <li data-step="2">
+        <div class="number">3</div>
+        <div><strong>Two baselines: one call</strong>
+          <span>Game state in, moves out. <b>+&nbsp;analyses</b> adds our board analyses.</span></div>
+      </li>
+      <li data-step="3">
+        <div class="number">4</div>
+        <div><strong>Two agents: up to 4 calls</strong>
+          <span>They check a plan with tools before committing.</span></div>
+      </li>
+    </ul>
+
+    <div class="card wide">
+      <div class="title">Tasks passed, 3 runs of each</div>
+      <table class="kinds">
+        <thead>
+          <tr><th></th><th class="all">All<small>200 tasks</small></th><th>Answerable<small>156</small></th>
+            <th>Impossible<small>24</small></th><th>Edge cases<small>12</small></th><th>Unanswerable<small>8</small></th></tr>
+        </thead>
+        <tbody>
+          <tr class="keep" data-step="2"><th>Baseline<small>one call, the game state only</small></th>
+            <td class="all">82%</td><td>81%</td><td>76%</td><td>94%</td><td>100%</td></tr>
+          <tr class="keep" data-step="2"><th>Baseline + analyses<small>one call, analyses in its prompt</small></th>
+            <td class="all">87%</td><td>90%</td><td>64%</td><td>89%</td><td>100%</td></tr>
+          <tr class="keep" data-step="3"><th>Agent, analyses as tools<small>up to 4 calls, runs its analyses</small></th>
+            <td class="all">94%</td><td>93%</td><td>96%</td><td>97%</td><td>100%</td></tr>
+          <tr class="agent keep" data-step="3"><th>Agent<small>up to 4 calls, analyses in its prompt</small></th>
+            <td class="all">96%</td><td>96%</td><td>93%</td><td>100%</td><td>100%</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="source">GPT-5.6 Luna at low reasoning effort for every player; replies graded by GPT-5.6 Terra; 200 tasks ×
+    3 runs per player, Nov 23. The agent made 1.9 model calls a decision, in 6.6 s, for 0.12¢.</div>
+</div>
+<script>
+  // ?step=N shows steps 1..N, fading the earlier ones; no step (or step=all) shows the finished slide.
+  const step = Number(new URLSearchParams(location.search).get("step")) || Infinity;
+  for (const el of document.querySelectorAll("[data-step]")) {
+    const n = Number(el.dataset.step);
+    if (n > step) el.classList.add("future");
+    else if (n < step && step !== Infinity && !el.classList.contains("keep")) el.classList.add("past");
+  }
+</script>
+</body>
+</html>

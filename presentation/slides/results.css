@@ -1,4 +1,4 @@
-/* The results slides (results.html, results-games.html, tradeoffs.html): the title across the top, numbered
+/* The results slides (tasks.html, games.html, tradeoffs.html): the title across the top, numbered
    points on the left, and a chart on a card on the right. Builds up in steps (?step=1..4, or all).
 
    The charts follow the dataviz mark specs: bars at most 24px thick, grown from one baseline, with a 4px rounded
@@ -73,9 +73,9 @@
 .future { opacity: 0; }
 .past { opacity: 0.45; }
 
-/* The table of tasks passed by kind (task-types.html): players down, kinds across, the agent's row emphasized with
+/* The table of tasks passed, all and by kind (tasks.html): players down, kinds across, the agent's row emphasized with
    a tint and an accent marker while its numbers stay in ink. */
-.card.wide { flex-basis: 1000px; }
+.card.wide { flex-basis: 1010px; }
 .kinds { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .kinds th, .kinds td { padding: 16px 12px; border-top: 1px solid var(--rule); text-align: right; }
 .kinds thead th { border-top: none; padding-top: 0; vertical-align: bottom; font-size: 22px; font-weight: 900;
@@ -85,3 +85,10 @@
 .kinds td { font-size: 32px; font-weight: 700; color: var(--ink); }
 .kinds tr.agent th, .kinds tr.agent td { background: rgba(198, 40, 40, 0.07); font-weight: 900; }
 .kinds tr.agent th { box-shadow: inset 6px 0 0 var(--accent); padding-left: 20px; }
+
+/* The decision-tasks slide (tasks.html): smaller points beside a wider table, and the "All" column set apart. */
+.results .points.compact li { margin-bottom: 26px; }
+.results .points.compact strong { font-size: 36px; }
+.results .points.compact span { font-size: 27px; }
+.card.wide .kinds .all { border-left: 2px solid var(--rule); font-weight: 900; }
+.kinds td.all { font-size: 34px; }

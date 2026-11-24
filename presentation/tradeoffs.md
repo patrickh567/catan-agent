@@ -7,7 +7,7 @@ below names the step each section shows). Open it with `?step=1` to `?step=4` to
 finished slide.
 
 Where the numbers come from (each is in the results files under `results/`, and in the reports the commands print):
-- **Tasks, low effort, GPT-5.6 Luna:** +9.2 [+5.5, +13.0], Nov 23 on the merged code (see `results.md`).
+- **Tasks, low effort, GPT-5.6 Luna:** +9.2 [+5.5, +13.0], Nov 23 on the merged code (see `tasks.md`).
   Before the merge, the same run gave +7.5 [+4.0, +11.2].
 - **Tasks, medium and high effort:** `--effort medium high`, Nov 23 before the merge
   (`results/decisions/20261123-002124_baseline_analyses.jsonl`, `-002127_agent`): +7.7 [+4.7, +11.0] and
@@ -19,7 +19,7 @@ Where the numbers come from (each is in the results files under `results/`, and 
   `--output-tokens 16000` (`results/decisions/20261123-1030{17,19,21,23}_*`): −5.0 [−9.8, −0.3]; it used a median of
   5,400–7,000 output tokens a decision, nearly all reasoning, and 4–11% of its runs still ran out and fell back (62
   of the agent's 600).
-- **200 full games** (seeds 3000–3199, see `results-games.md`): +7.0 [−0.5, +14.5].
+- **200 full games** (seeds 3000–3199, see `games.md`): +7.0 [−0.5, +14.5].
 - **Tasks and games disagree:** the agent with analyses as tools beat baseline + analyses on the tasks, +6.8
   [+2.7, +11.0], and lost to it in games, −5.5 [−14.0, +2.5].
 
