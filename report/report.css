@@ -1,0 +1,53 @@
+/* The final report (report.html), printed to report.pdf by build.sh: US Letter, one column. */
+
+@page { size: Letter; margin: 0.9in 0.95in 0.9in; }
+
+:root { --ink: #1d2733; --muted: #5b6673; --rule: #d5dbe2; --accent: #b91c1c; --shade: #f3f5f8; }
+
+html { background: #fff; }
+body {
+  margin: 0; color: var(--ink); background: #fff;
+  font-family: "Bitstream Charter", "Charter", Georgia, serif; font-size: 10.6pt; line-height: 1.45;
+  text-align: left; hyphens: auto;
+}
+
+h1, h2, h3, .meta, table, figcaption, .abstract h2 { font-family: "Lato", "Helvetica Neue", Arial, sans-serif; }
+
+header { text-align: center; margin-bottom: 18pt; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 6pt; font-weight: 900; }
+.subtitle { font-family: "Lato", sans-serif; font-size: 12.5pt; color: var(--muted); margin: 0 0 12pt; }
+.meta { font-size: 10pt; line-height: 1.5; color: var(--ink); }
+.meta .course { color: var(--muted); }
+
+.abstract { margin: 0 0.35in 16pt; padding: 10pt 14pt; background: var(--shade); border-radius: 6pt; font-size: 10pt; }
+.abstract h2 { font-size: 10pt; text-transform: uppercase; letter-spacing: 1.5pt; margin: 0 0 4pt; border: 0; padding: 0; }
+.abstract p { margin: 0; }
+
+h2 { font-size: 14pt; font-weight: 900; margin: 20pt 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid var(--accent);
+     break-after: avoid; }
+h3 { font-size: 11pt; font-weight: 900; margin: 13pt 0 4pt; break-after: avoid; }
+p { margin: 0 0 7pt; orphans: 3; widows: 3; }
+ul, ol { margin: 0 0 7pt; padding-left: 18pt; }
+li { margin-bottom: 3pt; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.6pt; background: var(--shade); padding: 0 2pt;
+       border-radius: 2pt; }
+a { color: var(--accent); text-decoration: none; }
+
+figure { margin: 10pt 0 12pt; break-inside: avoid; }
+figure img { width: 100%; display: block; border: 1px solid var(--rule); border-radius: 4pt; }
+figcaption, .caption { font-size: 9pt; line-height: 1.4; color: var(--muted); margin-top: 5pt; }
+.caption { font-family: "Lato", sans-serif; margin: 0 0 4pt; }
+.caption b, figcaption b { color: var(--ink); }
+
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 12pt; font-size: 8.9pt; line-height: 1.35;
+        break-inside: avoid; }
+th { text-align: left; font-weight: 900; border-bottom: 1.2pt solid var(--ink); padding: 3pt 5pt; vertical-align: bottom; }
+td { padding: 3pt 5pt; border-bottom: 0.5pt solid var(--rule); vertical-align: top; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+tr.best td { font-weight: 700; }
+tr.total td { border-top: 1pt solid var(--ink); font-weight: 700; }
+.keep { break-inside: avoid; }
+
+.callout { border-left: 3pt solid var(--accent); padding: 4pt 10pt; margin: 6pt 0 10pt; background: var(--shade); }
+.quote { font-style: italic; }
+.todo { background: #fde68a; padding: 6pt 10pt; border-radius: 4pt; }
